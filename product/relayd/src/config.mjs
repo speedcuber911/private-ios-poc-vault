@@ -109,6 +109,11 @@ const kimiHome = process.env.KIMI_CODE_HOME || path.join(runHome, ".kimi-code");
 
 const antigravityHome = process.env.ANTIGRAVITY_HOME || path.join(runHome, ".gemini", "antigravity-cli");
 
+// agy's machine-wide customizations: `skills/<name>/SKILL.md` and installed
+// `plugins/<name>/skills/...`. Built-in skills such as `/swarm` live under
+// `<antigravityHome>/builtin/skills` instead.
+const antigravityConfigDir = process.env.ANTIGRAVITY_CONFIG_DIR || path.join(runHome, ".gemini", "config");
+
 const npmCacheDir = process.env.NPM_CONFIG_CACHE || process.env.npm_config_cache || path.join(runHome, ".npm-cache");
 
 const bunCacheDir = process.env.BUN_INSTALL_CACHE_DIR || path.join(runHome, ".bun-cache");
@@ -1158,6 +1163,7 @@ export {
   claudeHome,
   kimiHome,
   antigravityHome,
+  antigravityConfigDir,
   npmCacheDir,
   bunCacheDir,
   dangerousMode,

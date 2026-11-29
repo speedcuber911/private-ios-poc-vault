@@ -3,6 +3,11 @@
 // Headless runs use `--input-format stream-json --output-format stream-json`
 // driven by `antigravity-job-runner.mjs` (never `-p`/`--print` alongside
 // `--input-format stream-json`).
+//
+// Slash expansion stays on: `/swarm`, `/automation`, plugin skills and the
+// user's own `.agents/skills` only work when agy expands them itself. Skills
+// marked `disable-model-invocation` (like `/swarm`) cannot be reached any
+// other way, and the swarm tools are only mounted by that expansion.
 
 import { cleanApiText } from "../util.mjs";
 
@@ -13,7 +18,6 @@ function buildAntigravityArgs(job = {}, { transport = "stream", dangerousMode = 
   } else {
     args.push("--input-format", "stream-json", "--output-format", "stream-json");
   }
-  args.push("--disable-slash-commands");
   if (dangerousMode) args.push("--dangerously-skip-permissions");
   if (job.model) args.push("--model", job.model);
   if (job.reasoningEffort) args.push("--effort", job.reasoningEffort);

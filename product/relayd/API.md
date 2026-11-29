@@ -409,9 +409,18 @@ prompt markdown under `.codex/prompts` are returned as `kind: "command"`;
 workspace-local roots are included only when that `workspaceId` is requested.
 Discovery remains bounded (depth ≤ 10, ≤
 `CODEX_MAX_SKILL_DISCOVERY_FILES`; 2475–2558);
-frontmatter `name`/`description` parsed with a minimal YAML reader
-(2586–2607). The on-disk `file` path is internal and stripped by
-`publicSkill` (2646–2655).
+frontmatter `name`/`description` parsed with a minimal YAML reader that also
+reads folded/literal block scalars (`description: >-`) (2586–2607). The on-disk
+`file` path is internal and stripped by `publicSkill` (2646–2655).
+
+Antigravity roots follow agy's own precedence: workspace `.agents/`, `.agent/`,
+`_agents/`, `_agent/` skills; `ANTIGRAVITY_SKILL_DIRS`; the machine config
+(`ANTIGRAVITY_CONFIG_DIR`, default `~/.gemini/config`: `skills/` and installed
+`plugins/<name>/skills/`, returned as `<plugin>:<name>`); then the skills bundled
+with the CLI under `<ANTIGRAVITY_HOME>/builtin/skills` (`group: "Built-in"`,
+e.g. `swarm`, `automation`, `plugin`). Skills marked
+`disable-slash-command: true` (the swarm's internal monitor/narrator/pane
+skills) are not listed.
 
 ### 1.11 Workspace registry & directory browser
 
@@ -720,6 +729,13 @@ attachments are written under the data dir and their runner-local paths
 appended to the prompt manifest (2781–2787). Selected skill bodies are inlined
 for Claude, Kimi, and the legacy Codex exec transport; Codex app-server jobs
 receive one structured skill input instead, avoiding duplicate instructions.
+Antigravity jobs are never sent skill text: each selected skill becomes a
+native `/<name>` at the very start of the message for agy to expand (the only
+way to reach `disable-model-invocation` skills such as `/swarm`, whose tools agy
+mounts on expansion). Slash commands the user typed at the start of the prompt
+stay first, ahead of any "Previous instruction in this thread" preamble, the
+phone's or relayd's. On a resumed thread a selected skill already sent earlier
+in that thread is not sent again; a typed command always is.
 The job is then persisted and queued; audit `job_created`.
 
 Before any job record or attachment is created, relayd validates the model,
@@ -742,8 +758,8 @@ for both new jobs and `exec resume` jobs.
 Claude runs `claude --print --model … --effort … --permission-mode …` with the
 native `default` permission mode for Relay's `manual` approval policy and the
 Relay approval MCP and a server-minted `--session-id`; antigravity runs `agy
---input-format stream-json --output-format stream-json --disable-slash-commands`
-(wrapped by `src/antigravity-job-runner.mjs`, resuming with `--conversation` and
+--input-format stream-json --output-format stream-json` with slash expansion
+left on (wrapped by `src/antigravity-job-runner.mjs`, resuming with `--conversation` and
 recording the job timeline); kimi runs `kimi --model kimi-code/k3 --prompt …
 --output-format stream-json` and resumes with `--session`. AWS/Bedrock
 credentials are scrubbed from the child env for direct claude/antigravity/kimi jobs.

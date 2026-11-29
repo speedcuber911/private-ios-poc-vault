@@ -110,9 +110,58 @@ function normalizeSessionId(value) {
 
 // Static description of an Antigravity tool call from its name and parameters.
 // Returns { kind, title, summary?, input, agent? }.
+// Tools agy mounts only for the `/swarm` coordinator. They stay `tool` steps
+// (workers are separate agy conversations, not Relay subagent transcripts) but
+// get titles that say what happened to the swarm.
+function describeSwarmTool(toolName, params) {
+  const json = safeJson(params);
+  if (toolName === "swarm") {
+    const action = str(params.action);
+    const worker = str(params.name);
+    const model = str(params.model);
+    switch (action) {
+      case "add":
+        return {
+          title: "Swarm: Add Worker",
+          summary: [worker, model].filter(Boolean).join(" · ") || firstLine(params.brief) || undefined,
+          input: compact({ name: toolName, action, worker, model, brief: str(params.brief), json }),
+        };
+      case "kill":
+        return { title: "Swarm: Stop Worker", summary: worker || undefined, input: compact({ name: toolName, action, worker, json }) };
+      case "model":
+        return {
+          title: "Swarm: Change Model",
+          summary: [worker, model].filter(Boolean).join(" → ") || undefined,
+          input: compact({ name: toolName, action, worker, model, json }),
+        };
+      case "title":
+        return { title: "Swarm: Title", summary: str(params.title) || undefined, input: compact({ name: toolName, action, json }) };
+      case "status":
+        return { title: "Swarm: Status", input: compact({ name: toolName, action, json }) };
+      case "models":
+        return { title: "Swarm: Models", input: compact({ name: toolName, action, json }) };
+      default:
+        return { title: action ? `Swarm: ${readableToolName(action)}` : "Swarm", input: compact({ name: toolName, action, json }) };
+    }
+  }
+  const since = Number.isInteger(params.since) ? `#${params.since}` : "";
+  if (toolName === "post_message") {
+    return { title: "Swarm: Post", summary: firstLine(params.text) || undefined, input: compact({ name: toolName, text: str(params.text), json }) };
+  }
+  if (toolName === "read_board") {
+    return { title: "Swarm: Read Board", summary: since ? `after ${since}` : undefined, input: compact({ name: toolName, json }) };
+  }
+  if (toolName === "swarm_wait") {
+    return { title: "Swarm: Wait", summary: since ? `after ${since}` : undefined, input: compact({ name: toolName, json }) };
+  }
+  return null;
+}
+
 export function describeAntigravityTool(name, rawParams, { cwd = "" } = {}) {
   const toolName = str(name) || "tool";
   const params = rawParams && typeof rawParams === "object" && !Array.isArray(rawParams) ? rawParams : {};
+  const swarm = describeSwarmTool(toolName, params);
+  if (swarm) return { kind: "tool", ...swarm };
   const kind = BUILTIN_KINDS[toolName] || "tool";
 
   switch (kind) {

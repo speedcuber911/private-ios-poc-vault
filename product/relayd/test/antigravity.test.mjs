@@ -74,7 +74,6 @@ test("buildAntigravityArgs builds headless stream-json and print invocations", (
   assert.deepEqual(streamArgs, [
     "--input-format", "stream-json",
     "--output-format", "stream-json",
-    "--disable-slash-commands",
     "--dangerously-skip-permissions",
     "--model", "gemini-4-neon-high",
     "--effort", "xhigh",
@@ -88,7 +87,6 @@ test("buildAntigravityArgs builds headless stream-json and print invocations", (
   assert.deepEqual(safeArgs, [
     "--input-format", "stream-json",
     "--output-format", "stream-json",
-    "--disable-slash-commands",
     "--model", "gemini-4-argon-medium",
   ]);
 });
@@ -711,14 +709,13 @@ test("POST /v1/codex/jobs runs Antigravity stream runner, emits timeline, attach
     assert.deepEqual(call.args, [
       "--input-format", "stream-json",
       "--output-format", "stream-json",
-      "--disable-slash-commands",
       "--dangerously-skip-permissions",
       "--model", "gemini-4-neon-high",
       "--effort", "high",
     ]);
     assert.equal(call.parsedInput.event, "user");
-    assert.match(call.parsedInput.message.content, /Selected Antigravity skills/);
-    assert.match(call.parsedInput.message.content, /Inspect the workspace/);
+    // The picked skill reaches agy as a native slash command it expands itself.
+    assert.equal(call.parsedInput.message.content, "/deploy-check Inspect the workspace");
     for (const key of Object.keys(AMBIENT_AWS_ENV)) {
       assert.equal(call.env[key], null, `${key} leaked into antigravity job env`);
     }

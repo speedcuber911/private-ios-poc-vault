@@ -7,7 +7,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 
-import { runHome, codexHome, claudeHome, kimiHome, antigravityHome, maxSkillDiscoveryFiles, splitPathList } from "./config.mjs";
+import { runHome, codexHome, claudeHome, kimiHome, antigravityHome, antigravityConfigDir, maxSkillDiscoveryFiles, splitPathList } from "./config.mjs";
 import { cleanApiText } from "./util.mjs";
 
 function listProviderSkills(provider, workspacePath = null) {
@@ -45,14 +45,24 @@ function skillRoots(provider, workspacePath = null) {
   }
 
   if (provider === "antigravity") {
+    // Same precedence agy uses for slash commands: workspace, then the
+    // machine-wide config (user skills and installed plugins), then the
+    // skills bundled with the CLI (`/swarm`, `/automation`, `/plugin`, ...).
+    // Earlier roots win on a name clash.
     return uniqueExistingDirectories([
       projectRoot && path.join(projectRoot, ".agents", "skills"),
-      projectRoot && path.join(projectRoot, ".gemini", "antigravity", "skills"),
       projectRoot && path.join(projectRoot, ".agent", "skills"),
+      projectRoot && path.join(projectRoot, "_agents", "skills"),
+      projectRoot && path.join(projectRoot, "_agent", "skills"),
+      projectRoot && path.join(projectRoot, ".gemini", "antigravity", "skills"),
       ...splitPathList(process.env.ANTIGRAVITY_SKILL_DIRS),
+      path.join(antigravityConfigDir, "skills"),
+      path.join(antigravityConfigDir, "plugins"),
       path.join(antigravityHome, "skills"),
       path.join(runHome, ".gemini", "antigravity", "skills"),
       path.join(runHome, ".agents", "skills"),
+      path.join(antigravityHome, "builtin", "skills"),
+      path.join(antigravityHome, "builtin", "plugins"),
     ]);
   }
 
@@ -155,17 +165,21 @@ function parseSkillFile(provider, root, file) {
       file,
     };
   }
+  // agy marks coordinator-internal skills (swarm_monitor, swarm_pane, ...)
+  // `disable-slash-command: true`; they are not commands the user can run.
+  if (provider === "antigravity" && isYamlTrue(fields["disable-slash-command"])) return null;
   const name = cleanSkillIdPart(cleanSkillMetadata(fields.name) || path.basename(path.dirname(file)));
   if (!name) return null;
   const description = cleanSkillMetadata(fields.description) || "";
   const plugin = pluginNameForSkill(root, file);
   const id = plugin ? `${plugin}:${name}` : name;
+  const builtin = provider === "antigravity" && pathWithin(file, path.join(antigravityHome, "builtin"));
   return {
     id,
     name,
     title: titleize(name),
     provider,
-    group: plugin ? titleize(plugin) : "Personal",
+    group: plugin ? titleize(plugin) : builtin ? "Built-in" : "Personal",
     kind: "skill",
     description,
     file,
@@ -181,12 +195,37 @@ function isCommandRoot(root) {
 
 function parseFrontmatter(value) {
   const fields = {};
-  for (const line of value.split(/\r?\n/)) {
-    const match = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+  const lines = value.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
     if (!match) continue;
-    fields[match[1]] = unquoteYamlScalar(match[2]);
+    const block = match[2].trim().match(/^([>|])[+-]?$/);
+    if (!block) {
+      fields[match[1]] = unquoteYamlScalar(match[2]);
+      continue;
+    }
+    // YAML block scalar (`description: >-` and friends): take the indented
+    // lines that follow. `>` folds them into one line, `|` keeps newlines.
+    const body = [];
+    while (index + 1 < lines.length && (/^\s+\S/.test(lines[index + 1]) || !lines[index + 1].trim())) {
+      index += 1;
+      body.push(lines[index].trim());
+    }
+    while (body.length && !body[body.length - 1]) body.pop();
+    fields[match[1]] = block[1] === ">" ? body.join(" ").replace(/\s+/g, " ").trim() : body.join("\n");
   }
   return fields;
+}
+
+
+function pathWithin(file, root) {
+  const relative = path.relative(path.resolve(root), path.resolve(file));
+  return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+
+function isYamlTrue(value) {
+  return typeof value === "string" && /^(true|yes|on)$/i.test(value.trim());
 }
 
 

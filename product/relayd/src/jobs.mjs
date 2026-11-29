@@ -300,8 +300,12 @@ function createJob(body, certSubject, validatedTaskSelection = null) {
   }
   const prompt = promptText || "Please inspect the attached file(s).";
   const selectedSkills = cleanSelectedSkills(provider, body.skills, workspace.path);
-  const runnerPrompt = continueUnfinishedThreadPrompt(resumeSessionId, prompt);
-  const codexPrompt = buildJobPrompt(runnerPrompt, provider, selectedSkills, attachments);
+  // agy expands slash commands (`/swarm ...`) only at the very start of the
+  // message, so lift the ones the user typed out before any runner preamble.
+  const slash = provider === "antigravity" ? splitLeadingSlashCommands(prompt) : null;
+  const promptSkills = provider === "antigravity" ? skillsNewToThread(resumeSessionId, selectedSkills) : selectedSkills;
+  const runnerPrompt = continueUnfinishedThreadPrompt(resumeSessionId, slash?.commands.length ? slash.rest : prompt);
+  const codexPrompt = buildJobPrompt(runnerPrompt, provider, promptSkills, attachments, slash?.commands || []);
   const permissionMode = provider === "claude"
     ? (cleanOptionalClaudePermissionMode(body.permissionMode) || "manual")
     : null;
@@ -664,7 +668,65 @@ function promptWithSelectedSkills(prompt, provider, skills) {
 }
 
 
-function buildJobPrompt(prompt, provider, skills, attachments) {
+// Leading `/name` tokens, as agy reads them. A path such as `/Users/me/x`
+// is not one: the token must end at whitespace, and cannot contain `/`.
+const leadingSlashCommandPattern = /^\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?=\s|$)/;
+
+function liftLeadingSlashCommands(text) {
+  let rest = text.trimStart();
+  const commands = [];
+  for (let match = rest.match(leadingSlashCommandPattern); match; match = rest.match(leadingSlashCommandPattern)) {
+    commands.push(match[0]);
+    rest = rest.slice(match[0].length).trimStart();
+  }
+  return { commands, rest };
+}
+
+// After a stopped run the phone wraps the user's words the same way
+// `continueUnfinishedThreadPrompt` does; their commands are still theirs.
+const followUpLead = "Previous instruction in this thread";
+const followUpMarker = "\n\nContinue that work. The user now says:\n\n";
+
+function splitLeadingSlashCommands(prompt) {
+  const text = typeof prompt === "string" ? prompt : "";
+  const direct = liftLeadingSlashCommands(text);
+  if (direct.commands.length || !text.trimStart().startsWith(followUpLead)) return direct;
+  const at = text.lastIndexOf(followUpMarker);
+  if (at < 0) return direct;
+  const said = liftLeadingSlashCommands(text.slice(at + followUpMarker.length));
+  if (!said.commands.length) return direct;
+  return { commands: said.commands, rest: `${text.slice(0, at + followUpMarker.length).trimStart()}${said.rest}` };
+}
+
+
+// The phone keeps picked skills selected from turn to turn. agy keeps a skill
+// it expanded for the rest of the conversation, so a resumed thread is sent
+// only the ones it has not had yet; sending `/swarm` again would start the
+// coordinator over. A command the user types is always sent.
+function skillsNewToThread(resumeSessionId, skills, jobList = jobs.values()) {
+  if (!resumeSessionId || !skills.length) return skills;
+  const sent = new Set();
+  for (const job of jobList) {
+    if (jobThreadId(job) !== resumeSessionId || !Array.isArray(job.skills)) continue;
+    for (const id of job.skills) sent.add(id);
+  }
+  return skills.filter((skill) => !sent.has(skill.id));
+}
+
+
+// Antigravity runs its own skills: a picked skill becomes `/name` at the
+// front of the message for agy to expand, like typing it in the agy TUI.
+// Pasting SKILL.md text instead would never reach skills marked
+// `disable-model-invocation` (`/swarm`), nor mount the tools they bring.
+function antigravityJobPrompt(prompt, skills, attachments, typedCommands = []) {
+  const commands = [...new Set([...typedCommands, ...skills.map((skill) => `/${skill.name}`)])];
+  const body = promptWithAttachments(prompt, attachments).trim();
+  return [commands.join(" "), body].filter(Boolean).join(" ");
+}
+
+
+function buildJobPrompt(prompt, provider, skills, attachments, slashCommands = []) {
+  if (provider === "antigravity") return antigravityJobPrompt(prompt, skills, attachments, slashCommands);
   const promptWithSkills = provider === "codex" && codexTransport === "app-server"
     ? prompt
     : promptWithSelectedSkills(prompt, provider, skills);
@@ -2083,6 +2145,8 @@ export {
   promptWithAttachments,
   promptWithSelectedSkills,
   buildJobPrompt,
+  splitLeadingSlashCommands,
+  skillsNewToThread,
   continueUnfinishedThreadPrompt,
   applyDiscoveredSessionId,
   boundedSkillBody,
