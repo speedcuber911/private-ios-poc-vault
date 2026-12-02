@@ -7,9 +7,9 @@ import SwiftUI
 /// copy would drift, and the two surfaces disagreeing about what a command was
 /// asking for is exactly the kind of thing nobody notices until it matters.
 ///
-/// Not a card: in the transcript it sits directly under the "Waiting" live
-/// row, a hairline and then the request. Approve is the one ember action and
-/// Deny the quiet outline, at equal width; status is the caps word.
+/// A card: it is the one thing in the transcript waiting on you, so it is
+/// raised off the page with its label in the attention colour. Approve is the
+/// filled action and Deny the quiet one, at equal width.
 ///
 /// A question (Claude's AskUserQuestion) parks the same way but is answered,
 /// not approved: its options are drawn in place and the picks go back with
@@ -22,53 +22,62 @@ struct RelayApprovalCard: View {
     /// `answers` is keyed by question text, and set only when a question was answered.
     let onDecision: (CodexApprovalDecision, _ answers: [String: String]?) -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if approval.isQuestion {
-                    RelayCapsLabel(text: "Needs your answer", color: AppTheme.statusWarn, size: 10)
-                } else {
-                    RelayCapsLabel(text: "Needs approval", color: AppTheme.statusWarn, size: 10)
-                }
-                Spacer(minLength: 8)
+            HStack(alignment: .center, spacing: RelaySpace.sm) {
+                Image(systemName: approval.isQuestion ? "questionmark.bubble" : "hand.raised")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.statusWarning)
+                Text(approval.isQuestion ? "Needs your answer" : "Needs approval")
+                    .font(RelayTheme.sectionFont)
+                    .foregroundStyle(theme.statusWarning)
+                Spacer(minLength: RelaySpace.sm)
                 if let onOpen {
                     Button(action: onOpen) {
-                        HStack(spacing: 6) {
-                            Text("Open \(approval.provider.relayPresentation.title)")
-                            RelayRowChevron()
+                        HStack(spacing: 4) {
+                            Text("Open")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
                         }
-                        .font(RelayTranscriptStyle.small.weight(.medium))
-                        .foregroundStyle(RelayChatStyle.secondary)
-                        .lineLimit(1)
-                        .frame(minHeight: 44)
+                        .font(RelayTheme.uiFont(14, weight: .medium))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .frame(minHeight: RelayHitTarget.minimum)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.vertical, -15)
+                    .padding(.vertical, -14)
+                    .accessibilityLabel("Open \(approval.provider.relayPresentation.title)")
                 }
             }
             Text(approval.title)
-                .font(AppTheme.uiFont(size: 17, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
-                .lineSpacing(3)
+                .font(RelayTheme.uiFont(17, weight: .semibold))
+                .foregroundStyle(theme.foreground)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
+                .padding(.top, RelaySpace.sm)
             if let questions = approval.questions, !questions.isEmpty {
                 RelayQuestionForm(questions: questions, onDecision: onDecision)
                     // A new question for the same run must not inherit old picks.
                     .id(approval.id)
             } else {
                 requestDetail
-                HStack(spacing: 12) {
+                HStack(spacing: RelaySpace.md) {
                     Button("Deny") { onDecision(.decline, nil) }
                         .buttonStyle(RelayApprovalButtonStyle(isPrimary: false))
                     Button("Approve") { onDecision(.accept, nil) }
                         .buttonStyle(RelayApprovalButtonStyle(isPrimary: true))
                 }
-                .padding(.top, 16)
+                .padding(.top, RelaySpace.lg)
             }
         }
-        .padding(.top, 16)
+        .padding(RelaySpace.lg)
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.lg, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: RelayRadius.lg, style: .continuous)
+                .strokeBorder(theme.statusWarning.opacity(0.35), lineWidth: 1)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             "\(approval.provider.relayPresentation.title) \(approval.isQuestion ? "question" : "approval request")"
@@ -80,27 +89,31 @@ struct RelayApprovalCard: View {
         if let command = approval.command?.trimmedNonEmpty {
             // Wraps anywhere inside its block; never a sideways scroll.
             Text(command)
-                .font(RelayTranscriptStyle.mono)
-                .foregroundStyle(AppTheme.textPrimary)
-                .lineSpacing(4)
+                .font(RelayTheme.monoFont(13))
+                .foregroundStyle(theme.foreground)
+                .lineSpacing(3)
                 .lineLimit(6)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 12)
-                .padding(.horizontal, 14)
+                .padding(.vertical, RelaySpace.md)
+                .padding(.horizontal, RelaySpace.md)
                 .background(
-                    AppTheme.textPrimary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    theme.surface0,
+                    in: RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous)
                 )
-                .padding(.top, 12)
+                .overlay {
+                    RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous)
+                        .strokeBorder(theme.border, lineWidth: 1)
+                }
+                .padding(.top, RelaySpace.md)
         }
         if let reason = approval.reason?.trimmedNonEmpty {
             Text(reason)
-                .font(RelayTranscriptStyle.small)
-                .foregroundStyle(AppTheme.textSecondary)
-                .lineSpacing(3)
+                .font(RelayTheme.subheadlineFont)
+                .foregroundStyle(theme.foregroundMuted)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
+                .padding(.top, RelaySpace.sm)
         }
     }
 }
@@ -261,53 +274,61 @@ private struct RelayQuestionForm: View {
     }
 }
 
-/// An answer row: raised when picked, with the accent tick sheet rows use.
+/// An answer row: raised and ticked when picked.
 private struct RelayQuestionRow<Content: View>: View {
     let selected: Bool
     var idleSymbol: String? = nil
     @ViewBuilder let content: Content
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: RelaySpace.md) {
             content
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AppTheme.accent)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
             } else if let idleSymbol {
                 Image(systemName: idleSymbol)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .foregroundStyle(theme.foregroundExtraMuted)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, RelaySpace.md + 2)
+        .padding(.vertical, RelaySpace.md)
         .frame(minHeight: 48)
         .background(
-            AppTheme.textPrimary.opacity(selected ? 0.11 : 0.05),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            selected ? theme.surface3 : theme.surface2,
+            in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                    .strokeBorder(theme.foregroundMuted.opacity(0.5), lineWidth: 1)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
     }
 }
 
-/// The two answers: 48pt pills at equal width. Approve is filled ember, Deny a
-/// hairline outline. The app-wide pill styles are 50pt with other type sizes.
-/// A disabled quiet pill fades its label rather than dimming any ember.
+/// The two answers: 46pt pills at equal width. Approve is the filled accent,
+/// Deny the soft neutral. A disabled pill fades its label.
 struct RelayApprovalButtonStyle: ButtonStyle {
     let isPrimary: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.relayTheme) private var theme
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(AppTheme.uiFont(size: 16, weight: .semibold))
-            .foregroundStyle(isPrimary ? AppTheme.onEmber : isEnabled ? AppTheme.textPrimary : AppTheme.textTertiary)
+            .font(RelayTheme.uiFont(16, weight: .semibold))
+            .foregroundStyle(isPrimary ? theme.accentForeground : isEnabled ? theme.foreground : theme.foregroundExtraMuted)
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .background(isPrimary ? AppTheme.accent : AppTheme.textPrimary.opacity(0.07), in: Capsule())
+            .frame(height: 46)
+            .background(isPrimary ? theme.accent : theme.surface3, in: Capsule())
             .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .opacity(configuration.isPressed ? 0.8 : (isPrimary && !isEnabled ? 0.45 : 1))
     }
 }

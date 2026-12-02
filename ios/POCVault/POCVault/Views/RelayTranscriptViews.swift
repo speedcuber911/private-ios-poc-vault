@@ -281,6 +281,7 @@ struct RelayJumpToLatestButton: View {
                 .frame(width: 36, height: 36)
                 .background(theme.surface2, in: Circle())
                 .overlay { Circle().strokeBorder(theme.borderAccent, lineWidth: 1) }
+                .compositingGroup()
                 .shadow(color: Color.black.opacity(theme.isDark ? 0.35 : 0.12), radius: 8, y: 4)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -294,9 +295,9 @@ struct RelayJumpToLatestButton: View {
 /// Shared transcript metrics and typography tokens preserved for compatibility
 /// with sibling views (`RelayApprovalCard`, etc.).
 enum RelayTranscriptStyle {
-    static let gutter: CGFloat = 18
-    static let raised = Color(hex: 0x272421)
-    static let chevron = AppTheme.textTertiary
+    static let gutter: CGFloat = RelaySpace.gutter
+    static var raised: Color { RelayThemeRuntime.palette.surface2 }
+    static var chevron: Color { AppTheme.textTertiary }
     static let small = Font.subheadline
     static let rowTitle = Font.subheadline
     /// Stable-width digits keep elapsed times from shifting the row.
@@ -870,50 +871,56 @@ private struct RelayIdleLiveRow: View {
 
 // MARK: - Turn Actions & Footer
 
-/// Minimal Paseo turn actions: quiet copy icon (with checkmark feedback),
-/// optional Fork menu ("Fork in new chat"), and Select text sheet trigger.
+/// Actions under a finished answer: Copy, and one menu for the rest. Two
+/// glyphs that read at a glance instead of three unlabeled ones (copy, a
+/// branch symbol, a text cursor) that each needed explaining.
 struct RelayMessageActions: View {
     let text: String
     var onFork: (() -> Void)? = nil
     @State private var selectingText = false
+
+    var body: some View {
+        RelayTurnActionStrip(text: text, onFork: onFork, selectingText: $selectingText)
+            .sheet(isPresented: $selectingText) { RelayTextSelectionSheet(text: text) }
+    }
+}
+
+/// Copy + More (fork, select text), shared by prose answers and run footers.
+struct RelayTurnActionStrip: View {
+    let text: String
+    var onFork: (() -> Void)? = nil
+    @Binding var selectingText: Bool
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             RelayCopyButton(text: text, iconOnly: true)
 
-            if let onFork {
-                Menu {
+            Menu {
+                if let onFork {
                     Button {
                         onFork()
                     } label: {
                         Label("Fork in new chat", systemImage: "arrow.triangle.branch")
                     }
-                } label: {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Fork conversation")
-                .accessibilityIdentifier("relay-turn-fork")
-            }
-
-            Button {
-                selectingText = true
+                Button {
+                    selectingText = true
+                } label: {
+                    Label("Select text", systemImage: "text.cursor")
+                }
             } label: {
-                Image(systemName: "text.cursor")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(theme.foregroundExtraMuted)
-                    .frame(width: 34, height: 34)
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Select text")
+            .accessibilityLabel("More actions")
+            .accessibilityIdentifier("relay-turn-fork")
         }
-        .padding(.top, 4)
-        .sheet(isPresented: $selectingText) { RelayTextSelectionSheet(text: text) }
+        // Full 44pt targets; the first glyph still lines up with the text above.
+        .padding(.leading, -14)
     }
 }
 
@@ -932,13 +939,14 @@ struct RelayCopyButton: View {
         } label: {
             if iconOnly {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(copied ? theme.statusSuccess : theme.foregroundExtraMuted)
-                    .frame(width: 34, height: 34)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(copied ? theme.foreground : theme.foregroundMuted)
+                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
+                    .contentTransition(.symbolEffect(.replace))
             } else {
                 Label(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .foregroundStyle(copied ? theme.statusSuccess : theme.foregroundMuted)
+                    .foregroundStyle(copied ? theme.foreground : theme.foregroundMuted)
                     .frame(minWidth: 64, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -1021,88 +1029,70 @@ struct RelayTurnFooter: View {
     @Environment(\.relayTheme) private var theme
     @State private var selectingText = false
 
+    /// One row under every run: what you can do with the answer on the left,
+    /// how the run went and where its log is on the right.
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: RelaySpace.sm) {
             if !job.status.isActive, let text = copyText?.trimmedNonEmpty {
-                RelayCopyButton(text: text, iconOnly: true)
+                RelayTurnActionStrip(text: text, onFork: onFork, selectingText: $selectingText)
+            }
 
-                if let onFork {
-                    Menu {
-                        Button {
-                            onFork()
-                        } label: {
-                            Label("Fork in new chat", systemImage: "arrow.triangle.branch")
-                        }
-                    } label: {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(theme.foregroundExtraMuted)
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                if job.status.isActive, let start = job.startedAt ?? job.createdAt {
+                    RelayStatusRing(isActive: true, size: 11, lineWidth: 1.4)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
+                            .monospacedDigit()
                     }
-                    .accessibilityLabel("Fork conversation")
-                    .accessibilityIdentifier("relay-turn-fork")
-                }
-
-                Button {
-                    selectingText = true
-                } label: {
-                    Image(systemName: "text.cursor")
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Select text")
-            }
-
-            if job.status.isActive, let start = job.startedAt ?? job.createdAt {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
-                        .font(RelayTheme.monoFont(11, weight: .regular))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .monospacedDigit()
-                }
-                .fixedSize()
-            } else if let outcome = job.status.outcomeWord {
-                if job.status.didFail {
-                    Text(outcome)
-                        .font(RelayTheme.uiFont(12.5, weight: .medium))
-                        .foregroundStyle(theme.statusDanger)
-                }
-                if let seconds = job.finishedSeconds, seconds >= 0.5 {
-                    Text(RelayStepClock.short(seconds))
-                        .font(RelayTheme.monoFont(11, weight: .regular))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .monospacedDigit()
+                    .fixedSize()
+                } else if job.status.outcomeWord != nil {
+                    if job.status.didFail, let outcome = job.status.outcomeWord {
+                        Text(outcome)
+                            .foregroundStyle(theme.statusDanger)
+                    }
+                    if let seconds = job.finishedSeconds, seconds >= 0.5 {
+                        if job.status.didFail {
+                            Text("·")
+                        }
+                        Text(RelayStepClock.short(seconds))
+                            .monospacedDigit()
+                    }
                 }
             }
+            .font(RelayTheme.footnoteFont)
+            .foregroundStyle(theme.foregroundExtraMuted)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: RelaySpace.sm)
 
-            Button("Activity", action: onFullLog)
-                .font(RelayTheme.uiFont(13, weight: .regular))
-                .foregroundStyle(theme.foregroundExtraMuted)
-                .frame(minHeight: 36)
+            Button(action: onFullLog) {
+                HStack(spacing: 3) {
+                    Text("Activity")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .font(RelayTheme.uiFont(14, weight: .medium))
+                .foregroundStyle(theme.foregroundMuted)
+                .frame(minHeight: RelayHitTarget.minimum)
+                // Widens the target toward the empty middle of the row, so the
+                // label still ends on the content edge.
+                .padding(.leading, RelaySpace.md)
                 .contentShape(Rectangle())
-                .accessibilityIdentifier("relay-job-full-log")
-                .accessibilityLabel("View full activity log")
+            }
+            .accessibilityIdentifier("relay-job-full-log")
+            .accessibilityLabel("View full activity log")
 
             if job.status.isActive {
                 Button(isCancelling ? "Stopping…" : "Stop", action: onCancel)
-                    .font(RelayTheme.uiFont(13, weight: .medium))
+                    .font(RelayTheme.uiFont(14, weight: .medium))
                     .foregroundStyle(theme.statusDanger)
-                    .frame(minWidth: 44, minHeight: 36)
+                    .frame(minWidth: RelayHitTarget.minimum, minHeight: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
-                    .padding(.leading, 8)
                     .disabled(isCancelling || job.status == .canceling)
                     .accessibilityLabel("Stop run")
             }
         }
         .buttonStyle(.plain)
         .lineLimit(1)
-        .padding(.top, 4)
         .sheet(isPresented: $selectingText) {
             if let text = copyText?.trimmedNonEmpty {
                 RelayTextSelectionSheet(text: text)

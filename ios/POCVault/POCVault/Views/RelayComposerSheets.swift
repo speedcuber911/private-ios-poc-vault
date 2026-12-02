@@ -16,17 +16,17 @@ enum RelayComposerPalette {
     /// The floating composer card.
     static let raisedCard = Color(hex: 0x30302D)
     /// Ground of every composer sheet.
-    static let sheetGround = AppTheme.bgCanvas
+    static var sheetGround: Color { AppTheme.bgCanvas }
     /// "+", mic, close, back, stop: one quiet circle.
-    static let quietFill = AppTheme.textPrimary.opacity(0.08)
-    static let groupFill = AppTheme.textPrimary.opacity(0.05)
-    static let tileFill = AppTheme.textPrimary.opacity(0.06)
-    static let selectedPillFill = AppTheme.textPrimary.opacity(0.16)
+    static var quietFill: Color { AppTheme.textPrimary.opacity(0.08) }
+    static var groupFill: Color { AppTheme.textPrimary.opacity(0.05) }
+    static var tileFill: Color { AppTheme.textPrimary.opacity(0.06) }
+    static var selectedPillFill: Color { AppTheme.textPrimary.opacity(0.16) }
     /// Values beside a row title, and the effort word in the model pill.
-    static let value = AppTheme.textPrimary.opacity(0.6)
+    static var value: Color { AppTheme.textPrimary.opacity(0.6) }
     /// Disabled send: cream, never dimmed ember.
-    static let disabledDisc = AppTheme.textPrimary.opacity(0.10)
-    static let disabledGlyph = AppTheme.textPrimary.opacity(0.38)
+    static var disabledDisc: Color { AppTheme.textPrimary.opacity(0.10) }
+    static var disabledGlyph: Color { AppTheme.textPrimary.opacity(0.38) }
 }
 
 // MARK: - Pure logic

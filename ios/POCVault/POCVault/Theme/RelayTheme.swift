@@ -30,30 +30,56 @@ enum RelayThemeID: String, CaseIterable, Identifiable, Codable, Hashable {
 
     var id: String { rawValue }
 
+    /// User-facing names. Raw values are persisted and stay stable; the names
+    /// describe the palette rather than borrowing another product's name.
     var displayName: String {
         switch self {
-        case .paseoDark: return "Paseo Dark"
+        case .paseoDark: return "Graphite"
         case .zinc: return "Zinc"
         case .midnight: return "Midnight"
-        case .claude: return "Claude"
-        case .ghostty: return "Ghostty"
-        case .pureBlack: return "Pure Black"
+        case .claude: return "Terracotta"
+        case .ghostty: return "Slate"
+        case .pureBlack: return "Black"
         case .light: return "Light"
         case .ember: return "Ember"
         }
     }
 
+    /// Order the picker shows: the default first, then light, then the rest.
+    static var pickerOrder: [RelayThemeID] {
+        [.paseoDark, .light, .pureBlack, .zinc, .midnight, .ghostty, .claude, .ember]
+    }
+
+    /// The accent that identifies the theme in the picker swatch.
     var swatchHex: UInt32 {
         switch self {
-        case .paseoDark: return 0x2D8B62
-        case .zinc: return 0x808080
-        case .midnight: return 0x4A6BA8
+        case .paseoDark: return 0xF2F0EA
+        case .zinc: return 0xE4E4E7
+        case .midnight: return 0x3B6FCF
         case .claude: return 0xD97757
-        case .ghostty: return 0x8CAAEE
-        case .pureBlack: return 0x000000
-        case .light: return 0xFFFFFF
+        case .ghostty: return 0x3570E0
+        case .pureBlack: return 0xF2F0EA
+        case .light: return 0x1A1A1E
         case .ember: return 0xD4804A
         }
+    }
+
+    /// The canvas behind the swatch's accent, so each swatch previews the theme.
+    var swatchCanvasHex: UInt32 {
+        switch self {
+        case .paseoDark: return 0x131315
+        case .zinc: return 0x18181B
+        case .midnight: return 0x161820
+        case .claude: return 0x1F1F1E
+        case .ghostty: return 0x282C34
+        case .pureBlack: return 0x000000
+        case .light: return 0xFFFFFF
+        case .ember: return 0x1C1B19
+        }
+    }
+
+    var swatchCanvasColor: Color {
+        Color(relayHex: swatchCanvasHex)
     }
 
     var swatchColor: Color {
@@ -191,27 +217,29 @@ struct RelayThemePalette: Equatable {
 
     // MARK: Presets
 
-    /// Paseo Dark — subtle teal-green tint (default).
+    /// Graphite — Relay's default: neutral ink surfaces with the ivory of the
+    /// app icon as the single accent. Colour is reserved for meaning (diffs,
+    /// errors, attention), never for decoration.
     static let paseoDark = makeDark(
         id: .paseoDark,
-        surfaceSidebar: 0x141716,
-        surface0: 0x181B1A,
-        surface1: 0x1E2120,
-        surface2: 0x272A29,
-        surface3: 0x434645,
-        surface4: 0x595B5B,
-        surfaceSidebarHover: 0x1F2120,
-        surfaceSidebarSelected: 0x282A29,
-        foreground: 0xFAFAFA,
-        foregroundMuted: 0xA1A5A4,
-        foregroundExtraMuted: 0x717574,
-        border: 0x252B2A,
-        borderAccent: 0x2F3534,
-        accent: 0x20744A,
-        accentBright: 0x7CCBA0,
-        accentForeground: 0xFFFFFF,
+        surfaceSidebar: 0x0F0F11,
+        surface0: 0x131315,
+        surface1: 0x1A1A1D,
+        surface2: 0x222226,
+        surface3: 0x2D2D32,
+        surface4: 0x434349,
+        surfaceSidebarHover: 0x19191C,
+        surfaceSidebarSelected: 0x232327,
+        foreground: 0xF2F0EA,
+        foregroundMuted: 0xA09F9A,
+        foregroundExtraMuted: 0x6C6B67,
+        border: 0x242428,
+        borderAccent: 0x303035,
+        accent: 0xF2F0EA,
+        accentBright: 0xFFFFFF,
+        accentForeground: 0x131315,
         destructive: 0xC64F43,
-        terminalBrightBlack: 0x434645
+        terminalBrightBlack: 0x434349
     )
 
     /// Zinc — neutral monochrome gray, no tint.
@@ -306,30 +334,30 @@ struct RelayThemePalette: Equatable {
         terminalBrightBlack: 0x4A4F5E
     )
 
-    /// Pure Black — OLED zero-luminance canvas with calibrated surface steps.
+    /// Black — OLED zero-luminance canvas with calibrated surface steps.
     static let pureBlack = makeDark(
         id: .pureBlack,
         surfaceSidebar: 0x000000,
         surface0: 0x000000,
-        surface1: 0x0A0A0A,
-        surface2: 0x181818,
-        surface3: 0x202020,
-        surface4: 0x2D2D2D,
-        surfaceSidebarHover: 0x111111,
-        surfaceSidebarSelected: 0x1D1D1D,
-        foreground: 0xFAFAFA,
-        foregroundMuted: 0xA1A1AA,
-        foregroundExtraMuted: 0x71717A,
-        border: 0x1C1C1C,
-        borderAccent: 0x242424,
-        accent: 0x20744A,
-        accentBright: 0x7CCBA0,
-        accentForeground: 0xFFFFFF,
+        surface1: 0x0E0E0F,
+        surface2: 0x19191A,
+        surface3: 0x252527,
+        surface4: 0x38383B,
+        surfaceSidebarHover: 0x111112,
+        surfaceSidebarSelected: 0x1C1C1E,
+        foreground: 0xF2F0EA,
+        foregroundMuted: 0x9E9D99,
+        foregroundExtraMuted: 0x6A6966,
+        border: 0x1C1C1E,
+        borderAccent: 0x29292B,
+        accent: 0xF2F0EA,
+        accentBright: 0xFFFFFF,
+        accentForeground: 0x000000,
         destructive: 0xC44A4A,
         terminalBrightBlack: 0x8A8A8A
     )
 
-    /// Light — crisp daylight palette with Paseo emerald accent.
+    /// Light — crisp daylight palette with an ink accent.
     static let light = RelayThemePalette(
         id: .light,
         isDark: false,
@@ -339,16 +367,16 @@ struct RelayThemePalette: Equatable {
         surface2: Color(relayHex: 0xF4F4F5),
         surface3: Color(relayHex: 0xE4E4E7),
         surface4: Color(relayHex: 0xD4D4D8),
-        surfaceSidebarHover: Color(relayHex: 0xE5E5E6),
-        surfaceSidebarSelected: Color(relayHex: 0xD4D4D5),
+        surfaceSidebarHover: Color(relayHex: 0xEAEAEC),
+        surfaceSidebarSelected: Color(relayHex: 0xE4E4E7),
         interactionHighlight: Color.black.opacity(0.06),
         foreground: Color(relayHex: 0x1A1A1E),
         foregroundMuted: Color(relayHex: 0x71717A),
         foregroundExtraMuted: Color(relayHex: 0xA1A1AA),
         border: Color(relayHex: 0xE4E4E7),
-        borderAccent: Color(relayHex: 0xECECF1),
-        accent: Color(relayHex: 0x20744A),
-        accentBright: Color(relayHex: 0x239956),
+        borderAccent: Color(relayHex: 0xD4D4D8),
+        accent: Color(relayHex: 0x1A1A1E),
+        accentBright: Color(relayHex: 0x1A1A1E),
         accentForeground: Color(relayHex: 0xFFFFFF),
         destructive: Color(relayHex: 0xB04138),
         destructiveForeground: Color(relayHex: 0xFFFFFF),
@@ -514,6 +542,9 @@ final class RelayThemeStore: ObservableObject {
     @Published var selectedTheme: RelayThemeID {
         didSet {
             defaults.set(selectedTheme.rawValue, forKey: Keys.selectedTheme)
+            if updatesSharedTypography {
+                RelayThemeRuntime.setPalette(RelayThemePalette.palette(for: selectedTheme))
+            }
         }
     }
 
@@ -602,6 +633,7 @@ final class RelayThemeStore: ObservableObject {
         if updatesSharedTypography {
             RelayThemeTypographyState.shared.setInterfaceFontSize(self.interfaceFontSize)
             RelayThemeTypographyState.shared.setCodeFontSize(self.codeFontSize)
+            RelayThemeRuntime.setPalette(RelayThemePalette.palette(for: self.selectedTheme))
         }
     }
 
@@ -646,6 +678,62 @@ private final class RelayThemeTypographyState: @unchecked Sendable {
         _codeFontSize = size
         lock.unlock()
     }
+}
+
+// MARK: - Active Palette Snapshot
+
+/// The palette the app is currently drawn in, readable from any context.
+///
+/// Views should prefer `@Environment(\.relayTheme)`. This snapshot exists so the
+/// older `AppTheme` tokens and non-view helpers resolve to the same palette
+/// instead of a fixed colour set of their own — one theme, every screen.
+enum RelayThemeRuntime {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var current: RelayThemePalette = .paseoDark
+
+    static var palette: RelayThemePalette {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    static func setPalette(_ palette: RelayThemePalette) {
+        lock.lock()
+        current = palette
+        lock.unlock()
+    }
+}
+
+// MARK: - Layout Tokens
+
+/// The spacing scale. Every gap, inset and padding in Relay is one of these
+/// steps, so screens line up with each other instead of each picking its own.
+enum RelaySpace {
+    static let xxs: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 8
+    static let md: CGFloat = 12
+    static let lg: CGFloat = 16
+    static let xl: CGFloat = 20
+    static let xxl: CGFloat = 24
+    static let xxxl: CGFloat = 32
+    /// Horizontal inset of full-width content (transcript, lists, sheets).
+    static let gutter: CGFloat = 16
+}
+
+/// Corner radii, smallest to largest. Continuous corners everywhere.
+enum RelayRadius {
+    static let xs: CGFloat = 6
+    static let sm: CGFloat = 8
+    static let md: CGFloat = 12
+    static let lg: CGFloat = 16
+    static let xl: CGFloat = 22
+}
+
+/// Minimum tappable size for any control (Apple HIG).
+enum RelayHitTarget {
+    static let minimum: CGFloat = 44
+    static let compact: CGFloat = 36
 }
 
 // MARK: - SwiftUI Environment & Typography Helpers
@@ -693,6 +781,30 @@ enum RelayTheme {
         let scaled = (size * RelayThemeTypographyState.shared.codeScale * 2).rounded() / 2
         return Font(UIFontMetrics.default.scaledFont(for: UIFont.monospacedSystemFont(ofSize: scaled, weight: .regular))).weight(weight)
     }
+
+    // MARK: Semantic type scale
+    //
+    // Eight steps cover every screen. New views pick one of these instead of an
+    // ad-hoc size, which is what keeps hierarchy legible across the app.
+
+    /// Empty-state and onboarding headlines.
+    static var displayFont: Font { uiFont(26, weight: .semibold) }
+    /// Sheet and screen titles.
+    static var titleFont: Font { uiFont(18, weight: .semibold) }
+    /// Row titles that lead a group, card titles.
+    static var headlineFont: Font { uiFont(16, weight: .semibold) }
+    /// Primary row text and controls.
+    static var bodyFont: Font { uiFont(16) }
+    /// Secondary row text, buttons in dense bars.
+    static var calloutFont: Font { uiFont(15) }
+    /// Supporting text under a title.
+    static var subheadlineFont: Font { uiFont(14) }
+    /// Metadata lines (time, counts, paths).
+    static var footnoteFont: Font { uiFont(13) }
+    /// Section labels above grouped content.
+    static var sectionFont: Font { uiFont(13, weight: .semibold) }
+    /// The smallest legible text: badges and counters.
+    static var captionFont: Font { uiFont(12, weight: .medium) }
 }
 
 // MARK: - Deterministic Identity Colors (Paseo identity-colors.ts)

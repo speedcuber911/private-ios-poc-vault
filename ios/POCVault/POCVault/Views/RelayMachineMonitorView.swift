@@ -126,62 +126,34 @@ struct RelayMachineMonitorView: View {
                 statusPage(
                     status: "Unavailable",
                     warn: false,
-                    info: Self.unsupportedInfo
+                    info: Self.unsupportedInfo,
+                    message: "This machine's Relay service is too old to report usage. Update relayd, then open Usage again."
                 )
             } else if let errorMessage = model.errorMessage {
-                VStack(alignment: .leading, spacing: 20) {
-                    statusHeader(
-                        status: unreachableStatusLabel,
-                        warn: !isPowerStatePending,
-                        info: canControlPower ? Self.powerInfo : Self.usageInfo
-                    )
-                    if isPowerStatePending {
-                        Text("Checking whether this machine is powered on…")
-                            .font(AppTheme.uiFont(size: 16))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    } else if powerModel.status != .off {
-                        Text(errorMessage)
-                            .font(AppTheme.uiFont(size: 16))
-                            .foregroundStyle(AppTheme.statusError)
-                    } else {
-                        Text("This machine is stopped. Turn Power on from here. No Relay account needed.")
-                            .font(AppTheme.uiFont(size: 16))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    if canControlPower {
-                        Button("Try again") {
-                            Task { await model.refresh(client: client) }
-                        }
-                        .buttonStyle(RelayOutlineButtonStyle())
-                    } else {
-                        Button("Try again") {
-                            Task { await model.refresh(client: client) }
-                        }
-                        .buttonStyle(RelayPrimaryButtonStyle())
-                    }
-                    if let notice = powerModel.notice {
-                        Text(notice)
-                            .font(AppTheme.uiFont(size: 15))
-                            .foregroundStyle(AppTheme.statusError)
-                    }
-                }
-                .padding(22)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                statusPage(
+                    status: unreachableStatusLabel,
+                    warn: !isPowerStatePending && powerModel.status != .off,
+                    info: canControlPower ? Self.powerInfo : Self.usageInfo,
+                    message: isPowerStatePending
+                        ? "Checking whether this machine is on…"
+                        : powerModel.status == .off
+                            ? "This machine is off. Turn it on with the switch above."
+                            : errorMessage,
+                    isWorking: isPowerStatePending || errorMessage.hasSuffix("…"),
+                    showsRetry: !isPowerStatePending
+                )
             } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    statusHeader(status: "Reading", warn: false, info: Self.usageInfo)
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Reading this machine…")
-                            .font(AppTheme.uiFont(size: 15))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                }
-                .padding(22)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                statusPage(
+                    status: "Connecting",
+                    warn: false,
+                    info: Self.usageInfo,
+                    message: "Reading this machine…",
+                    isWorking: true,
+                    showsRetry: false
+                )
             }
         }
-        .background(AppTheme.bgCanvas.ignoresSafeArea())
+        .background(AppTheme.canvasGradient.ignoresSafeArea())
         .tint(AppTheme.accent)
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
@@ -223,14 +195,14 @@ struct RelayMachineMonitorView: View {
             resizeSheet
         }
         .modifier(RelayResizeProgressPresenter(model: powerModel))
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
     }
 
     // MARK: - btop-style usage (canvas "B · One screen")
 
     private func usageScroll(_ stats: RelayMachineStats) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: RelaySpace.md) {
                 compactHeader(stats)
                 if !stats.firingAlerts.isEmpty {
                     attention(stats)
@@ -248,8 +220,11 @@ struct RelayMachineMonitorView: View {
                     processBox(processes)
                 }
                 Text("\(stats.jobs.active) runs active · \(stats.jobs.queued) queued")
-                    .font(AppTheme.monoFont(size: 12))
+                    .font(RelayTheme.footnoteFont)
+                    .monospacedDigit()
                     .foregroundStyle(AppTheme.textSecondary)
+                    .padding(.horizontal, RelaySpace.xs)
+                    .padding(.top, RelaySpace.xs)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -259,32 +234,12 @@ struct RelayMachineMonitorView: View {
 
     private func compactHeader(_ stats: RelayMachineStats) -> some View {
         let headline = headline(stats)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    RelayCapsLabel(
-                        text: headline.text,
-                        color: headline.warn ? AppTheme.statusWarn : AppTheme.textSecondary,
-                        size: 10
-                    )
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(stats.host.hostname ?? machineName)
-                            .font(AppTheme.uiFont(size: 26, weight: .semibold))
-                            .foregroundStyle(AppTheme.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        RelayInfoButton(title: "Usage", message: Self.usageInfo)
-                    }
-                }
-                Spacer(minLength: 8)
-                if canControlPower {
-                    powerSwitch(showsLabel: false)
-                }
-            }
-            if canControlPower, let instanceType = powerModel.instanceType {
-                instanceRow(instanceType)
-            }
-        }
+        return statusHeader(
+            status: headline.text,
+            warn: headline.warn,
+            name: stats.host.hostname ?? machineName,
+            info: Self.usageInfo
+        )
     }
 
     /// The caps line over the machine name. The last sample outlives the
@@ -360,7 +315,7 @@ struct RelayMachineMonitorView: View {
         .presentationDetents([.medium, .large])
         .presentationBackground(AppTheme.bgCanvas)
         .tint(AppTheme.accent)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
     }
 
     private func cpuBox(_ stats: RelayMachineStats) -> some View {
@@ -369,7 +324,7 @@ struct RelayMachineMonitorView: View {
         let dense = cores.count > 16
         let loads = [stats.cpu.load1, stats.cpu.load5, stats.cpu.load15]
             .compactMap { $0.map { String(format: "%.2f", $0) } }
-        return RelayMonitorBox(number: 1, title: "cpu", trailing: stats.lastUpdatedText) {
+        return RelayMonitorBox(number: 1, title: "CPU", trailing: stats.lastUpdatedText) {
             RelayDotGraph(
                 values: series(stats, \.cpuPercent, current: stats.cpu.usedPercent),
                 maximum: 100,
@@ -437,7 +392,7 @@ struct RelayMachineMonitorView: View {
         let used = stats.memory.usedPercent
         return RelayMonitorBox(
             number: 2,
-            title: "mem",
+            title: "Memory",
             trailing: stats.memory.totalBytes.map { RelayMachineStats.shortBytesText($0) },
             spacing: 7,
             horizontalPadding: 10
@@ -456,7 +411,7 @@ struct RelayMachineMonitorView: View {
     private func diskBox(_ stats: RelayMachineStats) -> some View {
         RelayMonitorBox(
             number: 3,
-            title: "disk",
+            title: "Disk",
             trailing: stats.disk.path,
             spacing: 7,
             horizontalPadding: 10
@@ -491,7 +446,7 @@ struct RelayMachineMonitorView: View {
     private func networkBox(_ stats: RelayMachineStats) -> some View {
         let inbound = series(stats, \.netRxBytesPerSec, current: stats.network?.rxBytesPerSec)
         let outbound = series(stats, \.netTxBytesPerSec, current: stats.network?.txBytesPerSec)
-        return RelayMonitorBox(number: 4, title: "net") {
+        return RelayMonitorBox(number: 4, title: "Network") {
             HStack(alignment: .center, spacing: 12) {
                 VStack(spacing: 0) {
                     RelayDotGraph(values: inbound, maximum: peak(inbound), rows: 2, fill: .height(RelayHeat.inbound))
@@ -510,7 +465,7 @@ struct RelayMachineMonitorView: View {
     }
 
     private func processBox(_ processes: [RelayMachineStats.Process]) -> some View {
-        RelayMonitorBox(number: 5, title: "proc", trailing: "cpu ↓", spacing: 0) {
+        RelayMonitorBox(number: 5, title: "Processes", trailing: "by CPU", spacing: 0) {
             processRow(pid: "pid", name: "program", graph: nil, cpu: "cpu%", memory: "mem", header: true)
             ForEach(processes) { process in
                 let history = (process.history ?? []).compactMap { $0 }
@@ -616,12 +571,57 @@ struct RelayMachineMonitorView: View {
         )
     }
 
-    private func statusPage(status: String, warn: Bool, info: String) -> some View {
-        statusHeader(status: status, warn: warn, info: info)
-            .padding(22)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    /// Usage without numbers to show: the machine as a card (name, state,
+    /// power), then one line saying why and what happens next.
+    private func statusPage(
+        status: String,
+        warn: Bool,
+        info: String,
+        message: String? = nil,
+        isWorking: Bool = false,
+        showsRetry: Bool = true
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: RelaySpace.lg) {
+                statusHeader(status: status, warn: warn, info: info)
+
+                if let message {
+                    HStack(alignment: .firstTextBaseline, spacing: RelaySpace.sm) {
+                        if isWorking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                        }
+                        Text(message)
+                            .font(RelayTheme.subheadlineFont)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, RelaySpace.xs)
+                }
+
+                if showsRetry {
+                    RelayButton("Try again", variant: .secondary, size: .sm, systemImage: "arrow.clockwise") {
+                        Task { await model.refresh(client: client) }
+                    }
+                    .padding(.horizontal, RelaySpace.xs)
+                }
+
+                if let notice = powerModel.notice {
+                    Text(notice)
+                        .font(RelayTheme.subheadlineFont)
+                        .foregroundStyle(AppTheme.statusError)
+                        .padding(.horizontal, RelaySpace.xs)
+                }
+            }
+            .padding(.horizontal, RelaySpace.lg)
+            .padding(.top, RelaySpace.md)
+            .padding(.bottom, RelaySpace.xxxl)
+        }
     }
 
+    /// The machine as one card: a tile, its name, its state in words, and —
+    /// where this phone can control it — the power switch and size.
     private func statusHeader(
         status: String,
         warn: Bool,
@@ -630,36 +630,54 @@ struct RelayMachineMonitorView: View {
         updated: String? = nil,
         info: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                RelayCapsLabel(
-                    text: status,
-                    color: warn ? AppTheme.statusWarn : AppTheme.textTertiary,
-                    size: 10
-                )
-                Spacer()
-                if let updated {
-                    Text(updated)
-                        .font(AppTheme.monoFont(size: 12))
-                        .foregroundStyle(AppTheme.textTertiary)
-                        .monospacedDigit()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: RelaySpace.md) {
+                RelayProjectIcon(name: name ?? machineName, systemImage: "desktopcomputer", size: 40)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: RelaySpace.xs) {
+                        Text(name ?? machineName)
+                            .font(RelayTheme.uiFont(18, weight: .semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        RelayInfoButton(title: "Usage", message: info)
+                    }
+                    HStack(spacing: 5) {
+                        Text(status)
+                            .foregroundStyle(warn ? AppTheme.statusWarn : AppTheme.textSecondary)
+                        if let uptime {
+                            Text("· up \(uptime)")
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        if let updated {
+                            Text("· \(updated)")
+                                .foregroundStyle(AppTheme.textTertiary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .font(RelayTheme.footnoteFont)
+                    .lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(name ?? machineName)
-                    .font(AppTheme.uiFont(size: 26, weight: .semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                RelayInfoButton(title: "Usage", message: info)
-            }
-            Text(uptime.map { "This machine · up \($0)" } ?? "This machine")
-                .font(AppTheme.uiFont(size: 14))
-                .foregroundStyle(AppTheme.textSecondary)
+            .padding(RelaySpace.lg)
+
             if canControlPower {
+                Rectangle().fill(AppTheme.hairline).frame(height: 1)
                 powerSwitch(showsLabel: true)
+                    .padding(.horizontal, RelaySpace.lg)
+                    .padding(.vertical, RelaySpace.md)
                 if let instanceType = powerModel.instanceType {
                     instanceRow(instanceType)
+                        .padding(.horizontal, RelaySpace.lg)
                 }
             }
+        }
+        .background(AppTheme.bgCanvas, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                .strokeBorder(AppTheme.hairline, lineWidth: 1)
         }
     }
 
@@ -732,23 +750,32 @@ struct RelayMonitorBox<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: RelaySpace.md) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(AppTheme.uiFont(size: 16, weight: .semibold))
+                Text(title)
+                    .font(RelayTheme.sectionFont)
+                    .foregroundStyle(AppTheme.textSecondary)
                 Spacer(minLength: 12)
                 if let trailing {
                     Text(trailing)
-                        .font(AppTheme.uiFont(size: 13))
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(RelayTheme.footnoteFont)
+                        .foregroundStyle(AppTheme.textTertiary)
                         .monospacedDigit()
+                        .lineLimit(1)
                 }
             }
             VStack(alignment: .leading, spacing: spacing) { content }
-                .font(AppTheme.uiFont(size: 14))
+                .font(RelayTheme.subheadlineFont)
+                .monospacedDigit()
         }
-        .padding(.vertical, 16)
-        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, RelaySpace.lg)
+        .padding(.horizontal, max(horizontalPadding, RelaySpace.md))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(AppTheme.bgCanvas, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                .strokeBorder(AppTheme.hairline, lineWidth: 1)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

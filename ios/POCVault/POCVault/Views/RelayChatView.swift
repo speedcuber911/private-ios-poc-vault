@@ -7,8 +7,8 @@ import UIKit
 /// Shared legacy style tokens kept for compatibility with sibling views
 /// (`RelayApprovalCard`, `RelayComposerSheets`, `RelayMarkdownViews`).
 enum RelayChatStyle {
-    static let secondary = AppTheme.textPrimary.opacity(0.72)
-    static let surface = AppTheme.textPrimary.opacity(0.06)
+    static var secondary: Color { AppTheme.textSecondary }
+    static var surface: Color { RelayThemeRuntime.palette.surface2 }
     static let bodyFont = Font.body
     static let labelFont = Font.subheadline
 }
@@ -102,14 +102,20 @@ struct RelayQueuedInputs: View {
                         }
                         Spacer(minLength: 4)
                         if message.status == "queued", canSteer {
-                            Button(provider == .codex ? "Steer now" : "Send now") {
+                            Button {
                                 onSendNow(message)
+                            } label: {
+                                // A 32pt capsule inside a 40pt target.
+                                Text(provider == .codex ? "Steer now" : "Send now")
+                                    .font(RelayTheme.uiFont(12.5, weight: .medium))
+                                    .foregroundStyle(theme.accentBright)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 32)
+                                    .background(theme.surface2, in: Capsule())
+                                    .frame(minHeight: 40)
+                                    .contentShape(Rectangle())
                             }
-                            .font(RelayTheme.uiFont(12.5, weight: .medium))
-                            .foregroundStyle(theme.accentBright)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 32)
-                            .background(theme.surface2, in: Capsule())
+                            .buttonStyle(.plain)
                             .disabled(isSending)
                         }
                     }
@@ -282,17 +288,6 @@ struct RelayChatView: View {
                             floatingTracksRow(subagents: subagents, todos: todos)
                         }
 
-                        if let onChooseProject {
-                            if viewModel.messages.isEmpty {
-                                Button(action: onChooseProject) { projectContextLabel }
-                                    .buttonStyle(.plain)
-                                    .disabled(viewModel.isSending)
-                                    .accessibilityIdentifier("relay-chat-project")
-                            } else {
-                                projectContextLabel
-                            }
-                        }
-
                         RelayComposer(
                             text: $viewModel.prompt,
                             attachments: $viewModel.draftAttachments,
@@ -362,7 +357,11 @@ struct RelayChatView: View {
                             },
                             onRequestWorkspaceFiles: {
                                 Task { await loadWorkspaceFilesIfNeeded() }
-                            }
+                            },
+                            // Where a new chat runs is chosen in the composer, before the
+                            // first send; afterwards the header names the workspace.
+                            projectName: viewModel.projectLabel,
+                            onChooseProject: viewModel.messages.isEmpty && !viewModel.isSending ? onChooseProject : nil
                         )
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -463,6 +462,7 @@ struct RelayChatView: View {
                     .overlay {
                         Capsule().strokeBorder(theme.border, lineWidth: 1)
                     }
+                    .compositingGroup()
                     .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
@@ -677,55 +677,51 @@ struct RelayChatView: View {
             }
     }
 
-    private var projectContextLabel: some View {
-        HStack(spacing: 8) {
-            if let name = viewModel.projectLabel {
-                RelayProjectIcon(name: name, seed: viewModel.workspacePath ?? name, size: 18)
-                Text(name)
-                    .font(RelayTheme.uiFont(14, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-            } else {
-                Image(systemName: "folder")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                Text("Choose project")
-                    .font(RelayTheme.uiFont(14, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-            }
-            Spacer(minLength: 0)
-        }
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-        .padding(.horizontal, 18)
-        .contentShape(Rectangle())
-    }
-
     private var isEmptyConversation: Bool {
         viewModel.messages.isEmpty && !viewModel.isLoadingThreadDetail && viewModel.errorMessage == nil
     }
 
+    /// A new chat shows where it will run — the folder on the machine — and
+    /// nothing else. The composer below is the call to action.
     private var welcomeCanvas: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: RelaySpace.md) {
             Spacer()
             if let project = viewModel.projectLabel {
-                HStack(spacing: 8) {
-                    RelayProjectIcon(name: project, seed: viewModel.workspacePath ?? project, size: 22)
-                    Text(project)
-                        .font(RelayTheme.uiFont(14, weight: .medium))
-                        .foregroundStyle(theme.foregroundMuted)
+                RelayProjectIcon(name: project, seed: viewModel.workspacePath ?? project, size: 44)
+                    .padding(.bottom, RelaySpace.xs)
+                Text(project)
+                    .font(RelayTheme.uiFont(20, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("relay-chat-welcome")
+                if let path = viewModel.folderPathLabel?.trimmedNonEmpty {
+                    Text(path)
+                        .font(RelayTheme.monoFont(12))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .lineLimit(1)
+                        .truncationMode(.head)
                 }
-                .padding(.bottom, 4)
+            } else {
+                Image(systemName: "folder")
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .frame(width: 44, height: 44)
+                    .background(theme.surface2, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
+                    .padding(.bottom, RelaySpace.xs)
+                Text("No folder chosen")
+                    .font(RelayTheme.uiFont(20, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                    .accessibilityIdentifier("relay-chat-welcome")
+                if let onChooseProject {
+                    RelayButton("Choose a folder", variant: .secondary, size: .sm, action: onChooseProject)
+                        .padding(.top, RelaySpace.xs)
+                        .accessibilityIdentifier("relay-chat-project")
+                }
             }
-            Text("What are we\nworking on?")
-                .font(RelayTheme.uiFont(28, weight: .medium))
-                .foregroundStyle(theme.foreground)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .padding(.horizontal, 28)
-                .accessibilityIdentifier("relay-chat-welcome")
             Spacer()
-            Spacer().frame(maxHeight: 56)
+            Spacer().frame(maxHeight: 40)
         }
+        .padding(.horizontal, RelaySpace.xxxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1229,7 +1225,7 @@ private struct RelayFloatingTasksPill: View {
                 } else {
                     Image(systemName: "checklist")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(completedCount == items.count ? theme.statusSuccess : theme.foregroundMuted)
+                        .foregroundStyle(theme.foregroundMuted)
                 }
                 Text(label)
                     .font(RelayTheme.uiFont(13, weight: .medium))
@@ -1243,6 +1239,7 @@ private struct RelayFloatingTasksPill: View {
             .overlay {
                 Capsule().strokeBorder(theme.border, lineWidth: 1)
             }
+            .compositingGroup()
             .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 8, y: 3)
             .contentShape(Capsule())
         }
@@ -1265,33 +1262,11 @@ private struct RelayTasksSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "checklist")
-                    .font(.system(size: 16))
-                    .foregroundStyle(theme.foregroundMuted)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tasks")
-                        .font(RelayTheme.uiFont(16, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                    Text("\(completedCount) of \(items.count) completed")
-                        .font(RelayTheme.uiFont(12.5))
-                        .foregroundStyle(theme.foregroundMuted)
-                }
-                Spacer()
-                RelayToolbarIconButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close tasks",
-                    iconSize: 14,
-                    weight: .medium,
-                    isMuted: true
-                ) {
-                    dismiss()
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Rectangle().fill(theme.border).frame(height: 1)
+            RelaySheetHeader(
+                "Tasks",
+                subtitle: "\(completedCount) of \(items.count) done",
+                onClose: { dismiss() }
+            )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1304,7 +1279,7 @@ private struct RelayTasksSheet: View {
                                 if isDone {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(theme.statusSuccess)
+                                        .foregroundStyle(theme.foregroundMuted)
                                 } else if isActive {
                                     RelayStatusRing(isActive: true, size: 13, lineWidth: 1.5, showsCenterDot: true)
                                 } else {
@@ -1316,7 +1291,7 @@ private struct RelayTasksSheet: View {
                             .frame(width: 18, height: 20, alignment: .center)
 
                             Text(item.text)
-                                .font(RelayTheme.uiFont(14.5))
+                                .font(RelayTheme.uiFont(15))
                                 .foregroundStyle(isDone ? theme.foregroundMuted : theme.foreground)
                                 .strikethrough(isDone, color: theme.foregroundExtraMuted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1639,8 +1614,12 @@ private struct RelayComposerCommand: Identifiable {
 private struct RelayComposer: View {
     private enum Layout {
         static let horizontalInset: CGFloat = 12
-        static let controlHeight: CGFloat = 40
-        static let actionSize: CGFloat = 36
+        /// The bottom rail: every control gets a full-height target.
+        static let controlHeight: CGFloat = 44
+        /// Each control's tap target inside the rail.
+        static let actionSize: CGFloat = 40
+        /// What a control draws inside its target: a filled capsule or circle.
+        static let chipHeight: CGFloat = 32
         static let discSize: CGFloat = 36
         static let cardRadius: CGFloat = 22
         static let rowSpacing: CGFloat = 8
@@ -1696,6 +1675,10 @@ private struct RelayComposer: View {
     var onRemoveLocalQueue: (RelayLocalQueuedDraft) -> Void = { _ in }
     var onSendServerQueueNow: (RelayJobInputMessage) -> Void = { _ in }
     var onRequestWorkspaceFiles: () -> Void = {}
+    /// The folder a new chat will run in. The chip shows only while it can still
+    /// be changed (before the first message).
+    var projectName: String? = nil
+    var onChooseProject: (() -> Void)? = nil
 
     @State private var showingSendOptions = false
     @State private var isFocused = false
@@ -1875,7 +1858,7 @@ private struct RelayComposer: View {
 
     private var queueTrackLane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(localQueue) { draft in
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: "clock")
@@ -1890,14 +1873,14 @@ private struct RelayComposer: View {
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                        HStack(spacing: 2) {
+                        HStack(spacing: 0) {
                             Button {
                                 onEditLocalQueue(draft)
                             } label: {
                                 Image(systemName: "pencil")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(theme.foregroundMuted)
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 36, height: 36)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -1909,7 +1892,7 @@ private struct RelayComposer: View {
                                 Image(systemName: "arrow.up.circle")
                                     .font(.system(size: 13.5, weight: .medium))
                                     .foregroundStyle(theme.accentBright)
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 36, height: 36)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -1921,7 +1904,7 @@ private struct RelayComposer: View {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(theme.foregroundExtraMuted)
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 36, height: 36)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -1941,7 +1924,7 @@ private struct RelayComposer: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
             .background(theme.surface2.opacity(0.45))
 
             Rectangle()
@@ -2053,13 +2036,14 @@ private struct RelayComposer: View {
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .strokeBorder(theme.border, lineWidth: 1)
         }
+        .compositingGroup()
         .shadow(color: Color.black.opacity(theme.isDark ? 0.24 : 0.06), radius: 10, x: 0, y: 4)
     }
 
     // MARK: - 40pt Bottom Toolbar Rail
 
     private var controlBar: some View {
-        HStack(alignment: .center, spacing: 2) {
+        HStack(alignment: .center, spacing: 6) {
             if dictation.isActive {
                 RelayDictationControls(
                     levels: dictation.levels,
@@ -2070,6 +2054,9 @@ private struct RelayComposer: View {
                 )
             } else {
                 addButton
+                if let onChooseProject {
+                    projectChip(action: onChooseProject)
+                }
                 modelPill
                 Spacer(minLength: 0)
                 if AppConfiguration.supportsDictation {
@@ -2079,6 +2066,35 @@ private struct RelayComposer: View {
             trailingActionDisc
         }
         .frame(height: Layout.controlHeight)
+    }
+
+    private func projectChip(action: @escaping () -> Void) -> some View {
+        Button {
+            isFocused = false
+            action()
+        } label: {
+            railChip {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                    // The folder's name gives way first when the rail is
+                    // short; the model beside it keeps its label.
+                    Text(projectName?.trimmedNonEmpty ?? "Folder")
+                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 104, alignment: .leading)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(theme.foregroundMuted)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("relay-chat-project")
+        .accessibilityLabel("Folder: \(projectName ?? "none"). Change folder")
     }
 
     private var addButton: some View {
@@ -2118,16 +2134,20 @@ private struct RelayComposer: View {
 
             Divider()
 
+            // Permissions are set in the Model sheet; skills are the one agent
+            // option that belongs with what you attach to a message.
             Button {
                 isFocused = false
-                addSheetStart = .root
+                addSheetStart = .skills
             } label: {
-                Label("Permissions & Skills…", systemImage: "slider.horizontal.3")
+                Label("Skills…", systemImage: "sparkles")
             }
         } label: {
-            Image(systemName: "paperclip")
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(theme.foregroundMuted)
+            Image(systemName: "plus")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(theme.foreground)
+                .frame(width: Layout.chipHeight, height: Layout.chipHeight)
+                .background(theme.fieldFill, in: Circle())
                 .frame(width: Layout.actionSize, height: Layout.actionSize)
                 .contentShape(Circle())
         }
@@ -2140,29 +2160,42 @@ private struct RelayComposer: View {
             isFocused = false
             showingModelPicker = true
         } label: {
-            HStack(spacing: 6) {
-                if let provider = selectedChoice?.executionProvider {
-                    RelayComposerProviderMark(provider: provider, size: 15, color: theme.foregroundMuted)
+            railChip {
+                HStack(spacing: 6) {
+                    if let provider = selectedChoice?.executionProvider {
+                        RelayComposerProviderMark(provider: provider, size: 14, color: theme.foregroundMuted)
+                    }
+                    Text(selectedChoice?.shortModelLabel ?? "Choose model")
+                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 128)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(theme.foregroundMuted)
                 }
-                Text(selectedChoice?.shortModelLabel ?? "Choose model")
-                    .font(RelayTheme.uiFont(14, weight: .regular))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(theme.foregroundExtraMuted)
             }
-            .padding(.horizontal, 8)
-            .frame(height: Layout.actionSize)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutPriority(1)
         .accessibilityIdentifier("relay-model-chip")
         .accessibilityLabel(RelayComposerLogic.pillAccessibilityLabel(
             model: selectedChoice?.shortModelLabel,
             effort: effortLabel
         ))
+    }
+
+    /// A rail control's face: a quiet filled capsule inside its full-height
+    /// target, so a chip reads as a button and the gap around it still counts.
+    private func railChip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 11)
+            .frame(height: Layout.chipHeight)
+            .background(theme.fieldFill, in: Capsule())
+            .frame(height: Layout.actionSize)
+            .contentShape(Rectangle())
     }
 
     private var micButton: some View {
@@ -2319,7 +2352,7 @@ private struct RelayComposer: View {
                 .accessibilityIdentifier("relay-prompt-sending")
             } else if let harnessStatus, harnessStatus.isConfirmedUnavailable {
                 HStack(alignment: .center, spacing: 8) {
-                    Text(harnessStatus.actionMessage ?? "This provider is not ready on the linked computer.")
+                    Text(relayInlineMarkdown: harnessStatus.actionMessage ?? "This agent isn't ready on your machine.")
                         .font(RelayTheme.uiFont(13.5))
                         .foregroundStyle(theme.statusWarning)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2518,6 +2551,7 @@ private struct RelayComposer: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(theme.border, lineWidth: 1)
         }
+        .compositingGroup()
         .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.10), radius: 10, y: 4)
         .accessibilityIdentifier("relay-file-mention-palette")
     }
@@ -2627,6 +2661,7 @@ private struct RelayComposer: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(theme.border, lineWidth: 1)
         }
+        .compositingGroup()
         .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.10), radius: 10, y: 4)
         .accessibilityIdentifier("relay-slash-palette")
     }
@@ -2831,6 +2866,20 @@ private struct RelayPaseoModelOptionsSheet: View {
         return RelayModelSheetTab.initial(for: visibleSections, selectedChoice: selectedChoice)
     }
 
+    /// The header names what is selected by where it lives, so browsing
+    /// another agent's list never makes the selection read as one of its models.
+    private var selectionSummary: String? {
+        guard let selectedChoice else { return nil }
+        switch RelayModelSheetTab.owner(of: selectedChoice, in: visibleSections) {
+        case .agent(let provider):
+            return "\(RelayModelChoice.harnessTitle(for: provider)) · \(selectedChoice.shortModelLabel)"
+        case .chat:
+            return "Chat · \(selectedChoice.chipLabel)"
+        case nil:
+            return selectedChoice.chipLabel
+        }
+    }
+
     private var showsEffort: Bool {
         !efforts.isEmpty && RelayModelSheetTab.showsEffort(
             visibleTab: activeTab,
@@ -2842,79 +2891,75 @@ private struct RelayPaseoModelOptionsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if let p = selectedChoice?.executionProvider {
-                    RelayComposerProviderMark(provider: p, size: 17, color: theme.foregroundMuted)
-                }
-                Text("Model & Controls")
-                    .font(RelayTheme.uiFont(16, weight: .medium))
-                    .foregroundStyle(theme.foreground)
-                Spacer()
-                RelayToolbarIconButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close",
-                    iconSize: 14,
-                    weight: .medium,
-                    isMuted: true,
-                    action: onClose
-                )
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Rectangle().fill(theme.border).frame(height: 1)
+            RelaySheetHeader("Model", subtitle: selectionSummary, onClose: onClose)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if threadProvider == nil, tabs.count > 1 {
-                        HStack(spacing: 8) {
-                            ForEach(tabs) { candidate in
-                                let isSelected = candidate == activeTab
-                                Button {
-                                    pickedTab = candidate
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        if case .agent(let p) = candidate {
-                                            RelayComposerProviderMark(
-                                                provider: p,
-                                                size: 13,
-                                                color: isSelected ? theme.foreground : theme.foregroundMuted
-                                            )
+                VStack(alignment: .leading, spacing: RelaySpace.xxl) {
+                    // The agent is chosen from a menu so every name is shown in
+                    // full; a row of five chips truncated each to "C…".
+                    if threadProvider == nil, tabs.count > 1, let activeTab {
+                        sheetSection("Agent") {
+                            RelaySettingsCard {
+                                Menu {
+                                    ForEach(tabs) { candidate in
+                                        Button {
+                                            pickedTab = candidate
+                                        } label: {
+                                            if candidate == activeTab {
+                                                Label(candidate.title, systemImage: "checkmark")
+                                            } else {
+                                                Text(candidate.title)
+                                            }
                                         }
-                                        Text(candidate.title)
-                                            .font(RelayTheme.uiFont(13.5, weight: isSelected ? .medium : .regular))
-                                            .lineLimit(1)
+                                        .accessibilityIdentifier("relay-model-agent-\(candidate.id)")
                                     }
-                                    .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 34)
-                                    .background(isSelected ? theme.surface2 : Color.clear, in: Capsule())
-                                    .overlay {
-                                        Capsule().strokeBorder(isSelected ? theme.borderAccent : theme.border, lineWidth: 1)
+                                } label: {
+                                    HStack(spacing: RelaySpace.md) {
+                                        Group {
+                                            if case .agent(let p) = activeTab {
+                                                RelayComposerProviderMark(provider: p, size: 17, color: theme.foregroundMuted)
+                                            } else {
+                                                Image(systemName: "bubble.left")
+                                                    .font(.system(size: 15))
+                                                    .foregroundStyle(theme.foregroundMuted)
+                                            }
+                                        }
+                                        .frame(width: 22)
+                                        Text(activeTab.title)
+                                            .font(RelayTheme.uiFont(16))
+                                            .foregroundStyle(theme.foreground)
+                                        Spacer()
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(theme.foregroundExtraMuted)
                                     }
+                                    .padding(.horizontal, RelaySpace.lg)
+                                    .frame(minHeight: 52)
+                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("relay-model-agent-\(candidate.id)")
+                                .accessibilityLabel("Agent: \(activeTab.title)")
                             }
                         }
                     }
 
                     if let tab = activeTab {
                         let choices = tab.choices(in: visibleSections)
-                        RelaySettingsCard {
-                            ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
-                                let isSelected = choice == selectedChoice
-                                RelaySettingsRow(
-                                    tab.rowTitle(for: choice),
-                                    showsTopDivider: index > 0,
-                                    action: {
-                                        withAnimation(.easeOut(duration: 0.16)) { onPickChoice(choice) }
-                                    }
-                                ) {
-                                    if isSelected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(theme.accentBright)
+                        sheetSection("Model") {
+                            RelaySettingsCard {
+                                ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                                    let isSelected = choice == selectedChoice
+                                    RelaySettingsRow(
+                                        tab.rowTitle(for: choice),
+                                        showsTopDivider: index > 0,
+                                        action: {
+                                            withAnimation(.easeOut(duration: 0.16)) { onPickChoice(choice) }
+                                        }
+                                    ) {
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(theme.foreground)
+                                        }
                                     }
                                 }
                             }
@@ -2922,31 +2967,13 @@ private struct RelayPaseoModelOptionsSheet: View {
                     }
 
                     if showsEffort {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Reasoning Effort")
-                                .font(RelayTheme.uiFont(13, weight: .medium))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .padding(.horizontal, 4)
-
-                            HStack(spacing: 6) {
-                                ForEach(efforts) { effort in
-                                    let isSelected = effort == (selectedEffort ?? efforts.first)
-                                    Button {
-                                        onPickEffort(effort)
-                                    } label: {
-                                        Text(effort.label)
-                                            .font(RelayTheme.uiFont(13, weight: isSelected ? .medium : .regular))
-                                            .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: 36)
-                                            .background(isSelected ? theme.surface2 : theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .strokeBorder(isSelected ? theme.borderAccent : theme.border, lineWidth: 1)
-                                            }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        sheetSection("Reasoning effort") {
+                            RelaySegmentedControl(
+                                segments: efforts.map { .init($0, $0.label) },
+                                selection: selectedEffort ?? efforts[0],
+                                height: 36
+                            ) { effort in
+                                onPickEffort(effort)
                             }
                             .accessibilityIdentifier("relay-effort-chip")
                         }
@@ -2956,9 +2983,9 @@ private struct RelayPaseoModelOptionsSheet: View {
                         if provider == .claude {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Permissions")
-                                    .font(RelayTheme.uiFont(13, weight: .medium))
+                                    .font(RelayTheme.sectionFont)
                                     .foregroundStyle(theme.foregroundMuted)
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, RelaySpace.lg)
                                 RelaySettingsCard {
                                     ForEach(Array(RelayClaudePermissionMode.allCases.enumerated()), id: \.element.id) { index, mode in
                                         RelaySettingsRow(
@@ -2970,7 +2997,7 @@ private struct RelayPaseoModelOptionsSheet: View {
                                             if mode == claudePermissionMode {
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 14, weight: .semibold))
-                                                    .foregroundStyle(theme.accentBright)
+                                                    .foregroundStyle(theme.foreground)
                                             }
                                         }
                                     }
@@ -2980,9 +3007,9 @@ private struct RelayPaseoModelOptionsSheet: View {
                         } else {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Approvals")
-                                    .font(RelayTheme.uiFont(13, weight: .medium))
+                                    .font(RelayTheme.sectionFont)
                                     .foregroundStyle(theme.foregroundMuted)
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, RelaySpace.lg)
                                 RelaySettingsCard {
                                     ForEach(Array(RelayCodexApprovalPolicy.allCases.enumerated()), id: \.element.id) { index, policy in
                                         RelaySettingsRow(
@@ -2994,7 +3021,7 @@ private struct RelayPaseoModelOptionsSheet: View {
                                             if policy == codexApprovalPolicy {
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 14, weight: .semibold))
-                                                    .foregroundStyle(theme.accentBright)
+                                                    .foregroundStyle(theme.foreground)
                                             }
                                         }
                                     }
@@ -3003,10 +3030,10 @@ private struct RelayPaseoModelOptionsSheet: View {
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("File Access")
-                                    .font(RelayTheme.uiFont(13, weight: .medium))
+                                Text("File access")
+                                    .font(RelayTheme.sectionFont)
                                     .foregroundStyle(theme.foregroundMuted)
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, RelaySpace.lg)
                                 let effectiveSandbox = codexApprovalPolicy.effectiveSandbox(codexSandbox)
                                 RelaySettingsCard {
                                     ForEach(Array(RelayCodexSandbox.allCases.enumerated()), id: \.element.id) { index, level in
@@ -3019,7 +3046,7 @@ private struct RelayPaseoModelOptionsSheet: View {
                                             if level == effectiveSandbox {
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 14, weight: .semibold))
-                                                    .foregroundStyle(theme.accentBright)
+                                                    .foregroundStyle(theme.foreground)
                                             }
                                         }
                                     }
@@ -3029,7 +3056,9 @@ private struct RelayPaseoModelOptionsSheet: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, RelaySpace.lg)
+                .padding(.top, RelaySpace.xs)
+                .padding(.bottom, RelaySpace.xxl)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -3039,6 +3068,17 @@ private struct RelayPaseoModelOptionsSheet: View {
         .presentationCornerRadius(28)
         .presentationBackground(theme.surface0)
         .preferredColorScheme(theme.colorScheme)
+    }
+
+    private func sheetSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: RelaySpace.sm) {
+            Text(title)
+                .font(RelayTheme.sectionFont)
+                .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, RelaySpace.lg)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
     }
 }
 
@@ -3282,8 +3322,11 @@ struct RelayChatBubble: View, Equatable {
                         .background(theme.surface2)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 } else {
+                    // A reply spans the transcript's width, so the cost figures
+                    // in its actions row end on the content edge.
                     messageColumn
                         .padding(.vertical, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .contextMenu {
@@ -3298,8 +3341,6 @@ struct RelayChatBubble: View, Equatable {
                     Button("Fork in new chat", systemImage: "arrow.triangle.branch") { onFork() }
                 }
             }
-
-            if !isUser { Spacer(minLength: 0) }
         }
         .sheet(isPresented: $selectingText) { RelayTextSelectionSheet(text: item.text) }
     }
@@ -3354,14 +3395,23 @@ struct RelayChatBubble: View, Equatable {
                 .equatable()
             }
 
-            if !isUser, showsActions, !item.isStreaming, !item.text.isEmpty {
-                RelayMessageActions(text: item.text, onFork: onFork)
-            }
-
-            if let footer = footerText {
-                Text(footer)
-                    .font(RelayTheme.monoFont(10.5))
-                    .foregroundStyle(theme.foregroundExtraMuted)
+            // One row under a reply: what you can do with it on the left, what
+            // it cost on the right — not a second line of mono figures.
+            let showsReplyActions = !isUser && showsActions && !item.isStreaming && !item.text.isEmpty
+            if showsReplyActions || footerText != nil {
+                HStack(alignment: .center, spacing: RelaySpace.sm) {
+                    if showsReplyActions {
+                        RelayMessageActions(text: item.text, onFork: onFork)
+                    }
+                    Spacer(minLength: RelaySpace.sm)
+                    if let footer = footerText {
+                        Text(footer)
+                            .font(RelayTheme.footnoteFont)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                            .lineLimit(1)
+                    }
+                }
             }
         }
     }
@@ -3387,7 +3437,7 @@ struct RelayChatBubble: View, Equatable {
         if let secs = item.elapsedSeconds, secs >= 0.05, !isUser {
             parts.append(String(format: "%.1fs", secs))
         }
-        return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var isUser: Bool { item.role == .user }
@@ -3767,6 +3817,7 @@ private struct RelayJobTurn: View, Equatable {
                     RelayApprovalCard(approval: approval) { decision, answers in
                         onDecide(approval, decision, answers)
                     }
+                    .padding(.top, RelaySpace.md)
                     .accessibilityIdentifier("relay-chat-approval")
                 }
                 if let fallbackAnswer {
@@ -3789,13 +3840,22 @@ private struct RelayJobTurn: View, Equatable {
                 }
             }
 
-            if let previewSourceURL {
-                RelayAppPreviewNotice { onLoopbackURL(previewSourceURL) }
-                    .padding(.top, 12)
-            }
-            if !job.artifacts.isEmpty {
-                RelayJobArtifacts(artifacts: job.artifacts, client: client, onOpen: onArtifact)
-                    .padding(.top, 14)
+            // What the run left, the running app first, as one list.
+            if previewSourceURL != nil || !job.artifacts.isEmpty {
+                RelayTurnAttachmentGroup {
+                    if let previewSourceURL {
+                        RelayAppPreviewNotice(url: previewSourceURL) { onLoopbackURL(previewSourceURL) }
+                    }
+                    if !job.artifacts.isEmpty {
+                        RelayJobArtifacts(
+                            artifacts: job.artifacts,
+                            client: client,
+                            followsRow: previewSourceURL != nil,
+                            onOpen: onArtifact
+                        )
+                    }
+                }
+                .padding(.top, 12)
             }
 
             RelayTurnFooter(
@@ -3881,119 +3941,49 @@ private struct RelayJobCard: View {
                     .equatable()
             }
 
-            if !job.status.isActive,
+            if !job.status.isActive, !hidesAnswer,
                let text = job.displayOutput?.trimmedNonEmpty {
-                if !hidesAnswer {
-                    RelayTurnProse(text: text, isStreaming: false, onOpenLoopbackURL: onLoopbackURL)
-                        .equatable()
-                    RelayMessageActions(text: text, onFork: onFork)
-                }
-                if let sourceURL = RelayOutputURLPolicy.loopbackURLs(in: text).first {
-                    RelayAppPreviewNotice { onLoopbackURL(sourceURL) }
-                }
+                RelayTurnProse(text: text, isStreaming: false, onOpenLoopbackURL: onLoopbackURL)
+                    .equatable()
+                RelayMessageActions(text: text, onFork: onFork)
             }
 
             if job.needsProviderSignIn {
                 RelaySignInAgainRow(provider: job.provider, action: onSignIn)
             }
 
-            if !job.artifacts.isEmpty {
-                RelayJobArtifacts(artifacts: job.artifacts, client: client, onOpen: onArtifact)
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    activityExpanded.toggle()
-                } label: {
-                    HStack(spacing: 10) {
-                        if job.status.isActive {
-                            RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
-                        } else {
-                            Image(systemName: "terminal")
-                                .font(.system(size: 13))
-                                .foregroundStyle(theme.foregroundExtraMuted)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(activityTitle)
-                                .font(RelayTheme.uiFont(14, weight: .medium))
-                                .foregroundStyle(theme.foreground)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            RelayChatRunStatus(job: job)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: activityExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(theme.foregroundExtraMuted)
-                    }
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("relay-job-activity")
-                .accessibilityLabel("\(activityTitle), \(job.status.label)")
-                .accessibilityValue(activityExpanded ? "Expanded" : "Collapsed")
-
-                if activityExpanded {
-                    if let model = job.model?.trimmedNonEmpty {
-                        Text(model)
-                            .font(RelayTheme.uiFont(12.5))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.bottom, 10)
-                    }
-                    if job.status.isActive {
-                        ForEach(activityBlocks) { block in
-                            activityBlock(block)
-                        }
-                        if activityBlocks.isEmpty {
-                            Text("No output yet.")
-                                .font(RelayTheme.uiFont(13))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .padding(.bottom, 10)
-                        }
-                    } else {
-                        Text("Open the full log for commands, output, and run details.")
-                            .font(RelayTheme.uiFont(13))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.bottom, 10)
+            if job.status.isActive {
+                if !job.artifacts.isEmpty {
+                    RelayTurnAttachmentGroup {
+                        RelayJobArtifacts(artifacts: job.artifacts, client: client, onOpen: onArtifact)
                     }
                 }
-
-                if job.status.isActive, !activityExpanded {
-                    ForEach(activityBlocks) { block in
-                        if case .warning(let message) = block.kind {
-                            Text("Warning: \(message)")
-                                .font(RelayTheme.uiFont(13))
-                                .foregroundStyle(theme.statusWarning)
-                                .lineLimit(2)
-                                .padding(.bottom, 10)
-                        }
+                liveActivityCard
+            } else {
+                // What a finished run left — the running app, its outputs, and
+                // its log with how long it took — as one list, not a stack of
+                // separate cards.
+                RelayTurnAttachmentGroup {
+                    if let previewURL = finishedPreviewURL {
+                        RelayAppPreviewNotice(url: previewURL) { onLoopbackURL(previewURL) }
                     }
-                }
-
-                Rectangle().fill(theme.border).frame(height: 1)
-                HStack {
-                    Button("View activity", action: onFullLog)
-                        .frame(minHeight: 40)
-                    Spacer()
-                    if job.status.isActive {
-                        Button(isCancelling ? "Stopping…" : "Stop", action: onCancel)
-                            .foregroundStyle(theme.statusDanger)
-                            .frame(minWidth: 44, minHeight: 40)
-                            .disabled(isCancelling || job.status == .canceling)
-                            .accessibilityLabel("Stop run")
+                    if !job.artifacts.isEmpty {
+                        RelayJobArtifacts(
+                            artifacts: job.artifacts,
+                            client: client,
+                            followsRow: finishedPreviewURL != nil,
+                            onOpen: onArtifact
+                        )
                     }
-                }
-                .font(RelayTheme.uiFont(13, weight: .medium))
-                .foregroundStyle(theme.foregroundMuted)
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, job.status.isActive ? 14 : 0)
-            .background(job.status.isActive ? theme.surface1 : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                if job.status.isActive {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
+                    RelayTranscriptAttachmentRow(
+                        systemImage: finishedSymbol,
+                        iconTint: finishedTint,
+                        title: activityTitle,
+                        detail: finishedDetail,
+                        showsTopDivider: finishedPreviewURL != nil || !job.artifacts.isEmpty,
+                        action: onFullLog
+                    )
+                    .accessibilityIdentifier("relay-job-activity")
                 }
             }
         }
@@ -4004,6 +3994,130 @@ private struct RelayJobCard: View {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
         }
+    }
+
+    /// A run in progress: what it is doing now, how long it has been at it, and
+    /// the two things you can do about it.
+    private var liveActivityCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                activityExpanded.toggle()
+            } label: {
+                HStack(spacing: RelaySpace.md) {
+                    Group {
+                        if job.status == .waitingForApproval {
+                            Image(systemName: "hand.raised")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(theme.statusWarning)
+                        } else {
+                            RelayStatusRing(isActive: true, size: 14, lineWidth: 1.6)
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activityTitle)
+                            .font(RelayTheme.uiFont(15, weight: .medium))
+                            .foregroundStyle(theme.foreground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        RelayChatRunStatus(job: job, showsLabel: job.status == .running)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .rotationEffect(.degrees(activityExpanded ? 180 : 0))
+                }
+                .padding(.vertical, RelaySpace.md)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("relay-job-activity")
+            .accessibilityLabel("\(activityTitle), \(job.status.label)")
+            .accessibilityValue(activityExpanded ? "Expanded" : "Collapsed")
+
+            if activityExpanded {
+                if let model = job.model?.trimmedNonEmpty {
+                    Text(model)
+                        .font(RelayTheme.footnoteFont)
+                        .foregroundStyle(theme.foregroundMuted)
+                        .padding(.bottom, RelaySpace.sm)
+                }
+                ForEach(activityBlocks) { block in
+                    activityBlock(block)
+                }
+                if activityBlocks.isEmpty {
+                    Text("No output yet")
+                        .font(RelayTheme.footnoteFont)
+                        .foregroundStyle(theme.foregroundMuted)
+                        .padding(.bottom, RelaySpace.md)
+                }
+            } else {
+                ForEach(activityBlocks) { block in
+                    if case .warning(let message) = block.kind {
+                        Text(message)
+                            .font(RelayTheme.footnoteFont)
+                            .foregroundStyle(theme.statusWarning)
+                            .lineLimit(2)
+                            .padding(.bottom, RelaySpace.sm)
+                    }
+                }
+            }
+
+            Rectangle().fill(theme.border).frame(height: 1)
+            HStack {
+                Button("View activity", action: onFullLog)
+                    .frame(minHeight: RelayHitTarget.minimum)
+                Spacer()
+                Button(isCancelling ? "Stopping…" : "Stop", action: onCancel)
+                    .foregroundStyle(theme.statusDanger)
+                    .frame(minWidth: RelayHitTarget.minimum, minHeight: RelayHitTarget.minimum)
+                    .disabled(isCancelling || job.status == .canceling)
+                    .accessibilityLabel("Stop run")
+            }
+            .font(RelayTheme.uiFont(14, weight: .medium))
+            .foregroundStyle(theme.foregroundMuted)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, RelaySpace.lg)
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                .strokeBorder(theme.border, lineWidth: 1)
+        }
+    }
+
+    /// The app a finished run left running on the machine, if its answer names one.
+    private var finishedPreviewURL: URL? {
+        guard !job.status.isActive, let text = job.displayOutput?.trimmedNonEmpty else { return nil }
+        return RelayOutputURLPolicy.loopbackURLs(in: text).first
+    }
+
+    private var finishedSymbol: String {
+        switch job.status {
+        case .failed: return "xmark.circle"
+        case .timeout: return "clock.badge.exclamationmark"
+        case .canceled: return "stop.circle"
+        default: return "terminal"
+        }
+    }
+
+    private var finishedTint: Color {
+        switch job.status {
+        case .failed: return theme.statusDanger
+        case .timeout: return theme.statusWarning
+        default: return theme.foregroundMuted
+        }
+    }
+
+    private var finishedDetail: String {
+        var parts = [job.status.label]
+        if let duration = job.durationMs {
+            parts.append(RelayElapsedText.format(TimeInterval(duration) / 1000))
+        }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -4044,55 +4158,182 @@ private struct RelayJobCard: View {
     }
 }
 
+/// "Running · 2m 14s". The label is left out where the line above already
+/// says it ("Waiting for your approval" needs no "Needs approval" under it).
 private struct RelayChatRunStatus: View {
     let job: CodexJob
+    var showsLabel = true
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(job.status.label)
-                .foregroundStyle(statusColor)
+        HStack(spacing: 5) {
+            if showsLabel || !job.status.isActive {
+                Text(job.status.label)
+                    .foregroundStyle(statusColor)
+                if hasTime {
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                }
+            }
             if job.status.isActive, let start = job.startedAt ?? job.createdAt {
-                Text("·").foregroundStyle(theme.foregroundExtraMuted)
-                Text(start, style: .timer)
-                    .monospacedDigit()
+                RelayElapsedText(since: start)
                     .foregroundStyle(theme.foregroundMuted)
-                    .fixedSize()
             } else if let duration = job.durationMs {
-                Text("· \(max(0, duration / 1000))s")
-                    .monospacedDigit()
+                Text(RelayElapsedText.format(TimeInterval(duration) / 1000))
                     .foregroundStyle(theme.foregroundMuted)
             }
         }
-        .font(RelayTheme.uiFont(12))
+        .font(RelayTheme.footnoteFont)
+        .monospacedDigit()
+        .lineLimit(1)
+    }
+
+    private var hasTime: Bool {
+        (job.status.isActive && (job.startedAt ?? job.createdAt) != nil) || (!job.status.isActive && job.durationMs != nil)
     }
 
     private var statusColor: Color {
         switch job.status {
         case .waitingForApproval: theme.statusWarning
         case .failed, .timeout: theme.statusDanger
-        case .running, .queued, .canceling: theme.statusDotRunning
         default: theme.foregroundMuted
         }
     }
 }
 
+/// Elapsed time in the largest units that matter: "8s", "4m 03s", "2h 14m",
+/// "6d". A running clock in hours and seconds ("2614:54:56") said nothing a
+/// person could use.
+struct RelayElapsedText: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(Self.format(context.date.timeIntervalSince(since)))
+        }
+    }
+
+    static func format(_ interval: TimeInterval) -> String {
+        let seconds = max(0, Int(interval.rounded(.down)))
+        switch seconds {
+        case ..<60:
+            return "\(seconds)s"
+        case ..<3600:
+            return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
+        case ..<86_400:
+            return "\(seconds / 3600)h \(String(format: "%02d", (seconds % 3600) / 60))m"
+        default:
+            return "\(seconds / 86_400)d"
+        }
+    }
+}
+
+/// The card a turn's attachments share: one rounded list, rows divided by
+/// hairlines, instead of a separate bordered box per thing.
+private struct RelayTurnAttachmentGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.relayTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface1)
+        .clipShape(RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                .strokeBorder(theme.border, lineWidth: 1)
+        }
+    }
+}
+
+private enum RelayTurnAttachmentLayout {
+    static let tileSize: CGFloat = 34
+    /// Where a row's hairline starts: under its title, past the icon tile.
+    static let dividerInset: CGFloat = RelaySpace.md + tileSize + RelaySpace.md
+}
+
+/// One thing attached to a turn — an output, the running app, a run's log —
+/// drawn the same way wherever it appears: a tile, a title, one line of
+/// detail, and a chevron, as a row of a `RelayTurnAttachmentGroup`.
+private struct RelayTranscriptAttachmentRow: View {
+    let systemImage: String
+    var iconTint: Color? = nil
+    let title: String
+    var detail: String? = nil
+    var detailIsMonospaced = false
+    var showsTopDivider = false
+    let action: () -> Void
+
+    @Environment(\.relayTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                if showsTopDivider {
+                    RelayHairline()
+                        .padding(.leading, RelayTurnAttachmentLayout.dividerInset)
+                }
+                row
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+    }
+
+    private var row: some View {
+        HStack(spacing: RelaySpace.md) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(iconTint ?? theme.foregroundMuted)
+                .frame(width: 34, height: 34)
+                .background(theme.surface2, in: RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(RelayTheme.uiFont(15, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                if let detail = detail?.trimmedNonEmpty {
+                    Text(detail)
+                        .font(detailIsMonospaced ? RelayTheme.monoFont(12) : RelayTheme.footnoteFont)
+                        .foregroundStyle(theme.foregroundMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.foregroundExtraMuted)
+        }
+        .padding(.leading, RelaySpace.md)
+        .padding(.trailing, RelaySpace.lg)
+        .padding(.vertical, RelaySpace.md)
+        .frame(minHeight: 58)
+    }
+}
+
 // MARK: - Artifacts & Previews
 
+/// A run's outputs as rows of the turn's attachment list.
 private struct RelayJobArtifacts: View {
     let artifacts: [CodexJobArtifact]
     let client: CodexClient
+    /// Another row of the same list sits above the first output.
+    var followsRow = false
     let onOpen: (CodexJobArtifact) -> Void
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(artifacts.count == 1 ? "Output" : "\(artifacts.count) outputs")
-                .font(RelayTheme.uiFont(12, weight: .medium))
-                .foregroundStyle(theme.foregroundExtraMuted)
-
-            ForEach(artifacts) { artifact in
-                RelayArtifactCard(artifact: artifact, client: client) {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(artifacts.enumerated()), id: \.element.id) { index, artifact in
+                RelayArtifactCard(
+                    artifact: artifact,
+                    client: client,
+                    showsTopDivider: followsRow || index > 0
+                ) {
                     onOpen(artifact)
                 }
             }
@@ -4105,6 +4346,7 @@ private struct RelayJobArtifacts: View {
 private struct RelayArtifactCard: View {
     let artifact: CodexJobArtifact
     let client: CodexClient
+    var showsTopDivider = false
     let onOpen: () -> Void
 
     @Environment(\.relayTheme) private var theme
@@ -4115,46 +4357,47 @@ private struct RelayArtifactCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 0) {
+                if showsTopDivider {
+                    // A picture spans the card, so its hairline does too.
+                    RelayHairline()
+                        .padding(.leading, artifact.relayViewerKind == .image ? 0 : RelayTurnAttachmentLayout.dividerInset)
+                }
                 if artifact.relayViewerKind == .image {
                     thumbnailContent
                 }
 
-                HStack(spacing: 10) {
+                HStack(spacing: RelaySpace.md) {
                     Image(systemName: artifact.relaySymbolName)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(theme.accentBright)
-                        .frame(width: 24, height: 24)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .frame(width: 34, height: 34)
+                        .background(theme.surface2, in: RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(artifact.relayDisplayTitle)
-                            .font(RelayTheme.uiFont(13.5, weight: .medium))
+                            .font(RelayTheme.uiFont(15, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
                         Text(artifact.relayMetadataLabel)
-                            .font(RelayTheme.monoFont(10.5))
-                            .foregroundStyle(theme.foregroundExtraMuted)
+                            .font(RelayTheme.footnoteFont)
+                            .foregroundStyle(theme.foregroundMuted)
                             .lineLimit(1)
                     }
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: RelaySpace.sm)
 
-                    Text(artifact.relayActionLabel)
-                        .font(RelayTheme.uiFont(12, weight: .medium))
-                        .foregroundStyle(theme.accentBright)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 }
-                .padding(11)
+                .padding(.leading, RelaySpace.md)
+                .padding(.trailing, RelaySpace.lg)
+                .padding(.vertical, RelaySpace.md)
+                .frame(minHeight: 58)
             }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel("\(artifact.relayActionLabel) \(artifact.relayDisplayTitle)")
         .task(id: artifact.rawURL) {
@@ -4295,12 +4538,13 @@ struct RelayArtifactViewer: View {
                         .padding(16)
                 }
             case .text:
-                ScrollView([.horizontal, .vertical]) {
-                    Text(text.isEmpty ? "This output is empty." : text)
+                ScrollView(.vertical) {
+                    Text(text.isEmpty ? "This output is empty" : text)
                         .font(RelayTheme.monoFont(12))
                         .foregroundStyle(text.isEmpty ? theme.foregroundExtraMuted : theme.foreground)
                         .textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
                 }
             case .table:
@@ -4394,51 +4638,29 @@ struct RelayArtifactViewer: View {
     }
 }
 
+/// The app a run started on the machine, one tap from opening: the row names
+/// the address it is served from rather than explaining what a preview is.
 private struct RelayAppPreviewNotice: View {
+    var url: URL? = nil
     let onOpen: () -> Void
-    @Environment(\.relayTheme) private var theme
+
+    private var address: String? {
+        guard let url, let host = url.host() else { return nil }
+        let port = url.port.map { ":\($0)" } ?? ""
+        let path = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return path.isEmpty ? "\(host)\(port)" : "\(host)\(port)/\(path)"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 9) {
-                Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.statusWarning)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("App preview ready")
-                        .font(RelayTheme.uiFont(13, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                    Text("Relay can show the running app from your linked computer.")
-                        .font(RelayTheme.uiFont(12))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            Button(action: onOpen) {
-                HStack(spacing: 7) {
-                    Image(systemName: "arrow.up.right.square")
-                    Text("Show app")
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .font(RelayTheme.uiFont(12.5, weight: .medium))
-                .foregroundStyle(theme.statusWarning)
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .background(theme.statusWarningTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("relay-show-app")
-        }
-        .padding(11)
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
-        }
-        .accessibilityIdentifier("relay-app-preview-notice")
+        RelayTranscriptAttachmentRow(
+            systemImage: "safari",
+            title: "Open running app",
+            detail: address,
+            detailIsMonospaced: true,
+            action: onOpen
+        )
+        .accessibilityIdentifier("relay-show-app")
+        .accessibilityLabel("Open running app\(address.map { " at \($0)" } ?? "")")
     }
 }
 
@@ -4825,12 +5047,6 @@ private struct RelayAIDataConsentSheet: View {
                             .lineSpacing(4)
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        disclosureRow("01", "Your prompt and conversation history")
-                        disclosureRow("02", "Workspace files, attachments, and command output the agent needs")
-                        disclosureRow("03", "Used by \(provider.aiDataRecipient) to provide the requested AI service")
-                    }
-
                     Text("Relay does not share your Relay name, email, password, device identifiers, or Apple payment and subscription details with this AI provider. You can decline and nothing will be sent.")
                         .font(RelayTheme.uiFont(13))
                         .foregroundStyle(theme.foregroundExtraMuted)
@@ -4864,16 +5080,5 @@ private struct RelayAIDataConsentSheet: View {
     private var primaryActionTitle: String {
         if isConsentGranted { return "Done" }
         return purpose == .sendPrompt ? "Allow & Send" : "Allow"
-    }
-
-    private func disclosureRow(_ index: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            Text(index)
-                .font(RelayTheme.monoFont(11, weight: .semibold))
-                .foregroundStyle(theme.accentBright)
-            Text(text)
-                .font(RelayTheme.uiFont(14))
-                .foregroundStyle(theme.foreground)
-        }
     }
 }

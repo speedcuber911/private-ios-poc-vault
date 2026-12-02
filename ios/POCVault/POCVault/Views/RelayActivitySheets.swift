@@ -24,11 +24,11 @@ struct RelayActivityRequest: Identifiable, Hashable {
 }
 
 enum RelayActivitySheetStyle {
-    static let ground = AppTheme.bgCanvas
+    static var ground: Color { AppTheme.bgCanvas }
     static let cornerRadius: CGFloat = 28
-    static let block = AppTheme.textPrimary.opacity(0.05)
-    static let control = AppTheme.textPrimary.opacity(0.08)
-    static let label = AppTheme.textPrimary.opacity(0.6)
+    static var block: Color { AppTheme.textPrimary.opacity(0.05) }
+    static var control: Color { AppTheme.textPrimary.opacity(0.08) }
+    static var label: Color { AppTheme.textPrimary.opacity(0.6) }
     static let groupRadius: CGFloat = 14
     static let blockRadius: CGFloat = 10
     static let gutter: CGFloat = 16
@@ -343,7 +343,7 @@ private struct RelayShellStepFullSurface: View {
                     .frame(height: 1)
             }
 
-            ScrollView([.horizontal, .vertical]) {
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 14) {
                     if !commandText.isEmpty {
                         HStack(alignment: .top, spacing: 6) {
@@ -825,18 +825,17 @@ struct RelayStepDetail: View {
             let hint = section.title == "Command"
                 ? "command.sh"
                 : (section.title == "Path" ? "plain" : (step.input.path ?? "content.json"))
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(RelaySyntaxHighlighter.highlightBlock(text, languageOrPath: hint, theme: theme))
-                    .font(RelayTheme.monoFont(12))
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .modifier(RelayDetailBlock())
+            Text(RelaySyntaxHighlighter.highlightBlock(text, languageOrPath: hint, theme: theme))
+                .font(RelayTheme.monoFont(12))
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(RelayDetailBlock())
 
         case .output(let text):
             let hint = step.input.path ?? ""
-            ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
                 Group {
                     if !hint.isEmpty {
                         Text(RelaySyntaxHighlighter.highlightBlock(text, languageOrPath: hint, theme: theme))
@@ -877,7 +876,7 @@ struct RelayStepDetail: View {
                         if item.isDone {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(theme.statusSuccess)
+                                .foregroundStyle(theme.foregroundMuted)
                         } else if item.isInProgress {
                             RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
                         } else {
@@ -956,7 +955,9 @@ struct RelayDiffBlock: View {
                 Rectangle().fill(theme.border).frame(height: 1)
             }
 
-            ScrollView(.horizontal, showsIndicators: true) {
+            // Long lines wrap under their own sign column rather than
+            // scrolling the whole block sideways.
+            VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -966,7 +967,8 @@ struct RelayDiffBlock: View {
 
                             Text(RelaySyntaxHighlighter.highlight(line: line.text, filePath: filePath, theme: theme))
                                 .lineSpacing(4)
-                                .fixedSize(horizontal: true, vertical: false)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(.vertical, 2.5)
                         .padding(.horizontal, 12)
@@ -1114,21 +1116,16 @@ struct RelayFullLogSheet: View {
     }
 
     private var sheetHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 24, height: 24)
-
+        VStack(alignment: .leading, spacing: RelaySpace.md) {
+            HStack(alignment: .center, spacing: RelaySpace.sm) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Run log")
-                        .font(RelayTheme.uiFont(16, weight: .medium))
+                        .font(RelayTheme.uiFont(17, weight: .semibold))
                         .foregroundStyle(theme.foreground)
                     if let job {
                         HStack(spacing: 6) {
                             Text(providerModelLabel(job))
-                                .font(RelayTheme.uiFont(12.5))
+                                .font(RelayTheme.footnoteFont)
                                 .foregroundStyle(theme.foregroundMuted)
                                 .lineLimit(1)
                             durationLabel(for: job)
@@ -1156,27 +1153,22 @@ struct RelayFullLogSheet: View {
                     }
                 }
 
-                RelayToolbarIconButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close",
-                    iconSize: 14,
-                    weight: .medium,
-                    isMuted: true
-                ) {
-                    dismiss()
-                }
+                RelayCloseButton { dismiss() }
             }
 
-            Picker("Log format", selection: $showingRaw) {
-                Text("Activity").tag(false)
-                Text("Raw").tag(true)
+            RelaySegmentedControl(
+                segments: [.init(false, "Activity"), .init(true, "Raw")],
+                selection: showingRaw,
+                height: 32
+            ) { raw in
+                showingRaw = raw
             }
-            .pickerStyle(.segmented)
             .accessibilityIdentifier("relay-run-log-raw")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
+        .padding(.leading, RelaySpace.xl)
+        .padding(.trailing, RelaySpace.lg)
+        .padding(.top, RelaySpace.lg)
+        .padding(.bottom, RelaySpace.md)
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.border).frame(height: 1)
@@ -1222,9 +1214,11 @@ struct RelayFullLogSheet: View {
 
     private var rawLogView: some View {
         ScrollViewReader { proxy in
-            ScrollView([.horizontal, .vertical]) {
+            // Wrapped and scrolled vertically only — a log you pan sideways
+            // to read is a log nobody reads on a phone.
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text((rawText?.isEmpty == false) ? (rawText ?? "") : "No log output.")
+                    Text((rawText?.isEmpty == false) ? (rawText ?? "") : "No log output")
                         .font(RelayTheme.monoFont(12))
                         .foregroundStyle(theme.terminalFg)
                         .lineSpacing(3.5)
@@ -1277,15 +1271,16 @@ struct RelayFullLogSheet: View {
 
             Rectangle().fill(theme.border).frame(height: 1)
 
+            if stepCount > 0 {
             Button {
                 withAnimation(.easeOut(duration: 0.16)) { stepsExpanded.toggle() }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: stepsExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
-                    Text("\(stepCount) steps")
-                        .font(RelayTheme.uiFont(14, weight: .medium))
+                    Text(stepCount == 1 ? "1 step" : "\(stepCount) steps")
+                        .font(RelayTheme.uiFont(15, weight: .medium))
                         .foregroundStyle(theme.foreground)
                     Spacer()
                     if warningCount > 0 {
@@ -1310,6 +1305,7 @@ struct RelayFullLogSheet: View {
             }
 
             Rectangle().fill(theme.border).frame(height: 1)
+            }
             if let receipt = job.execution {
                 receiptDisclosure(receipt)
                 Rectangle().fill(theme.border).frame(height: 1)
@@ -1379,11 +1375,12 @@ struct RelayFullLogSheet: View {
             .buttonStyle(.plain)
 
             if expanded, !output.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(output)
                         .font(RelayTheme.monoFont(12))
                         .foregroundStyle(theme.foregroundMuted)
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(12)

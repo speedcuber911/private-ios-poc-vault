@@ -105,6 +105,16 @@ private enum RelayGitDiffAlert: Identifiable {
 
 // MARK: - ViewModel
 
+/// Diff display preferences shared by the workspace diff and commit diffs.
+enum RelayDiffPreferences {
+    private static let wrapKey = "relay.diff.wrapLines"
+
+    static var wrapLines: Bool {
+        get { UserDefaults.standard.object(forKey: wrapKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: wrapKey) }
+    }
+}
+
 @MainActor
 final class RelayGitDiffViewModel: ObservableObject {
     let workspacePath: String
@@ -129,7 +139,11 @@ final class RelayGitDiffViewModel: ObservableObject {
     @Published private(set) var actionNoticeIsError = false
 
     @Published var collapsedFiles: Set<String> = []
-    @Published var wrapLines = false
+    /// Long lines wrap by default: on a phone a diff you have to pan sideways
+    /// to read is a diff nobody reads. The choice is remembered.
+    @Published var wrapLines = RelayDiffPreferences.wrapLines {
+        didSet { RelayDiffPreferences.wrapLines = wrapLines }
+    }
 
     private var hasLoadedOnce = false
     private var noticeDismissTask: Task<Void, Never>?
@@ -564,7 +578,7 @@ struct RelayGitDiffView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                     Text(viewModel.activeBranchName ?? (viewModel.isLoadingStatus ? "Loading…" : "HEAD"))
-                        .font(RelayTheme.uiFont(14, weight: .medium))
+                        .font(RelayTheme.uiFont(15, weight: .semibold))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -593,8 +607,9 @@ struct RelayGitDiffView: View {
 
             splitForgeOrCommitControl
         }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
+        .padding(.leading, RelaySpace.md)
+        .padding(.trailing, RelaySpace.lg)
+        .frame(height: 52)
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.border).frame(height: 1)
@@ -620,12 +635,12 @@ struct RelayGitDiffView: View {
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(prTint(for: pr.state))
                         Text(pr.shortLabel)
-                            .font(RelayTheme.uiFont(13, weight: .medium))
+                            .font(RelayTheme.uiFont(14, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -645,12 +660,12 @@ struct RelayGitDiffView: View {
                                 .foregroundStyle(theme.foregroundMuted)
                         }
                         Text("Commit")
-                            .font(RelayTheme.uiFont(13, weight: .medium))
+                            .font(RelayTheme.uiFont(14, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -661,7 +676,7 @@ struct RelayGitDiffView: View {
 
             Rectangle()
                 .fill(theme.borderAccent)
-                .frame(width: 1, height: 30)
+                .frame(width: 1, height: 20)
 
             Menu {
                 if let pr {
@@ -712,16 +727,12 @@ struct RelayGitDiffView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 28, height: 30)
+                    .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("More git actions")
         }
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(theme.borderAccent, lineWidth: 1)
-        )
+        .background(theme.surface2, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
         .fixedSize()
     }
 
@@ -771,7 +782,7 @@ struct RelayGitDiffView: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(viewModel.scope.title)
-                        .font(RelayTheme.uiFont(13, weight: .regular))
+                        .font(RelayTheme.uiFont(14, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
@@ -829,8 +840,9 @@ struct RelayGitDiffView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
+        .padding(.leading, RelaySpace.lg)
+        .padding(.trailing, RelaySpace.sm)
+        .frame(height: 44)
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.border).frame(height: 1)
@@ -846,9 +858,9 @@ struct RelayGitDiffView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .regular))
+                .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(isActive ? theme.foreground : theme.foregroundMuted)
-                .frame(width: 32, height: 32)
+                .frame(width: 38, height: 38)
                 .background(
                     isActive ? theme.interactionHighlight : Color.clear,
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -1792,11 +1804,7 @@ private struct RelayBranchSwitcherSheet: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(theme.border, lineWidth: 1)
-            )
+            .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
@@ -1903,7 +1911,7 @@ private struct RelayBranchSwitcherSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isCurrent ? theme.statusSuccess : theme.foregroundMuted)
+                    .foregroundStyle(isCurrent ? theme.foreground : theme.foregroundMuted)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(branch.name)
@@ -1933,7 +1941,7 @@ private struct RelayBranchSwitcherSheet: View {
                 } else if isCurrent {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.statusSuccess)
+                        .foregroundStyle(theme.foreground)
                 }
             }
             .padding(.horizontal, 16)
@@ -2229,12 +2237,8 @@ private struct RelayJumpToFileSheet: View {
                         .autocorrectionDisabled()
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 38)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(theme.border, lineWidth: 1)
-                )
+                .frame(height: 40)
+                .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
@@ -2329,7 +2333,7 @@ private struct RelayCommitDiffSheet: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var collapsedFiles: Set<String> = []
-    @State private var wrapLines = false
+    @State private var wrapLines = RelayDiffPreferences.wrapLines
     @State private var activeSheet: ActiveSheet?
     @State private var pendingScrollFilePath: String?
     @State private var dismissAfterNestedSheet = false

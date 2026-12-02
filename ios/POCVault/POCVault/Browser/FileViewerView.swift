@@ -1125,38 +1125,27 @@ struct RelayGitStatusBar: View {
     let added: Int
     let deleted: Int
 
-    private static let additionInk = Color(red: 0.62, green: 0.75, blue: 0.56)
-
     var body: some View {
         HStack(spacing: 0) {
             Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(AppTheme.textTertiary)
                 .padding(.trailing, 6)
             Text(branch)
-                .font(AppTheme.monoFont(size: 11, weight: .medium))
+                .font(RelayTheme.uiFont(13, weight: .medium))
                 .foregroundStyle(AppTheme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .layoutPriority(-1)
             Spacer(minLength: 12)
-            HStack(spacing: 8) {
-                if added > 0 {
-                    Text("+\(added)")
-                        .foregroundStyle(Self.additionInk)
-                }
-                if deleted > 0 {
-                    Text("−\(deleted)")
-                        .foregroundStyle(AppTheme.statusError)
-                }
+            if added > 0 || deleted > 0 {
+                RelayDiffStatView(additions: added, deletions: deleted)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
             }
-            .font(AppTheme.monoFont(size: 11, weight: .medium))
-            .monospacedDigit()
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(1)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 28)
+        .padding(.horizontal, RelaySpace.lg)
+        .frame(height: 32)
         .background(AppTheme.canvasBottom)
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.hairline).frame(height: 0.5)

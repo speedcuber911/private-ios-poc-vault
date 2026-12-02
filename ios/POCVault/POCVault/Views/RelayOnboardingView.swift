@@ -35,40 +35,73 @@ struct RelayOnboardingView: View {
     var body: some View {
         ZStack {
             AppTheme.canvasGradient.ignoresSafeArea()
-            VStack(spacing: 18) {
-                HStack {
+            VStack(spacing: RelaySpace.lg) {
+                HStack(alignment: .center) {
                     Text("Relay")
-                        .font(AppTheme.uiFont(size: 24, weight: .semibold))
+                        .font(RelayTheme.uiFont(20, weight: .semibold))
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer()
-                    RelayCapsLabel(text: "\(page + 1) of \(pages.count)")
+                    if page < pages.count - 1 {
+                        Button("Skip") {
+                            withAnimation(.easeInOut) { page = pages.count - 1 }
+                        }
+                        .font(RelayTheme.uiFont(15, weight: .medium))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .frame(minWidth: RelayHitTarget.minimum, minHeight: RelayHitTarget.minimum)
+                        .accessibilityIdentifier("relay-onboarding-skip")
+                    }
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 16)
+                .frame(height: RelayHitTarget.minimum)
+                .padding(.horizontal, RelaySpace.xxl)
+                .padding(.top, RelaySpace.sm)
 
                 TabView(selection: $page) {
                     ForEach(Array(pages.enumerated()), id: \.offset) { index, item in
-                        VStack(spacing: 24) {
+                        VStack(spacing: RelaySpace.xl) {
                             Spacer()
                             Image(systemName: item.icon)
-                                .font(.system(size: 48, weight: .medium))
-                                .foregroundStyle(AppTheme.accentGradient)
-                            Text(item.title)
-                                .font(AppTheme.uiFont(size: 31, weight: .semibold))
+                                .font(.system(size: 30, weight: .regular))
                                 .foregroundStyle(AppTheme.textPrimary)
-                                .multilineTextAlignment(.center)
-                            Text(item.detail)
-                                .font(AppTheme.uiFont(size: 16))
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .lineSpacing(4)
-                                .padding(.horizontal, 24)
+                                .frame(width: 72, height: 72)
+                                .background(
+                                    RelayThemeRuntime.palette.surface1,
+                                    in: RoundedRectangle(cornerRadius: RelayRadius.lg + 2, style: .continuous)
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: RelayRadius.lg + 2, style: .continuous)
+                                        .strokeBorder(AppTheme.hairline, lineWidth: 1)
+                                }
+                            VStack(spacing: RelaySpace.md) {
+                                Text(item.title)
+                                    .font(RelayTheme.uiFont(26, weight: .semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .multilineTextAlignment(.center)
+                                Text(relayInlineMarkdown: item.detail)
+                                    .font(RelayTheme.uiFont(16))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .multilineTextAlignment(.center)
+                                    .lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, RelaySpace.xxxl)
                             Spacer()
                         }
                         .tag(index)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+
+                // Where you are in three steps, as a short progress track.
+                HStack(spacing: 6) {
+                    ForEach(pages.indices, id: \.self) { index in
+                        Capsule()
+                            .fill(index == page ? AppTheme.textPrimary : AppTheme.hairlineStrong)
+                            .frame(width: index == page ? 20 : 8, height: 4)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: page)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Step \(page + 1) of \(pages.count)")
 
                 Button {
                     if page == pages.count - 1 {
@@ -80,8 +113,8 @@ struct RelayOnboardingView: View {
                     Text(page == pages.count - 1 ? "Connect your machine" : "Continue")
                 }
                 .buttonStyle(RelayPrimaryButtonStyle())
-                .padding(.horizontal, 22)
-                .padding(.bottom, 20)
+                .padding(.horizontal, RelaySpace.xxl)
+                .padding(.bottom, RelaySpace.xl)
                 .accessibilityIdentifier("relay-onboarding-continue")
             }
         }
@@ -94,7 +127,7 @@ struct RelayOnboardingView: View {
                 onDismiss: { showingPairing = false }
             )
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
     }
 
     private struct OnboardingPage {

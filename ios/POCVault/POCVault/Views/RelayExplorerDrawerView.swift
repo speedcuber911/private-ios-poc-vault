@@ -207,84 +207,47 @@ struct RelayExplorerDrawerView: View {
 
     // MARK: - Top Header Bar
 
+    /// Three views of the workspace as one segmented control, with the count
+    /// each one holds; the close button sits apart on the trailing edge.
     private var topHeaderBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(RelayExplorerTab.allCases) { tab in
-                    tabButton(for: tab)
-                }
+        HStack(spacing: RelaySpace.sm) {
+            RelaySegmentedControl(
+                segments: RelayExplorerTab.allCases.map { tab in
+                    let count = count(for: tab)
+                    return .init(
+                        tab,
+                        tab.title,
+                        badge: count > 0 ? "\(count)" : nil,
+                        accessibilityIdentifier: "relay-explorer-tab-\(tab.rawValue)"
+                    )
+                },
+                selection: selectedTab
+            ) { tab in
+                selectedTab = tab
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
+            RelayCloseButton(accessibilityLabel: "Close explorer") {
                 onHorizontalDragActive?(false)
                 selectedFile = nil
                 onClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 36, height: 36)
-                    .background(theme.surface1.opacity(0.001), in: Circle())
-                    .contentShape(Circle())
             }
-            .buttonStyle(RelayDrawerIconButtonStyle(highlight: theme.interactionHighlight))
-            .accessibilityLabel("Close explorer")
             .accessibilityIdentifier("relay-explorer-close")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
-        .frame(height: 48)
+        .padding(.leading, RelaySpace.md)
+        .padding(.trailing, RelaySpace.xs)
+        .frame(height: 56)
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.border).frame(height: 1)
         }
     }
 
-    private func tabButton(for tab: RelayExplorerTab) -> some View {
-        let isSelected = selectedTab == tab
-        return Button {
-            withAnimation(.easeOut(duration: 0.16)) {
-                selectedTab = tab
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(tab.title)
-                    .font(RelayTheme.uiFont(14, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
-
-                if tab == .changes, dirtyFileCount > 0 {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(theme.statusDotWarning)
-                            .frame(width: 5, height: 5)
-                        Text("\(dirtyFileCount)")
-                            .font(RelayTheme.monoFont(11, weight: .regular))
-                            .foregroundStyle(theme.foregroundMuted)
-                    }
-                } else if tab == .previews, previewCount > 0 {
-                    Text("\(previewCount)")
-                        .font(RelayTheme.monoFont(10, weight: .medium))
-                        .foregroundStyle(isSelected ? theme.foreground : theme.accentBright)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(
-                            isSelected ? theme.surface3 : theme.surface2,
-                            in: Capsule()
-                        )
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 32)
-            .background(
-                isSelected ? theme.surface2 : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private func count(for tab: RelayExplorerTab) -> Int {
+        switch tab {
+        case .changes: return dirtyFileCount
+        case .files: return 0
+        case .previews: return previewCount
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityIdentifier("relay-explorer-tab-\(tab.rawValue)")
     }
 
     // MARK: - Tab Content
@@ -553,88 +516,107 @@ private struct RelayExplorerFilesTab: View {
         }
     }
 
+    /// Where you are, and the way back. A long path no longer scrolls sideways:
+    /// the bar names the current folder, Back goes up one level, and the title
+    /// opens every ancestor as a menu.
     private var breadcrumbBar: some View {
-        HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(Array(viewModel.breadcrumbs.enumerated()), id: \.element.id) { index, crumb in
-                        if index > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(theme.foregroundExtraMuted)
-                        }
-                        let isLast = index == viewModel.breadcrumbs.count - 1
-                        Button {
-                            guard !isLast else { return }
-                            Task { await viewModel.navigate(to: crumb.path) }
-                        } label: {
-                            HStack(spacing: 5) {
-                                if index == 0 {
-                                    Image(systemName: "folder")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(theme.foregroundMuted)
-                                }
-                                Text(crumb.title)
-                                    .font(RelayTheme.monoFont(12, weight: isLast ? .medium : .regular))
-                                    .foregroundStyle(isLast ? theme.foreground : theme.foregroundMuted)
-                                    .lineLimit(1)
-                            }
-                            .frame(minHeight: 32)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isLast)
+        let crumbs = viewModel.breadcrumbs
+        let current = crumbs.last
+        let isRoot = crumbs.count <= 1
+
+        return HStack(spacing: 0) {
+            if !isRoot, crumbs.count >= 2 {
+                let parent = crumbs[crumbs.count - 2]
+                Button {
+                    Task { await viewModel.navigate(to: parent.path) }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.foreground)
+                        .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to \(parent.title)")
+            }
+
+            Menu {
+                ForEach(Array(crumbs.dropLast().reversed())) { crumb in
+                    Button {
+                        Task { await viewModel.navigate(to: crumb.path) }
+                    } label: {
+                        Label(crumb.title, systemImage: "folder")
                     }
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 4)
-            }
-
-            HStack(spacing: 2) {
-                Button {
-                    showsHiddenFolders.toggle()
-                } label: {
-                    Image(systemName: showsHiddenFolders ? "eye" : "eye.slash")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(showsHiddenFolders ? theme.foreground : theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            showsHiddenFolders ? theme.interactionHighlight : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
+            } label: {
+                HStack(spacing: 6) {
+                    if isRoot {
+                        Image(systemName: "folder")
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(theme.foregroundMuted)
+                    }
+                    Text(current?.title ?? "Workspace")
+                        .font(RelayTheme.uiFont(15, weight: .semibold))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !isRoot {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsHiddenFolders ? "Hide hidden folders" : "Show hidden folders")
-
-                Button {
-                    Task { await viewModel.refresh() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .disabled(viewModel.isLoading)
-                .opacity(viewModel.isLoading ? 0.45 : 1)
-                .accessibilityLabel("Refresh folder")
+                .frame(minHeight: RelayHitTarget.minimum)
+                .contentShape(Rectangle())
             }
-            .padding(.trailing, 8)
+            .disabled(isRoot)
+            .padding(.leading, isRoot ? RelaySpace.lg : 0)
+            .accessibilityLabel("Folder: \(current?.title ?? "Workspace")")
+
+            Spacer(minLength: RelaySpace.sm)
+
+            Button {
+                showsHiddenFolders.toggle()
+            } label: {
+                Image(systemName: showsHiddenFolders ? "eye" : "eye.slash")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(showsHiddenFolders ? theme.foreground : theme.foregroundMuted)
+                    .frame(width: 40, height: RelayHitTarget.minimum)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showsHiddenFolders ? "Hide hidden folders" : "Show hidden folders")
+
+            Button {
+                Task { await viewModel.refresh() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .frame(width: 40, height: RelayHitTarget.minimum)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isLoading)
+            .opacity(viewModel.isLoading ? 0.45 : 1)
+            .accessibilityLabel("Refresh folder")
+            .padding(.trailing, RelaySpace.xs)
         }
-        .frame(height: 38)
+        .frame(height: 48)
         .background(theme.surface0)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: RelaySpace.sm) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(filterFocused ? theme.foreground : theme.foregroundMuted)
-            TextField("Filter files…", text: $viewModel.searchText)
-                .font(RelayTheme.uiFont(14))
+            TextField(
+                "Filter",
+                text: $viewModel.searchText,
+                prompt: Text("Filter this folder").foregroundStyle(theme.foregroundExtraMuted)
+            )
+                .font(RelayTheme.calloutFont)
                 .foregroundStyle(theme.foreground)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -644,22 +626,21 @@ private struct RelayExplorerFilesTab: View {
             if !viewModel.searchText.isEmpty {
                 Button { viewModel.searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                        .font(.system(size: 15))
                         .foregroundStyle(theme.foregroundExtraMuted)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear filter")
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
-        )
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.leading, RelaySpace.md)
+        .padding(.trailing, RelaySpace.xs)
+        .frame(height: 40)
+        .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
+        .padding(.horizontal, RelaySpace.lg)
+        .padding(.bottom, RelaySpace.sm)
     }
 
     private var filesList: some View {
@@ -756,14 +737,14 @@ private struct RelayExplorerFilesTab: View {
                 onSelectFile(entry)
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: RelaySpace.md) {
                 Image(systemName: icon.symbol)
-                    .font(.system(size: 15, weight: entry.isDirectory ? .medium : .regular))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(icon.color)
-                    .frame(width: 22)
+                    .frame(width: 24)
 
                 Text(entry.displayName)
-                    .font(RelayTheme.uiFont(14, weight: .regular))
+                    .font(RelayTheme.uiFont(15, weight: .regular))
                     .foregroundStyle(entry.readDenied ? theme.foregroundExtraMuted : theme.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -772,25 +753,26 @@ private struct RelayExplorerFilesTab: View {
                 if entry.isDirectory {
                     if entry.hasGit {
                         Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(theme.foregroundExtraMuted)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 } else if entry.readDenied {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 } else if let sizeLabel = entry.sizeLabel {
                     Text(sizeLabel)
-                        .font(RelayTheme.monoFont(11))
+                        .font(RelayTheme.footnoteFont)
+                        .monospacedDigit()
                         .foregroundStyle(theme.foregroundExtraMuted)
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
+            .padding(.horizontal, RelaySpace.lg)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
             .opacity(entry.readDenied ? 0.55 : 1)
         }
@@ -847,8 +829,11 @@ private struct RelayExplorerRowButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Language-Colored File Icon Resolver
+// MARK: - File Icon Resolver
 
+/// The glyph tells you the kind of file; colour does not. A list where every
+/// extension had its own hue (green folders, orange braces, blue globes) was
+/// louder than the names in it.
 private enum RelayFileIconResolver {
     struct Icon {
         let symbol: String
@@ -858,8 +843,8 @@ private enum RelayFileIconResolver {
     static func resolve(for entry: CodexWorkspaceDirectoryEntry, theme: RelayThemePalette) -> Icon {
         if entry.isDirectory {
             return Icon(
-                symbol: "folder.fill",
-                color: entry.isHiddenFolder ? theme.foregroundMuted : theme.accent
+                symbol: "folder",
+                color: entry.isHiddenFolder ? theme.foregroundExtraMuted : theme.foregroundMuted
             )
         }
         if entry.readDenied {
@@ -869,44 +854,40 @@ private enum RelayFileIconResolver {
     }
 
     static func resolve(fileName: String, category: CodexFileCategory? = nil, theme: RelayThemePalette) -> Icon {
+        Icon(symbol: symbol(fileName: fileName, category: category), color: theme.foregroundExtraMuted)
+    }
+
+    private static func symbol(fileName: String, category: CodexFileCategory?) -> String {
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
         switch ext {
         case "swift":
-            return Icon(symbol: "swift", color: theme.syntaxOperator)
-        case "ts", "tsx", "mts":
-            return Icon(symbol: "curlybraces", color: theme.syntaxType)
-        case "js", "jsx", "mjs", "cjs":
-            return Icon(symbol: "curlybraces", color: theme.syntaxFunction)
-        case "py", "pyi":
-            return Icon(symbol: "chevron.left.forwardslash.chevron.right", color: theme.syntaxKeyword)
-        case "go":
-            return Icon(symbol: "cpu", color: theme.syntaxType)
-        case "rs":
-            return Icon(symbol: "gearshape.2", color: theme.syntaxString)
-        case "c", "h", "cc", "cpp", "hpp", "m", "mm":
-            return Icon(symbol: "chevron.left.forwardslash.chevron.right", color: theme.syntaxProperty)
-        case "json", "jsonc", "yaml", "yml", "toml", "plist":
-            return Icon(symbol: "doc.badge.gearshape", color: theme.syntaxNumber)
+            return "swift"
+        case "ts", "tsx", "mts", "js", "jsx", "mjs", "cjs":
+            return "curlybraces"
+        case "py", "pyi", "c", "h", "cc", "cpp", "hpp", "m", "mm", "go", "rs", "rb", "java", "kt":
+            return "chevron.left.forwardslash.chevron.right"
+        case "json", "jsonc", "yaml", "yml", "toml", "plist", "env":
+            return "gearshape"
         case "sh", "bash", "zsh", "fish":
-            return Icon(symbol: "terminal", color: theme.statusSuccess)
-        case "md", "markdown", "mdx":
-            return Icon(symbol: "doc.richtext", color: theme.syntaxProperty)
+            return "terminal"
+        case "md", "markdown", "mdx", "txt":
+            return "doc.plaintext"
         case "html", "htm", "xml", "svg":
-            return Icon(symbol: "globe", color: theme.syntaxString)
+            return "globe"
         case "css", "scss", "sass", "less":
-            return Icon(symbol: "paintbrush", color: theme.syntaxKeyword)
+            return "paintbrush"
         case "png", "jpg", "jpeg", "gif", "webp", "heic", "ico":
-            return Icon(symbol: "photo", color: theme.statusMerged)
+            return "photo"
         case "pdf":
-            return Icon(symbol: "doc.text.image", color: theme.statusDanger)
+            return "doc.richtext"
         default:
             switch category {
-            case .code: return Icon(symbol: "curlybraces", color: theme.syntaxType)
-            case .markdown: return Icon(symbol: "doc.richtext", color: theme.syntaxProperty)
-            case .image: return Icon(symbol: "photo", color: theme.statusMerged)
-            case .pdf: return Icon(symbol: "doc.text.image", color: theme.statusDanger)
-            case .text: return Icon(symbol: "doc.text", color: theme.foregroundMuted)
-            case .binary, .none: return Icon(symbol: "doc", color: theme.foregroundMuted)
+            case .code: return "curlybraces"
+            case .markdown: return "doc.plaintext"
+            case .image: return "photo"
+            case .pdf: return "doc.richtext"
+            case .text: return "doc.text"
+            case .binary, .none: return "doc"
             }
         }
     }
@@ -1406,12 +1387,12 @@ private struct RelayExplorerPreviewsTab: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: RelaySpace.md) {
                 if !workspaceAccessIsAvailable {
                     emptyState(
                         symbol: "desktopcomputer.trianglebadge.exclamationmark",
-                        title: "Computer disconnected",
-                        message: "Reconnect your machine to load workspace artifacts and live previews."
+                        title: "Machine not connected",
+                        message: "Previews load from your machine. Reconnect it to see them."
                     )
                 } else if let results = model.results {
                     if let failure = model.failure, !model.isLoading {
@@ -1421,7 +1402,7 @@ private struct RelayExplorerPreviewsTab: View {
                         emptyState(
                             symbol: "doc.richtext",
                             title: "No previews yet",
-                            message: "Artifacts and localhost app previews generated by agent runs appear here."
+                            message: "Files and apps your agents produce show up here."
                         )
                     } else {
                         let groups = partitionedResults
@@ -1493,7 +1474,7 @@ private struct RelayExplorerPreviewsTab: View {
     private func sectionTitle(_ text: String) -> some View {
         HStack {
             Text(text)
-                .font(RelayTheme.uiFont(12, weight: .medium))
+                .font(RelayTheme.sectionFont)
                 .foregroundStyle(theme.foregroundMuted)
             Spacer()
             if model.isLoading {
@@ -1502,50 +1483,59 @@ private struct RelayExplorerPreviewsTab: View {
                     .tint(theme.foregroundMuted)
             }
         }
-        .padding(.top, 2)
+        .padding(.horizontal, RelaySpace.xs)
+        .padding(.top, RelaySpace.xs)
     }
 
     private func failureBanner(_ failure: RelayPreviewsLoadFailure) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: RelaySpace.sm) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 13))
                 .foregroundStyle(theme.statusWarning)
             Text(failure.message)
-                .font(RelayTheme.uiFont(12))
+                .font(RelayTheme.footnoteFont)
                 .foregroundStyle(theme.foregroundMuted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Retry") {
                 Task { await model.refresh() }
             }
-            .font(RelayTheme.uiFont(12, weight: .medium))
-            .foregroundStyle(theme.accentBright)
+            .font(RelayTheme.uiFont(14, weight: .medium))
+            .foregroundStyle(theme.foreground)
+            .frame(minHeight: 36)
         }
-        .padding(10)
-        .background(theme.statusWarningTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, RelaySpace.md)
+        .padding(.vertical, RelaySpace.sm)
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
     }
 
+    /// A run that produced something to look at: what was asked, when, and the
+    /// things it left behind, each one tap from opening.
     private func previewCard(_ result: WorkspacePreviewResult) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(result.workspaceLabel)
-                        .font(RelayTheme.monoFont(11, weight: .medium))
-                        .foregroundStyle(theme.accentBright)
-                    if let date = result.job.completedAt ?? result.job.updatedAt ?? result.job.createdAt {
-                        Text("· \(date.formatted(date: .abbreviated, time: .shortened))")
-                            .font(RelayTheme.uiFont(11))
-                            .foregroundStyle(theme.foregroundMuted)
-                    }
-                }
                 Text(result.title)
-                    .font(RelayTheme.uiFont(14, weight: .medium))
+                    .font(RelayTheme.uiFont(15, weight: .semibold))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 5) {
+                    Text(result.workspaceLabel)
+                        .lineLimit(1)
+                    if let date = result.job.completedAt ?? result.job.updatedAt ?? result.job.createdAt {
+                        Text("·")
+                        Text(RelayRelativeTime.short(date))
+                            .fixedSize()
+                    }
+                }
+                .font(RelayTheme.footnoteFont)
+                .foregroundStyle(theme.foregroundMuted)
             }
-            .padding(12)
+            .padding(.horizontal, RelaySpace.lg)
+            .padding(.top, RelaySpace.md + 2)
+            .padding(.bottom, RelaySpace.md)
 
             ForEach(result.job.artifacts) { artifact in
-                Rectangle().fill(theme.border).frame(height: 1)
+                Rectangle().fill(theme.border).frame(height: 1).padding(.leading, RelaySpace.lg)
                 Button {
                     activeCover = .artifact(artifact)
                 } label: {
@@ -1559,92 +1549,99 @@ private struct RelayExplorerPreviewsTab: View {
             }
 
             ForEach(result.liveURLs, id: \.absoluteString) { url in
-                Rectangle().fill(theme.border).frame(height: 1)
+                Rectangle().fill(theme.border).frame(height: 1).padding(.leading, RelaySpace.lg)
                 Button {
                     activeCover = .remotePreview(RelayRemotePreviewRequest(jobID: result.job.id, sourceURL: url))
                 } label: {
                     previewRow(
                         symbol: "safari",
-                        title: "Open live app",
-                        subtitle: url.absoluteString
+                        title: "Open running app",
+                        subtitle: url.host().map { host in url.port.map { "\(host):\($0)" } ?? host } ?? url.absoluteString
                     )
                 }
                 .buttonStyle(RelayExplorerRowButtonStyle(highlight: theme.interactionHighlight))
             }
 
-            Rectangle().fill(theme.border).frame(height: 1)
+            Rectangle().fill(theme.border).frame(height: 1).padding(.leading, RelaySpace.lg)
             Button {
                 onOpenJob(result.job)
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 13))
+                HStack(spacing: RelaySpace.md) {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 15))
                         .foregroundStyle(theme.foregroundMuted)
-                    Text("Open source session")
-                        .font(RelayTheme.uiFont(13, weight: .regular))
-                        .foregroundStyle(theme.foregroundMuted)
+                        .frame(width: 24)
+                    Text("Open the chat that made it")
+                        .font(RelayTheme.uiFont(15))
+                        .foregroundStyle(theme.foreground)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 40)
+                .padding(.horizontal, RelaySpace.lg)
+                .frame(minHeight: 48)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RelayExplorerRowButtonStyle(highlight: theme.interactionHighlight))
         }
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                .strokeBorder(theme.border, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
     }
 
     private func previewRow(symbol: String, title: String, subtitle: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: RelaySpace.md) {
             Image(systemName: symbol)
                 .font(.system(size: 15))
                 .foregroundStyle(theme.foregroundMuted)
-                .frame(width: 22)
+                .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(RelayTheme.uiFont(14, weight: .regular))
+                    .font(RelayTheme.uiFont(15, weight: .regular))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(RelayTheme.monoFont(11))
+                    .font(RelayTheme.monoFont(12))
                     .foregroundStyle(theme.foregroundMuted)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "arrow.up.right")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.foregroundMuted)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.foregroundExtraMuted)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, RelaySpace.lg)
+        .padding(.vertical, RelaySpace.md)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
     }
 
     private func emptyState(symbol: String, title: String, message: String) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: RelaySpace.sm) {
             Image(systemName: symbol)
-                .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(theme.foregroundExtraMuted)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(theme.foregroundMuted)
+                .frame(width: 48, height: 48)
+                .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
+                .padding(.bottom, RelaySpace.xs)
             Text(title)
-                .font(RelayTheme.uiFont(15, weight: .medium))
+                .font(RelayTheme.headlineFont)
                 .foregroundStyle(theme.foreground)
                 .multilineTextAlignment(.center)
             Text(message)
-                .font(RelayTheme.uiFont(13))
+                .font(RelayTheme.subheadlineFont)
                 .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: 300)
         .frame(maxWidth: .infinity)
-        .padding(.top, 56)
-        .padding(.horizontal, 20)
+        .padding(.top, 72)
+        .padding(.horizontal, RelaySpace.xl)
     }
 }

@@ -669,6 +669,26 @@ final class RelayChatViewModel: ObservableObject {
         return folderDisplayName
     }
 
+    /// Whether this chat shows a conversation yet (sent, streamed or opened).
+    var hasConversationContent: Bool {
+        !messages.isEmpty || nativeSessionID != nil
+    }
+
+    /// What a tab or the header calls this chat: its conversation's title once it
+    /// has one and "New chat" before that — never the folder name, which made
+    /// every fresh tab read "Relay".
+    var tabTitle: String {
+        guard hasConversationContent else { return "New chat" }
+        return conversationTitle.trimmedNonEmpty ?? "New chat"
+    }
+
+    /// The one status a tab shows: waiting on the user outranks working.
+    var tabStatus: RelayStatusBucket {
+        if !pendingApprovals.isEmpty { return .needsInput }
+        if isStreaming || hasActiveConversationJob { return .running }
+        return .idle
+    }
+
     /// Unified, newest-first history for this exact folder. Server threads carry complete
     /// conversations; standalone jobs cover invocations whose provider never produced a
     /// resumable session (or whose session discovery has not completed yet). The extra

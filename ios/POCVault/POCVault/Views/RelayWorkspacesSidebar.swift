@@ -338,7 +338,7 @@ struct RelayNewWorkspaceRequest: Equatable, Hashable {
 
 /// Paseo-inspired Projects -> Workspaces left sidebar (`surfaceSidebar`, calm precision).
 /// Renders grouped projects and worktrees with fixed-rail live status indicators, PR badges,
-/// diff stats, row overflow menus, searchable sessions, and a fixed multi-host footer.
+/// diff stats, long-press row actions, searchable sessions, and a fixed multi-host footer.
 struct RelayWorkspacesSidebar: View {
     @ObservedObject var feed: StatusFeedViewModel
     @ObservedObject var nodeStore: RelayNodeStore
@@ -492,6 +492,13 @@ struct RelayWorkspacesSidebar: View {
         feed.feedItems.filter(\.isActive).count
     }
 
+    /// "Not refreshed since 4:12 PM" — the list is on screen but could not be
+    /// brought up to date.
+    private var staleListLabel: String {
+        guard let asOf = feed.staleListAsOf else { return "Not refreshed" }
+        return "Not refreshed since \(asOf.formatted(date: .omitted, time: .shortened))"
+    }
+
     private var activeHostName: String {
         if let name = nodeStore.pairedNode?.nodeName.trimmedNonEmpty {
             return name
@@ -524,7 +531,7 @@ struct RelayWorkspacesSidebar: View {
                 .frame(height: 1)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: RelaySpace.sm) {
                     if showingInlineSessions || isFiltering {
                         sessionsSearchContent
                     } else {
@@ -532,16 +539,16 @@ struct RelayWorkspacesSidebar: View {
                     }
 
                     if feed.isListStale {
-                        Text("Showing saved sessions")
-                            .font(RelayTheme.uiFont(12, weight: .regular))
+                        Label(staleListLabel, systemImage: "clock.arrow.circlepath")
+                            .font(RelayTheme.footnoteFont)
                             .foregroundStyle(theme.foregroundExtraMuted)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 4)
+                            .padding(.horizontal, RelaySpace.md)
+                            .padding(.top, RelaySpace.xs)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.top, 12)
-                .padding(.bottom, 20)
+                .padding(.horizontal, RelaySpace.sm)
+                .padding(.top, RelaySpace.md)
+                .padding(.bottom, RelaySpace.xl)
             }
             .scrollDismissesKeyboard(.interactively)
 
@@ -609,111 +616,46 @@ struct RelayWorkspacesSidebar: View {
 
     // MARK: - Header Actions
 
+    /// Top of the sidebar: one switch between the two ways to find work
+    /// (by workspace, or every session newest-first) and a search field that
+    /// covers both.
     private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Button {
-                    if let onOpenSessions {
-                        onOpenSessions()
-                    } else {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            showingInlineSessions.toggle()
-                            if showingInlineSessions {
-                                isSearchVisible = true
-                            } else if trimmedQuery.isEmpty {
-                                isSearchVisible = false
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(showingInlineSessions ? theme.foreground : theme.foregroundMuted)
-                            .frame(width: 20, alignment: .center)
-
-                        Text("Sessions")
-                            .font(RelayTheme.uiFont(15, weight: .regular))
-                            .foregroundStyle(showingInlineSessions ? theme.foreground : theme.foregroundMuted)
-                            .lineLimit(1)
-
-                        if activeSessionTotal > 0 {
-                            RelayStatusBadge(
-                                "\(activeSessionTotal)",
-                                bucket: .running,
-                                showsDot: true,
-                                compact: true
-                            )
-                        }
-
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 40)
-                    .background(
-                        showingInlineSessions ? theme.surfaceSidebarSelected : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(RelaySidebarPressStyle(highlight: theme.surfaceSidebarHover))
-                .accessibilityIdentifier("relay-sidebar-sessions")
+        VStack(alignment: .leading, spacing: RelaySpace.md) {
+            HStack(spacing: RelaySpace.sm) {
+                sidebarModePicker
 
                 RelayToolbarIconButton(
                     systemImage: isSearchVisible ? "xmark" : "magnifyingglass",
                     accessibilityLabel: isSearchVisible ? "Close search" : "Search sessions and workspaces",
-                    iconSize: 15,
-                    isSelected: isSearchVisible && !showingInlineSessions,
+                    iconSize: 16,
+                    isSelected: isSearchVisible,
                     isMuted: true
                 ) {
                     withAnimation(.easeOut(duration: 0.16)) {
                         if isSearchVisible {
                             searchText = ""
                             isSearchVisible = false
-                            showingInlineSessions = false
                         } else {
                             isSearchVisible = true
                         }
                     }
                 }
-            }
-
-            if let onBrowseFolders {
-                Button(action: onBrowseFolders) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .frame(width: 20, alignment: .center)
-
-                        Text("Browse folders")
-                            .font(RelayTheme.uiFont(15, weight: .regular))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .lineLimit(1)
-
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 38)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(RelaySidebarPressStyle(highlight: theme.surfaceSidebarHover))
-                .accessibilityIdentifier("relay-sidebar-browse-folders")
+                .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
             }
 
             if isSearchVisible {
-                HStack(spacing: 8) {
+                HStack(spacing: RelaySpace.sm) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(theme.foregroundMuted)
 
                     TextField(
-                        "Search workspaces & sessions",
+                        "Search",
                         text: $searchText,
-                        prompt: Text("Search workspaces & sessions")
-                            .foregroundStyle(theme.foregroundMuted)
+                        prompt: Text("Search workspaces and sessions")
+                            .foregroundStyle(theme.foregroundExtraMuted)
                     )
-                    .font(RelayTheme.uiFont(14, weight: .regular))
+                    .font(RelayTheme.calloutFont)
                     .foregroundStyle(theme.foreground)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -724,63 +666,77 @@ struct RelayWorkspacesSidebar: View {
                             searchText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
+                                .font(.system(size: 15))
                                 .foregroundStyle(theme.foregroundExtraMuted)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 10)
-                .frame(height: 36)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                }
-                .padding(.horizontal, 4)
+                .padding(.leading, RelaySpace.md)
+                .padding(.trailing, RelaySpace.xs)
+                .frame(height: 40)
+                .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if pendingHandoffCount > 0, let onOpenHandoffs {
                 Button(action: onOpenHandoffs) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: RelaySpace.md) {
                         Image(systemName: "laptopcomputer.and.iphone")
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(theme.accentBright)
-                            .frame(width: 20, alignment: .center)
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .frame(width: 22, alignment: .center)
 
-                        Text("Handoffs")
-                            .font(RelayTheme.uiFont(14, weight: .regular))
+                        Text("Handoffs from desktop")
+                            .font(RelayTheme.calloutFont)
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
 
                         Spacer(minLength: 4)
 
-                        RelayStatusBadge(
-                            "\(pendingHandoffCount)",
-                            bucket: .needsInput,
-                            showsDot: true,
-                            compact: true
-                        )
+                        RelayStatusBadge("\(pendingHandoffCount)", bucket: .needsInput, compact: true)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-                    .background(theme.surface1, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(theme.border, lineWidth: 1)
-                    }
+                    .padding(.horizontal, RelaySpace.md)
+                    .frame(minHeight: RelayHitTarget.minimum)
+                    .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RelaySidebarPressStyle(highlight: theme.surfaceSidebarHover))
-                .padding(.horizontal, 4)
                 .accessibilityIdentifier("relay-sidebar-handoffs")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+        .padding(.leading, RelaySpace.md)
+        .padding(.trailing, RelaySpace.xs)
+        .padding(.top, RelaySpace.sm)
+        .padding(.bottom, RelaySpace.md)
+    }
+
+    /// "Workspaces | Sessions" as one segmented control, so it is clear these
+    /// are two views of the same list rather than a button and a destination.
+    private var sidebarModePicker: some View {
+        RelaySegmentedControl(
+            segments: [
+                .init(false, "Workspaces", accessibilityIdentifier: "relay-sidebar-workspaces"),
+                .init(
+                    true,
+                    "Sessions",
+                    badge: activeSessionTotal > 0 ? "\(activeSessionTotal)" : nil,
+                    accessibilityIdentifier: "relay-sidebar-sessions"
+                )
+            ],
+            selection: showingInlineSessions
+        ) { showSessions in
+            if !showSessions {
+                showingInlineSessions = false
+            } else if let onOpenSessions {
+                onOpenSessions()
+            } else {
+                showingInlineSessions = true
+            }
+        }
     }
 
     // MARK: - Projects -> Workspaces Tree
@@ -788,27 +744,17 @@ struct RelayWorkspacesSidebar: View {
     @ViewBuilder
     private var projectsContent: some View {
         if effectiveProjects.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: RelaySpace.md) {
                 Text("No workspaces yet")
-                    .font(RelayTheme.uiFont(14, weight: .medium))
+                    .font(RelayTheme.headlineFont)
                     .foregroundStyle(theme.foreground)
-                Text("Start an agent or open a project folder to see workspaces here.")
-                    .font(RelayTheme.uiFont(13, weight: .regular))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .fixedSize(horizontal: false, vertical: true)
                 RelayButton("New workspace", variant: .secondary, size: .sm, systemImage: "plus") {
                     presentNewWorkspace(for: nil, isolation: .projectDirectory)
                 }
             }
-            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 8)
+            .padding(.horizontal, RelaySpace.md)
+            .padding(.top, RelaySpace.sm)
         } else {
             ForEach(effectiveProjects) { project in
                 projectSection(project)
@@ -818,17 +764,16 @@ struct RelayWorkspacesSidebar: View {
 
     private func projectSection(_ project: RelaySidebarProjectGroup) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            // Project header row
-            HStack(spacing: 10) {
+            HStack(spacing: RelaySpace.md - 2) {
                 RelayProjectIcon(
                     name: project.name,
                     seed: project.rootPath ?? project.name,
                     colorIndex: project.colorIndex,
-                    size: 20
+                    size: 22
                 )
 
                 Text(project.name)
-                    .font(RelayTheme.uiFont(15, weight: .medium))
+                    .font(RelayTheme.uiFont(15, weight: .semibold))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -838,26 +783,25 @@ struct RelayWorkspacesSidebar: View {
                 Button {
                     presentNewWorkspace(for: project, isolation: .newGitWorktree)
                 } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 14, weight: .regular))
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
+                        .frame(width: RelayHitTarget.minimum, height: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(RelaySidebarIconPressStyle(highlight: theme.interactionHighlight))
                 .accessibilityLabel("New workspace in \(project.name)")
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 2)
-            .frame(minHeight: 34)
+            .padding(.leading, RelaySpace.sm + 2)
+            .frame(minHeight: 40)
 
-            // Workspace child rows
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(project.workspaces) { workspace in
                     workspaceRow(workspace, in: project)
                 }
             }
         }
+        .padding(.bottom, RelaySpace.sm)
     }
 
     private func workspaceRow(
@@ -865,98 +809,93 @@ struct RelayWorkspacesSidebar: View {
         in project: RelaySidebarProjectGroup
     ) -> some View {
         let selected = isWorkspaceSelected(workspace)
+        let shape = RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous)
 
-        return HStack(alignment: .center, spacing: 4) {
-            Button {
-                onSelectWorkspace(workspace)
-            } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    // Fixed 18pt leading status rail — prevents any horizontal shift across states.
-                    workspaceLeadingIndicator(workspace, isSelected: selected)
-                        .frame(width: 18, height: 18, alignment: .center)
-                        .padding(.top, 1)
+        // The whole row is the target; its actions are a long-press away, so
+        // the list reads as names and facts rather than a column of buttons.
+        return Button {
+            onSelectWorkspace(workspace)
+        } label: {
+            HStack(alignment: .top, spacing: RelaySpace.md - 2) {
+                // Fixed leading rail — no horizontal shift across states.
+                workspaceLeadingIndicator(workspace, isSelected: selected)
+                    .frame(width: 22, height: 20, alignment: .center)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(workspace.displayTitle)
-                            .font(RelayTheme.uiFont(14.5, weight: .regular))
-                            .foregroundStyle(selected ? theme.foreground : theme.foregroundMuted)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(workspace.displayTitle)
+                        .font(RelayTheme.uiFont(15, weight: selected ? .medium : .regular))
+                        .foregroundStyle(selected ? theme.foreground : theme.foregroundMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if hasMetaLine(for: workspace) {
-                            workspaceMetaLine(workspace)
-                        }
+                    if hasMetaLine(for: workspace) {
+                        workspaceMetaLine(workspace)
                     }
                 }
-                .padding(.leading, 18)
-                .padding(.trailing, 4)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-
-            // Trailing vertical kebab menu
-            Menu {
-                Button {
-                    if let onNewAgent {
-                        onNewAgent(workspace)
-                    } else {
-                        onSelectWorkspace(workspace)
-                    }
-                } label: {
-                    Label("New agent", systemImage: "bubble.left.and.bubble.right")
-                }
-
-                if let onOpenTerminal {
-                    Button {
-                        onOpenTerminal(workspace)
-                    } label: {
-                        Label("Open terminal", systemImage: "terminal")
-                    }
-                }
-
-                Button {
-                    presentNewWorkspace(for: project, isolation: .newGitWorktree)
-                } label: {
-                    Label("New worktree", systemImage: "arrow.triangle.branch")
-                }
-
-                if let onViewChanges {
-                    Button {
-                        onViewChanges(workspace)
-                    } label: {
-                        Label("View changes", systemImage: "plus.forwardslash.minus")
-                    }
-                }
-
-                if onArchiveWorkspace != nil {
-                    Divider()
-                    Button(role: .destructive) {
-                        handleArchiveRequest(workspace)
-                    } label: {
-                        Label("Archive workspace", systemImage: "archivebox")
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .medium))
-                    .rotationEffect(.degrees(90))
-                    .foregroundStyle(theme.foregroundExtraMuted)
-                    .frame(width: 30, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Actions for \(workspace.displayTitle)")
+            .padding(.leading, RelaySpace.sm + 2)
+            .padding(.trailing, RelaySpace.md)
+            .padding(.vertical, RelaySpace.sm + 2)
+            .frame(maxWidth: .infinity, minHeight: RelayHitTarget.minimum, alignment: .leading)
+            .background(selected ? theme.surfaceSidebarSelected : Color.clear, in: shape)
+            .contentShape(.interaction, Rectangle())
+            .contentShape(.contextMenuPreview, shape)
         }
-        .background(
-            selected ? theme.surfaceSidebarSelected : Color.clear,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
+        .buttonStyle(RelaySidebarPressStyle(highlight: theme.surfaceSidebarHover))
+        .contextMenu { workspaceActions(workspace, in: project) }
         .accessibilityIdentifier("relay-sidebar-workspace-\(workspace.id)")
     }
 
+    @ViewBuilder
+    private func workspaceActions(
+        _ workspace: RelaySidebarWorkspaceItem,
+        in project: RelaySidebarProjectGroup
+    ) -> some View {
+        Button {
+            if let onNewAgent {
+                onNewAgent(workspace)
+            } else {
+                onSelectWorkspace(workspace)
+            }
+        } label: {
+            Label("New chat", systemImage: "square.and.pencil")
+        }
+
+        if let onOpenTerminal {
+            Button {
+                onOpenTerminal(workspace)
+            } label: {
+                Label("Open terminal", systemImage: "terminal")
+            }
+        }
+
+        if let onViewChanges {
+            Button {
+                onViewChanges(workspace)
+            } label: {
+                Label("View changes", systemImage: "plus.forwardslash.minus")
+            }
+        }
+
+        Button {
+            presentNewWorkspace(for: project, isolation: .newGitWorktree)
+        } label: {
+            Label("New worktree", systemImage: "arrow.triangle.branch")
+        }
+
+        if onArchiveWorkspace != nil {
+            Divider()
+            Button(role: .destructive) {
+                handleArchiveRequest(workspace)
+            } label: {
+                Label("Archive", systemImage: "archivebox")
+            }
+        }
+    }
+
+    /// The rail says what kind of workspace this is (the project folder or a
+    /// worktree), and only changes for work in progress or work waiting on you.
     @ViewBuilder
     private func workspaceLeadingIndicator(
         _ workspace: RelaySidebarWorkspaceItem,
@@ -964,18 +903,18 @@ struct RelayWorkspacesSidebar: View {
     ) -> some View {
         switch workspace.status {
         case .running:
-            RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
+            RelayStatusRing(isActive: true, size: 13, lineWidth: 1.5)
         case .needsInput:
-            Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(theme.statusDotWarning)
-        case .done:
-            RelayStatusDot(bucket: .done, size: 7)
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.statusWarning)
         case .error:
-            RelayStatusDot(bucket: .error, size: 7)
-        case .idle:
-            Image(systemName: workspace.isWorktree ? "arrow.triangle.branch" : "desktopcomputer")
-                .font(.system(size: 12, weight: .regular))
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.statusDanger)
+        case .idle, .done:
+            Image(systemName: workspace.isWorktree ? "arrow.triangle.branch" : "folder")
+                .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(isSelected ? theme.foregroundMuted : theme.foregroundExtraMuted)
         }
     }
@@ -992,30 +931,35 @@ struct RelayWorkspacesSidebar: View {
         return false
     }
 
+    /// One line of facts, in priority order: waiting on you, the pull request,
+    /// the uncommitted diff — else the latest conversation's title.
     @ViewBuilder
     private func workspaceMetaLine(_ workspace: RelaySidebarWorkspaceItem) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             if workspace.status == .needsInput {
-                Text("Approval needed")
-                    .font(RelayTheme.uiFont(12, weight: .regular))
+                Text("Needs approval")
                     .foregroundStyle(theme.statusWarning)
                     .lineLimit(1)
             }
 
             if let prLabel = workspace.prDisplayLabel {
+                if workspace.status == .needsInput {
+                    metaSeparator
+                }
                 HStack(spacing: 3) {
                     Image(systemName: prIconName(for: workspace.prState))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(prColor(for: workspace.prState))
+                        .font(.system(size: 10, weight: .semibold))
                     Text(prLabel)
-                        .font(RelayTheme.uiFont(12, weight: .regular))
-                        .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(1)
                 }
+                .foregroundStyle(theme.foregroundMuted)
                 .fixedSize()
             }
 
             if workspace.hasDiffStat {
+                if workspace.status == .needsInput || workspace.prDisplayLabel != nil {
+                    metaSeparator
+                }
                 RelayDiffStatView(additions: workspace.added, deletions: workspace.deleted)
             }
 
@@ -1025,18 +969,21 @@ struct RelayWorkspacesSidebar: View {
                 if let previewTitle = workspace.recentThread?.title.trimmedNonEmpty,
                    previewTitle.caseInsensitiveCompare(workspace.displayTitle) != .orderedSame {
                     Text(previewTitle)
-                        .font(RelayTheme.uiFont(12, weight: .regular))
                         .foregroundStyle(theme.foregroundExtraMuted)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } else if workspace.activeSessionCount > 1 {
-                    Text("\(workspace.activeSessionCount) active")
-                        .font(RelayTheme.uiFont(12, weight: .regular))
+                    Text("\(workspace.activeSessionCount) running")
                         .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(1)
                 }
             }
         }
+        .font(RelayTheme.footnoteFont)
+    }
+
+    private var metaSeparator: some View {
+        Text("·").foregroundStyle(theme.foregroundExtraMuted)
     }
 
     private func prIconName(for state: String?) -> String {
@@ -1081,11 +1028,8 @@ struct RelayWorkspacesSidebar: View {
     @ViewBuilder
     private var sessionsSearchContent: some View {
         if isFiltering && !filteredProjects.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Workspaces")
-                    .font(RelayTheme.uiFont(12, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .padding(.horizontal, 10)
+            VStack(alignment: .leading, spacing: RelaySpace.xs) {
+                sidebarSectionLabel("Workspaces")
 
                 ForEach(filteredProjects) { project in
                     projectSection(project)
@@ -1093,39 +1037,33 @@ struct RelayWorkspacesSidebar: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(isFiltering ? "Matching sessions" : "All sessions")
-                    .font(RelayTheme.uiFont(12, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                Spacer()
-                if showingInlineSessions && !isFiltering {
-                    Button("Workspaces") {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            showingInlineSessions = false
-                            isSearchVisible = false
-                        }
-                    }
-                    .font(RelayTheme.uiFont(12, weight: .medium))
-                    .foregroundStyle(theme.accentBright)
-                    .buttonStyle(.plain)
-                }
+        VStack(alignment: .leading, spacing: 2) {
+            if isFiltering {
+                sidebarSectionLabel("Sessions")
+                    .padding(.top, filteredProjects.isEmpty ? 0 : RelaySpace.xs)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, isFiltering && !filteredProjects.isEmpty ? 6 : 0)
 
             if filteredSessions.isEmpty {
                 Text(isFiltering ? "No matching sessions" : "No sessions yet")
-                    .font(RelayTheme.uiFont(14, weight: .regular))
+                    .font(RelayTheme.subheadlineFont)
                     .foregroundStyle(theme.foregroundMuted)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 16)
+                    .padding(.horizontal, RelaySpace.md)
+                    .padding(.vertical, RelaySpace.lg)
             } else {
                 ForEach(filteredSessions) { item in
                     sessionRow(item)
                 }
             }
         }
+    }
+
+    private func sidebarSectionLabel(_ title: String) -> some View {
+        Text(title)
+            .font(RelayTheme.sectionFont)
+            .foregroundStyle(theme.foregroundMuted)
+            .padding(.horizontal, RelaySpace.md - 2)
+            .padding(.bottom, RelaySpace.xs)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func sessionRow(_ item: CodexThreadFeedItem) -> some View {
@@ -1135,52 +1073,57 @@ struct RelayWorkspacesSidebar: View {
         return Button {
             onSelectThread(item)
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: RelaySpace.md - 2) {
                 Group {
                     if bucket == .running {
-                        RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
+                        RelayStatusRing(isActive: true, size: 13, lineWidth: 1.5)
                     } else if bucket == .needsInput {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(theme.statusDotWarning)
+                        Image(systemName: "hand.raised.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.statusWarning)
                     } else {
-                        RelayProviderMark(provider: provider(for: item), size: 14)
+                        RelayProviderMark(provider: provider(for: item), size: 15)
                     }
                 }
-                .frame(width: 18, height: 18, alignment: .center)
-                .padding(.top, 2)
+                .frame(width: 22, height: 20, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
-                        .font(RelayTheme.uiFont(14.5, weight: .regular))
-                        .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
+                        .font(RelayTheme.uiFont(15, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? theme.foreground : theme.foreground.opacity(0.88))
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Text(item.workspaceLabel)
                             .lineLimit(1)
                         if item.status == .waitingForApproval {
-                            Text("· Approval needed")
+                            Text("·")
+                            Text("Needs approval")
                                 .foregroundStyle(theme.statusWarning)
                         } else if item.isActive {
-                            Text("· Running")
-                                .foregroundStyle(theme.statusDotRunning)
+                            Text("·")
+                            Text("Working")
                         } else if item.status == .failed || item.status == .timeout {
-                            Text("· \(item.status?.label ?? "Failed")")
+                            Text("·")
+                            Text(item.status?.label ?? "Failed")
                                 .foregroundStyle(theme.statusDanger)
+                        } else if let updatedAt = item.updatedAt {
+                            Text("·")
+                            Text(RelayRelativeTime.short(updatedAt))
+                                .fixedSize()
                         }
                     }
-                    .font(RelayTheme.uiFont(12, weight: .regular))
-                    .foregroundStyle(theme.foregroundExtraMuted)
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.foregroundMuted)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, RelaySpace.sm + 2)
+            .padding(.vertical, RelaySpace.sm + 2)
+            .frame(maxWidth: .infinity, minHeight: RelayHitTarget.minimum, alignment: .leading)
             .background(
                 isSelected ? theme.surfaceSidebarSelected : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous)
             )
             .contentShape(Rectangle())
         }
@@ -1211,43 +1154,70 @@ struct RelayWorkspacesSidebar: View {
                 .fill(theme.border)
                 .frame(height: 1)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 Button {
                     activeSheet = .hostSwitcher
                 } label: {
-                    HStack(spacing: 8) {
-                        RelayStatusDot(bucket: activeHostStatusBucket, size: 7)
+                    HStack(spacing: RelaySpace.sm + 2) {
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(theme.foregroundMuted)
 
-                        Text(activeHostName)
-                            .font(RelayTheme.uiFont(14, weight: .regular))
-                            .foregroundStyle(theme.foreground)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(activeHostName)
+                                .font(RelayTheme.uiFont(15, weight: .medium))
+                                .foregroundStyle(theme.foreground)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let state = activeHostStateWord {
+                                Text(state.text)
+                                    .font(RelayTheme.footnoteFont)
+                                    .foregroundStyle(state.color)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(theme.foregroundExtraMuted)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
+                    .padding(.horizontal, RelaySpace.sm + 2)
+                    .frame(minHeight: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RelaySidebarPressStyle(highlight: theme.interactionHighlight))
-                .accessibilityLabel("Active host: \(activeHostName)")
+                .accessibilityLabel("Machine: \(activeHostName)\(activeHostStateWord.map { ", \($0.text)" } ?? "")")
                 .accessibilityHint("Switch paired machine")
                 .accessibilityIdentifier("relay-sidebar-host-pill")
 
-                Spacer(minLength: 4)
+                Spacer(minLength: RelaySpace.xs)
 
-                RelayToolbarIconButton(
-                    systemImage: "plus",
-                    accessibilityLabel: "New workspace",
-                    iconSize: 17,
-                    weight: .regular,
-                    isMuted: true
-                ) {
-                    if effectiveProjects.isEmpty, let onNewChat, onCreateWorkspace == nil {
-                        onNewChat()
-                    } else {
-                        presentNewWorkspace(for: effectiveProjects.first, isolation: .projectDirectory)
+                // Everything that adds or opens work, behind one "+".
+                Menu {
+                    Button {
+                        if effectiveProjects.isEmpty, let onNewChat, onCreateWorkspace == nil {
+                            onNewChat()
+                        } else {
+                            presentNewWorkspace(for: effectiveProjects.first, isolation: .projectDirectory)
+                        }
+                    } label: {
+                        Label("New workspace", systemImage: "plus.rectangle.on.folder")
                     }
+                    if let onBrowseFolders {
+                        Button(action: onBrowseFolders) {
+                            Label("Browse folders", systemImage: "folder")
+                        }
+                        .accessibilityIdentifier("relay-sidebar-browse-folders")
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                        .contentShape(Rectangle())
                 }
+                .menuOrder(.fixed)
+                .accessibilityLabel("Add")
                 .accessibilityIdentifier("relay-new-chat")
 
                 RelayToolbarIconButton(
@@ -1256,13 +1226,32 @@ struct RelayWorkspacesSidebar: View {
                     iconSize: 17,
                     weight: .regular,
                     isMuted: true,
+                    hitSize: RelayHitTarget.minimum,
                     action: onOpenSettings
                 )
+                .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                 .accessibilityIdentifier("relay-sidebar-settings")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.horizontal, RelaySpace.sm)
+            .padding(.vertical, RelaySpace.sm)
             .background(theme.surfaceSidebar)
+        }
+    }
+
+    /// The machine's state in words, only when it is not simply on — an
+    /// "online" dot on every launch said nothing.
+    private var activeHostStateWord: (text: String, color: Color)? {
+        guard nodeStore.hasMachine else { return ("Not paired", theme.foregroundMuted) }
+        guard let powerModel else { return nil }
+        switch powerModel.status {
+        case .on, .unknown, .unavailable, .loading:
+            return nil
+        case .starting:
+            return ("Starting…", theme.statusWarning)
+        case .stopping:
+            return ("Stopping…", theme.statusWarning)
+        case .off:
+            return ("Off", theme.foregroundMuted)
         }
     }
 
@@ -1380,18 +1369,10 @@ struct RelayNewWorkspaceSheet: View {
                                         showsTopDivider: index > 0,
                                         action: { selectedProjectID = project.id }
                                     ) {
-                                        HStack(spacing: 10) {
-                                            RelayProjectIcon(
-                                                name: project.name,
-                                                seed: project.rootPath ?? project.name,
-                                                colorIndex: project.colorIndex,
-                                                size: 20
-                                            )
-                                            if isSelected {
-                                                Image(systemName: "checkmark")
-                                                    .font(.system(size: 13, weight: .semibold))
-                                                    .foregroundStyle(theme.accentBright)
-                                            }
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(theme.foreground)
                                         }
                                     }
                                 }
@@ -1406,7 +1387,7 @@ struct RelayNewWorkspaceSheet: View {
                                 RelaySettingsRow(
                                     option.title,
                                     subtitle: option.subtitle,
-                                    systemImage: option == .projectDirectory ? "desktopcomputer" : "arrow.triangle.branch",
+                                    systemImage: option == .projectDirectory ? "folder" : "arrow.triangle.branch",
                                     iconColor: isSelected ? theme.foreground : theme.foregroundMuted,
                                     showsTopDivider: index > 0,
                                     action: { isolation = option }
@@ -1551,63 +1532,68 @@ struct RelayHostSwitcherSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             RelaySheetHeader(
-                "Hosts",
-                subtitle: "Select the active machine",
-                systemImage: "server.rack",
+                "Machines",
+                subtitle: "Where your agents run",
                 onClose: { dismiss() }
             )
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if nodeStore.hosts.isEmpty {
-                        if AppConfiguration.hasConfiguredPersonalInstall {
-                            RelaySettingsCard {
-                                RelaySettingsRow(
-                                    "Linked computer",
-                                    subtitle: AppConfiguration.codexBaseURL.host ?? AppConfiguration.codexBaseURL.absoluteString,
-                                    systemImage: "desktopcomputer"
-                                ) {
-                                    HStack(spacing: 8) {
-                                        RelayStatusDot(bucket: .done, size: 7)
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(theme.accentBright)
-                                    }
-                                }
+                VStack(alignment: .leading, spacing: RelaySpace.xxl) {
+                    RelaySettingsCard {
+                        if nodeStore.hosts.isEmpty {
+                            if AppConfiguration.hasConfiguredPersonalInstall {
+                                machineRow(
+                                    name: "Linked computer",
+                                    address: AppConfiguration.codexBaseURL.host ?? AppConfiguration.codexBaseURL.absoluteString,
+                                    isLocal: isLocalHost(AppConfiguration.codexBaseURL),
+                                    isActive: true,
+                                    state: stateWord(isActive: true),
+                                    action: { dismiss() }
+                                )
                             }
                         } else {
-                            RelayEmptyStateView("No paired hosts yet")
-                        }
-                    } else {
-                        RelaySettingsCard {
                             ForEach(Array(nodeStore.hosts.enumerated()), id: \.element.id) { index, host in
                                 let isActive = host.nodeID == nodeStore.activeHostID
-                                RelaySettingsRow(
-                                    host.nodeName,
-                                    subtitle: host.apiBaseURL.host ?? host.apiBaseURL.absoluteString,
-                                    showsTopDivider: index > 0,
-                                    action: {
-                                        onSelectHost(host)
-                                    }
-                                ) {
-                                    HStack(spacing: 10) {
-                                        RelayStatusDot(bucket: statusBucket(for: host, isActive: isActive), size: 7)
-                                        Image(systemName: isLocalHost(host.apiBaseURL) ? "desktopcomputer" : "globe")
-                                            .font(.system(size: 14, weight: .regular))
-                                            .foregroundStyle(theme.foregroundMuted)
-                                        if isActive {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(theme.accentBright)
-                                        }
-                                    }
+                                if index > 0 {
+                                    RelaySettingsDivider().padding(.leading, 60)
                                 }
+                                machineRow(
+                                    name: host.nodeName,
+                                    address: host.apiBaseURL.host ?? host.apiBaseURL.absoluteString,
+                                    isLocal: isLocalHost(host.apiBaseURL),
+                                    colorIndex: host.colorIndex,
+                                    isActive: isActive,
+                                    state: stateWord(isActive: isActive),
+                                    action: { onSelectHost(host) }
+                                )
                             }
                         }
+
+                        if !nodeStore.hosts.isEmpty || AppConfiguration.hasConfiguredPersonalInstall {
+                            RelaySettingsDivider().padding(.leading, 60)
+                        }
+
+                        Button(action: onAddHost) {
+                            HStack(spacing: RelaySpace.md) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(theme.foregroundMuted)
+                                    .frame(width: 32, height: 32)
+                                Text("Add a machine")
+                                    .font(RelayTheme.uiFont(16))
+                                    .foregroundStyle(theme.foreground)
+                                Spacer()
+                            }
+                            .padding(.horizontal, RelaySpace.lg)
+                            .frame(minHeight: 52)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RelaySidebarPressStyle(highlight: theme.interactionHighlight))
+                        .accessibilityIdentifier("relay-host-switcher-add-host")
                     }
 
                     if let powerModel, (identityStore?.wakeCredential() != nil || powerModel.status != .unavailable) {
-                        RelaySettingsSection("Machine power & size") {
+                        RelaySettingsSection("Power and size", flush: true) {
                             RelaySettingsCard {
                                 RelayMachinePowerSwitch(
                                     model: powerModel,
@@ -1633,18 +1619,10 @@ struct RelayHostSwitcherSheet: View {
                         }
                     }
 
-                    RelayButton(
-                        "Add host",
-                        variant: .outline,
-                        systemImage: "plus",
-                        isFullWidth: true,
-                        action: onAddHost
-                    )
-                    .accessibilityIdentifier("relay-host-switcher-add-host")
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 24)
+                .padding(.horizontal, RelaySpace.lg)
+                .padding(.top, RelaySpace.xs)
+                .padding(.bottom, RelaySpace.xxl)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -1662,6 +1640,68 @@ struct RelayHostSwitcherSheet: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Runs stop. Pairing stays on disk. Start it again from this phone when you need it.")
+        }
+    }
+
+    private func machineRow(
+        name: String,
+        address: String,
+        isLocal: Bool,
+        colorIndex: Int? = nil,
+        isActive: Bool,
+        state: (text: String, color: Color)?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: RelaySpace.md) {
+                RelayProjectIcon(
+                    name: name,
+                    colorIndex: colorIndex,
+                    systemImage: isLocal ? "desktopcomputer" : "server.rack",
+                    size: 32
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(RelayTheme.uiFont(16, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(address)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let state {
+                            Text("·")
+                            Text(state.text)
+                                .foregroundStyle(state.color)
+                                .fixedSize()
+                        }
+                    }
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.foregroundMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if isActive {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(theme.foreground)
+                }
+            }
+            .padding(.horizontal, RelaySpace.lg)
+            .padding(.vertical, RelaySpace.md)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RelaySidebarPressStyle(highlight: theme.interactionHighlight))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private func stateWord(isActive: Bool) -> (text: String, color: Color)? {
+        guard isActive, let powerModel else { return nil }
+        switch powerModel.status {
+        case .off: return ("Off", theme.foregroundMuted)
+        case .starting: return ("Starting…", theme.statusWarning)
+        case .stopping: return ("Stopping…", theme.statusWarning)
+        case .on, .unknown, .unavailable, .loading: return nil
         }
     }
 

@@ -253,9 +253,9 @@ final class AccountTests: XCTestCase {
 
         try RelayLiveUIWindowHarness.activateControl(
             in: settingsVC,
-            description: "Add connection",
+            description: "Add a machine",
             identifier: "relay-settings-pair",
-            labelMatches: { $0.localizedCaseInsensitiveContains("Add connection") }
+            labelMatches: { $0.localizedCaseInsensitiveContains("Add a machine") }
         )
 
         let pairingVC = try XCTUnwrap(
@@ -402,9 +402,9 @@ final class AccountTests: XCTestCase {
 
         try RelayLiveUIWindowHarness.activateControl(
             in: rootVC,
-            description: "Active host pill",
+            description: "Machine switcher",
             identifier: "relay-sidebar-host-pill",
-            labelMatches: { $0.localizedCaseInsensitiveContains("Active host") }
+            labelMatches: { $0.localizedCaseInsensitiveContains("Machine:") }
         )
 
         let switcherVC = try XCTUnwrap(
@@ -414,9 +414,9 @@ final class AccountTests: XCTestCase {
 
         try RelayLiveUIWindowHarness.activateControl(
             in: switcherVC,
-            description: "Add host",
+            description: "Add a machine",
             identifier: "relay-host-switcher-add-host",
-            labelMatches: { $0.localizedCaseInsensitiveContains("Add host") }
+            labelMatches: { $0.localizedCaseInsensitiveContains("Add a machine") }
         )
 
         // Allow the host switcher sheet to finish dismissing and the deferred

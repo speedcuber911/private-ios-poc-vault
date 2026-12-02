@@ -241,6 +241,7 @@ struct RelayMobilePanelsContainer<Left: View, Center: View, Right: View>: View {
                                 .ignoresSafeArea(edges: .vertical)
                                 .opacity(leftOpen > 0.01 ? 1 : 0)
                         }
+                        .compositingGroup()
                         .shadow(
                             color: Color.black.opacity(leftOpen > 0.01 ? 0.30 * Double(leftOpen) : 0),
                             radius: 18,
@@ -258,6 +259,7 @@ struct RelayMobilePanelsContainer<Left: View, Center: View, Right: View>: View {
                     right
                         .frame(width: rightWidth, height: height)
                         .background(theme.surface0.ignoresSafeArea(edges: .vertical))
+                        .compositingGroup()
                         .shadow(
                             color: Color.black.opacity(rightOpen > 0.01 ? 0.24 * Double(rightOpen) : 0),
                             radius: 16,

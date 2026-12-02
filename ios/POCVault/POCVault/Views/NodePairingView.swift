@@ -92,7 +92,7 @@ struct NodePairingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("Connect your machine")
-                            .font(RelayTheme.uiFont(31, weight: .semibold))
+                            .font(RelayTheme.uiFont(26, weight: .semibold))
                             .foregroundStyle(theme.foreground)
                         RelayInfoButton(
                             title: "Pairing",
@@ -184,7 +184,7 @@ struct NodePairingView: View {
             .accessibilityIdentifier("relay-pair-paste-link")
 
             if let pasteNotice {
-                Text(pasteNotice)
+                Text(relayInlineMarkdown: pasteNotice)
                     .font(RelayTheme.uiFont(13))
                     .foregroundStyle(theme.statusWarning)
                     .lineSpacing(3)

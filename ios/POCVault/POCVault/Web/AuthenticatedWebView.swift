@@ -30,6 +30,7 @@ struct AuthenticatedWebView: View {
                         Circle()
                             .stroke(.white.opacity(0.18), lineWidth: 1)
                     }
+                    .compositingGroup()
                     .shadow(color: .black.opacity(isChromeDimmed ? 0.04 : 0.18), radius: 18, y: 8)
             }
             .buttonStyle(.plain)

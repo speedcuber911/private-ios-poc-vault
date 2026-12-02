@@ -997,22 +997,39 @@ final class ManifestTests: XCTestCase {
         XCTAssertFalse(CodexProvider.kimi.hasTaskPermissionControls)
     }
 
-    func testRelayDesignTokensUseEditorialEmberPalette() throws {
-        assertColor(AppTheme.canvasTop, red: 0x1E, green: 0x1B, blue: 0x17, alpha: 1)
-        assertColor(AppTheme.canvasBottom, red: 0x1C, green: 0x1B, blue: 0x19, alpha: 1)
-        assertColor(AppTheme.bgCanvas, red: 0x23, green: 0x22, blue: 0x20, alpha: 1)
-        assertColor(AppTheme.textPrimary, red: 0xED, green: 0xE8, blue: 0xDF, alpha: 1)
-        assertColor(AppTheme.textSecondary, red: 0xED, green: 0xE8, blue: 0xDF, alpha: 0.55)
-        assertColor(AppTheme.textTertiary, red: 0xED, green: 0xE8, blue: 0xDF, alpha: 0.38)
-        assertColor(AppTheme.textFaint, red: 0xED, green: 0xE8, blue: 0xDF, alpha: 0.25)
-        assertColor(AppTheme.hairline, red: 0xED, green: 0xE8, blue: 0xDF, alpha: 0.10)
-        assertColor(AppTheme.hairlineStrong, red: 0xED, green: 0xE8, blue: 0xDF, alpha: 0.16)
-        assertColor(AppTheme.accent, red: 0xD4, green: 0x80, blue: 0x4A, alpha: 1)
-        assertColor(AppTheme.accentBright, red: 0xE8, green: 0x96, blue: 0x5C, alpha: 1)
-        assertColor(AppTheme.accentDeep, red: 0xC9, green: 0x6F, blue: 0x35, alpha: 1)
-        assertColor(AppTheme.onEmber, red: 0x1C, green: 0x12, blue: 0x07, alpha: 1)
-        assertColor(AppTheme.statusWarn, red: 0xE0, green: 0xB2, blue: 0x5C, alpha: 1)
-        assertColor(AppTheme.statusError, red: 0xD9, green: 0x77, blue: 0x6B, alpha: 1)
+    /// The legacy `AppTheme` tokens resolve against the active palette, so the
+    /// screens that still use them draw in the selected theme instead of a fixed
+    /// warm palette of their own.
+    func testRelayDesignTokensFollowTheActivePalette() throws {
+        let previous = RelayThemeRuntime.palette
+        defer { RelayThemeRuntime.setPalette(previous) }
+
+        // Graphite, the default: ink surfaces with the ivory of the app icon.
+        RelayThemeRuntime.setPalette(.paseoDark)
+        assertColor(AppTheme.canvasBottom, red: 0x13, green: 0x13, blue: 0x15, alpha: 1)
+        assertColor(AppTheme.bgCanvas, red: 0x1A, green: 0x1A, blue: 0x1D, alpha: 1)
+        assertColor(AppTheme.textPrimary, red: 0xF2, green: 0xF0, blue: 0xEA, alpha: 1)
+        assertColor(AppTheme.textSecondary, red: 0xA0, green: 0x9F, blue: 0x9A, alpha: 1)
+        assertColor(AppTheme.hairline, red: 0x24, green: 0x24, blue: 0x28, alpha: 1)
+        assertColor(AppTheme.accent, red: 0xF2, green: 0xF0, blue: 0xEA, alpha: 1)
+        assertColor(AppTheme.onEmber, red: 0x13, green: 0x13, blue: 0x15, alpha: 1)
+
+        // Switching theme moves every legacy token with it.
+        RelayThemeRuntime.setPalette(.light)
+        assertColor(AppTheme.canvasBottom, red: 0xFF, green: 0xFF, blue: 0xFF, alpha: 1)
+        assertColor(AppTheme.textPrimary, red: 0x1A, green: 0x1A, blue: 0x1E, alpha: 1)
+        assertColor(AppTheme.accent, red: 0x1A, green: 0x1A, blue: 0x1E, alpha: 1)
+        assertColor(AppTheme.onEmber, red: 0xFF, green: 0xFF, blue: 0xFF, alpha: 1)
+
+        // Status words keep their semantic colours from the palette.
+        RelayThemeRuntime.setPalette(.paseoDark)
+        XCTAssertEqual(AppTheme.statusWarn, RelayThemePalette.paseoDark.statusWarning)
+        XCTAssertEqual(AppTheme.statusError, RelayThemePalette.paseoDark.statusDanger)
+
+        // The default theme carries no green accent.
+        XCTAssertEqual(RelayThemeID.paseoDark.displayName, "Graphite")
+        XCTAssertEqual(RelayThemeID.pickerOrder.first, .paseoDark)
+        XCTAssertEqual(Set(RelayThemeID.pickerOrder), Set(RelayThemeID.allCases))
     }
 
     /// Editorial Ember rule 5: status is a small-caps word, never a colored dot, and
@@ -3123,7 +3140,7 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(chatSource.contains("struct RelayRemotePreviewViewer"))
         XCTAssertTrue(chatSource.contains("requestsAutomaticPreview"))
         XCTAssertTrue(chatSource.contains("openRequestedPreviewIfNeeded"))
-        XCTAssertTrue(chatSource.contains("Text(\"Show app\")"))
+        XCTAssertTrue(chatSource.contains("title: \"Open running app\""))
         XCTAssertTrue(chatSource.contains("RelayQuickLookPreview"))
         XCTAssertTrue(chatSource.contains("artifactPresentationKind"))
         XCTAssertTrue(chatSource.contains(".fullScreenCover(item: $artifactRequest)"))
@@ -3199,7 +3216,7 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(controlBarSource.contains("modelPill"))
         XCTAssertTrue(controlBarSource.contains("micButton"))
         XCTAssertTrue(controlBarSource.contains("trailingActionDisc"))
-        XCTAssertTrue(controlBarSource.contains("addSheetStart = .root"))
+        XCTAssertTrue(controlBarSource.contains("addSheetStart = .skills"))
         XCTAssertTrue(controlBarSource.contains("showingModelPicker = true"))
         XCTAssertTrue(controlBarSource.contains("AppConfiguration.supportsDictation"))
         XCTAssertTrue(controlBarSource.contains("Dictate prompt"))
@@ -3261,8 +3278,12 @@ final class ManifestTests: XCTestCase {
         )
 
         XCTAssertTrue(composerSource.contains("static let horizontalInset: CGFloat = 12"))
-        XCTAssertTrue(composerSource.contains("static let controlHeight: CGFloat = 40"))
-        XCTAssertTrue(composerSource.contains("static let actionSize: CGFloat = 36"))
+        // Every rail control has a full-height target; what it draws (a 32pt
+        // filled chip or circle, the 36pt send disc) sits inside it.
+        XCTAssertTrue(composerSource.contains("static let controlHeight: CGFloat = 44"))
+        XCTAssertTrue(composerSource.contains("static let actionSize: CGFloat = 40"))
+        XCTAssertTrue(composerSource.contains("static let chipHeight: CGFloat = 32"))
+        XCTAssertTrue(composerSource.contains("static let discSize: CGFloat = 36"))
         XCTAssertTrue(composerSource.contains("VStack(spacing: Layout.rowSpacing)"))
         // One floating raised Paseo card; the conversation fades out above it instead of
         // meeting a hairline, and the ground beside and below it stays solid.
@@ -3726,14 +3747,17 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(hiddenSearch.isEmpty)
     }
 
+    /// Hidden folders are one switch in the folder menu plus a row at the end of
+    /// the list when some are hidden; the extra "Hidden" chip beside the filter
+    /// field repeated both.
     func testFileBrowserShowsHiddenFolderToggleInExplorerChrome() throws {
         let browser = try AppSourceFixture.load("POCVault/Browser/FileBrowserView.swift")
         XCTAssertTrue(browser.contains("@AppStorage(\"relay.fileBrowser.showsHiddenFolders\")"))
         XCTAssertTrue(browser.contains("showsHiddenFolders"))
-        XCTAssertTrue(browser.contains("hiddenFoldersToggle"))
+        XCTAssertFalse(browser.contains("hiddenFoldersToggle"))
         XCTAssertTrue(browser.contains("relay-folder-show-hidden"))
         XCTAssertTrue(browser.contains("Show hidden folders"))
-        XCTAssertTrue(browser.contains("Hide hidden folders"))
+        XCTAssertTrue(browser.contains("hiddenFoldersRow"))
         XCTAssertTrue(browser.contains("Toggle(\"Show hidden folders\""))
         XCTAssertFalse(browser.contains("visibleEntries"))
 
@@ -4854,7 +4878,8 @@ final class RelayTranscriptViewTests: XCTestCase {
         // An approval parked on the job sits inside its turn, under "Waiting".
         XCTAssertTrue(turn.contains("ForEach(approvals) { approval in"))
         XCTAssertTrue(row.contains("approvals: approvals"))
-        XCTAssertTrue(rows.contains("Button(\"Activity\", action: onFullLog)"))
+        XCTAssertTrue(rows.contains("Button(action: onFullLog)"))
+        XCTAssertTrue(rows.contains("Text(\"Activity\")"))
         XCTAssertTrue(rows.contains("Button(isCancelling ? \"Stopping…\" : \"Stop\", action: onCancel)"))
     }
 
@@ -4879,7 +4904,9 @@ final class RelayTranscriptViewTests: XCTestCase {
         XCTAssertFalse(try AppSourceFixture.load("POCVault/Views/RelayChatView.swift").contains("RelayTypingDots"))
 
         let sheets = try AppSourceFixture.load("POCVault/Views/RelayActivitySheets.swift")
-        XCTAssertTrue(sheets.contains("static let ground = AppTheme.bgCanvas"))
+        // Read at use, so a theme change reaches the sheet; a `static let` froze
+        // whichever theme was active the first time a sheet opened.
+        XCTAssertTrue(sheets.contains("static var ground: Color { AppTheme.bgCanvas }"))
         XCTAssertTrue(sheets.contains("static let cornerRadius: CGFloat = 28"))
         XCTAssertTrue(sheets.contains(".presentationDragIndicator(.visible)"))
         XCTAssertTrue(sheets.contains(".presentationDetents([.fraction(0.6), .large])"))
@@ -4893,9 +4920,12 @@ final class RelayTranscriptViewTests: XCTestCase {
         let approval = try AppSourceFixture.load("POCVault/Views/RelayApprovalCard.swift")
         XCTAssertTrue(approval.contains(".buttonStyle(RelayApprovalButtonStyle(isPrimary: false))"))
         XCTAssertTrue(approval.contains(".buttonStyle(RelayApprovalButtonStyle(isPrimary: true))"))
-        XCTAssertTrue(approval.contains(".background(isPrimary ? AppTheme.accent : AppTheme.textPrimary.opacity(0.07), in: Capsule())"))
-        XCTAssertFalse(approval.contains("RoundedRectangle(cornerRadius: 18"), "the approval is not a card")
-        XCTAssertTrue(approval.contains("RelayCapsLabel(text: \"Needs approval\", color: AppTheme.statusWarn"))
+        XCTAssertTrue(approval.contains(".background(isPrimary ? theme.accent : theme.surface3, in: Capsule())"))
+        // The one thing in the transcript waiting on you is raised as a card,
+        // its label and edge in the attention colour.
+        XCTAssertTrue(approval.contains(".strokeBorder(theme.statusWarning.opacity(0.35), lineWidth: 1)"))
+        XCTAssertTrue(approval.contains("Text(approval.isQuestion ? \"Needs your answer\" : \"Needs approval\")"))
+        XCTAssertTrue(approval.contains(".foregroundStyle(theme.statusWarning)"))
         XCTAssertFalse(approval.contains(".borderedProminent"))
         XCTAssertFalse(approval.contains(".frame(width: 3)"))
     }

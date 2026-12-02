@@ -185,12 +185,14 @@ struct AuthenticationView: View {
 
     private var appleSigningInStatus: some View {
         HStack(spacing: 10) {
+            // Stands in for the black Sign in with Apple button, so it keeps
+            // that button's colours in every theme.
             ProgressView()
                 .controlSize(.small)
-                .tint(AppTheme.textPrimary)
+                .tint(.white)
             Text("Signing in…")
                 .font(AppTheme.uiFont(size: 15, weight: .medium))
-                .foregroundStyle(AppTheme.textPrimary)
+                .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 50)

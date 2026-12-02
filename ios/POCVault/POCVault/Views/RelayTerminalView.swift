@@ -1834,6 +1834,7 @@ private struct RelayTerminalBodyView: View {
                 Capsule(style: .continuous)
                     .strokeBorder(theme.border, lineWidth: 1)
             )
+            .compositingGroup()
             .shadow(color: Color.black.opacity(theme.isDark ? 0.4 : 0.14), radius: 6, y: 2)
         }
         .buttonStyle(.plain)

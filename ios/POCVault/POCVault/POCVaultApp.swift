@@ -231,16 +231,11 @@ private struct RelayRestoringView: View {
     var body: some View {
         ZStack {
             AppTheme.canvasGradient.ignoresSafeArea()
-            VStack(spacing: 18) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(AppTheme.accentGradient)
-                ProgressView()
-                    .tint(AppTheme.accent)
-                    .accessibilityLabel("Restoring Relay session")
-            }
+            ProgressView()
+                .tint(AppTheme.textSecondary)
+                .accessibilityLabel("Restoring Relay session")
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
     }
 }
 
@@ -339,6 +334,18 @@ struct POCVaultRootView: View {
         workspaceStore.workspace(forPath: activeWorkspacePath)
     }
 
+    /// The workspace the sidebar marks: the folder the chat on screen runs in,
+    /// or one the user picked. Never the first-workspace fallback, so a chat
+    /// with no folder leaves the list unmarked instead of pointing elsewhere.
+    private var sidebarSelectedWorkspacePath: String? {
+        lastChatFolderPath?.trimmedNonEmpty ?? workspaceStore.selectedWorkspacePath?.trimmedNonEmpty
+    }
+
+    private var sidebarSelectedWorkspaceID: String? {
+        sidebarSelectedWorkspacePath.flatMap { workspaceStore.workspace(forPath: $0)?.workspaceID }
+            ?? lastChatWorkspaceID
+    }
+
     private var activeWorkspaceDisplayName: String {
         if let record = activeWorkspaceRecord {
             return record.displayBranch.trimmedNonEmpty ?? record.name
@@ -375,15 +382,16 @@ struct POCVaultRootView: View {
             var item = RelayWorkspaceTabItem.from(tab, activeTabID: activeID)
             if case .agent(let launchID, _, _, _) = tab.kind,
                let launch = chatLaunchesByID[launchID] {
-                let liveTitle = launch.viewModel.conversationTitle.trimmedNonEmpty
-                let status: RelayStatusBucket = !launch.viewModel.pendingApprovals.isEmpty
-                    ? .needsInput
-                    : ((launch.viewModel.isStreaming || launch.viewModel.hasActiveConversationJob) ? .running : .idle)
+                // A live conversation names its own tab; a stored title only
+                // stands in for a tab whose chat has not loaded yet.
+                let vm = launch.viewModel
+                let title = vm.hasConversationContent ? vm.tabTitle : (tab.title.trimmedNonEmpty ?? vm.tabTitle)
                 item = RelayWorkspaceTabItem(
                     id: tab.id.uuidString,
-                    kind: .agent(provider: launch.viewModel.currentSessionProvider ?? tab.kind.provider),
-                    title: liveTitle ?? tab.title,
-                    status: status,
+                    kind: .agent(provider: vm.currentSessionProvider ?? tab.kind.provider),
+                    title: title,
+                    subtitle: (vm.currentSessionProvider ?? tab.kind.provider)?.relayPresentation.title,
+                    status: vm.tabStatus,
                     isActive: tab.id == activeID
                 )
             }
@@ -391,23 +399,17 @@ struct POCVaultRootView: View {
         }
     }
 
-    private var activeHeaderTabItem: RelayWorkspaceTabItem? {
-        if let active = headerTabItems.first(where: { $0.isActive }) {
-            return active
-        }
-        if let launch = chatLaunch {
-            let status: RelayStatusBucket = !launch.viewModel.pendingApprovals.isEmpty
-                ? .needsInput
-                : ((launch.viewModel.isStreaming || launch.viewModel.hasActiveConversationJob) ? .running : .idle)
-            return RelayWorkspaceTabItem(
-                id: launch.id,
-                kind: .agent(provider: launch.viewModel.currentSessionProvider ?? launch.viewModel.selectedTaskProvider),
-                title: launch.viewModel.conversationTitle.trimmedNonEmpty ?? "New agent",
-                status: status,
-                isActive: true
-            )
-        }
-        return nil
+    /// The tab the header names, built from the conversation on screen.
+    private func liveActiveTabItem(for viewModel: RelayChatViewModel) -> RelayWorkspaceTabItem {
+        let fallbackID = chatLaunch?.id ?? "relay-active-chat"
+        let id = headerTabItems.first(where: { $0.isActive })?.id ?? fallbackID
+        return RelayWorkspaceTabItem(
+            id: id,
+            kind: .agent(provider: viewModel.currentSessionProvider ?? viewModel.selectedTaskProvider),
+            title: viewModel.tabTitle,
+            status: viewModel.tabStatus,
+            isActive: true
+        )
     }
 
     private var activeWorkspaceHasGitChanges: Bool {
@@ -417,7 +419,14 @@ struct POCVaultRootView: View {
         return activeWorkspaceRecord?.hasChanges ?? false
     }
 
+    // The root is split into layers (presentations → state observers → background
+    // work) so each stays small enough for the type checker; one 300-line modifier
+    // chain no longer compiles in reasonable time.
     var body: some View {
+        backgroundWorkShell
+    }
+
+    private var presentedShell: some View {
         chatShell
         .environment(\.relayTheme, theme)
         .tint(theme.accent)
@@ -558,6 +567,10 @@ struct POCVaultRootView: View {
         } message: {
             Text(worktreeAlertMessage ?? "")
         }
+    }
+
+    private var observedShell: some View {
+        presentedShell
         .task {
             identityStore.importIdentityFromSetupEnvironmentIfNeeded()
             if chatLaunch == nil {
@@ -648,6 +661,10 @@ struct POCVaultRootView: View {
                 }
             }
         }
+    }
+
+    private var backgroundWorkShell: some View {
+        observedShell
         // Two independent reasons to register for pushes: an account (the
         // session-authed device route, for handoffs and runs) or a paired
         // machine (its power pushes, authorised by the pairing wake token, so
@@ -667,44 +684,7 @@ struct POCVaultRootView: View {
         // A handoff push carries no content — only a node id and an event type —
         // so the tap opens the threads list and the card loads from the node.
         .onChange(of: pushService.pendingRoute) { _, route in
-            guard let route, !foldersAreHiddenAfterComputerDisconnect else { return }
-            switch route {
-            case .handoff:
-                pushService.clearPendingRoute()
-                if chatLaunch == nil {
-                    openChat(folderPath: nil, workspaceID: nil)
-                }
-                opensThreadsForHandoff = true
-            case .machine:
-                pushService.clearPendingRoute()
-                if selectedRootTab == .sessions { showingMachineMonitor = true }
-                else {
-                    pendingMachineMonitor = true
-                    selectedRootTab = .sessions
-                }
-            case .job(_, let jobID):
-                pushService.clearPendingRoute()
-                selectedRootTab = .sessions
-                Task {
-                    await statusFeedViewModel.refresh()
-                    guard let item = statusFeedViewModel.feedItems.first(where: { item in
-                        switch item.source {
-                        case .pendingJob(let job):
-                            return job.id == jobID
-                        case .thread(let thread):
-                            return thread.lastJobId == jobID
-                        }
-                    }) else {
-                        statusFeedViewModel.reportRoutingMiss(
-                            "That run is not in Sessions yet."
-                        )
-                        return
-                    }
-                    openSession(item)
-                }
-            case .none:
-                break
-            }
+            handlePendingPushRoute(route)
         }
         .onChange(of: foldersAreHiddenAfterComputerDisconnect) { _, isHidden in
             guard isHidden else { return }
@@ -769,8 +749,8 @@ struct POCVaultRootView: View {
                 identityStore: identityStore,
                 powerModel: powerModel,
                 projects: workspaceStore.projects.map(RelaySidebarProjectGroup.from),
-                selectedWorkspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID,
-                selectedWorkspacePath: activeWorkspacePath,
+                selectedWorkspaceID: sidebarSelectedWorkspaceID,
+                selectedWorkspacePath: sidebarSelectedWorkspacePath,
                 selectedThreadID: chatLaunch?.viewModel.nativeSessionID,
                 pendingHandoffCount: 0,
                 onSelectWorkspace: { item in
@@ -830,55 +810,21 @@ struct POCVaultRootView: View {
             )
         } center: {
             VStack(spacing: 0) {
-                RelayWorkspaceHeader(
-                    workspaceName: activeWorkspaceDisplayName,
-                    projectName: activeProjectDisplayName,
-                    activeTab: activeHeaderTabItem,
-                    tabs: headerTabItems,
-                    hasGitChanges: activeWorkspaceHasGitChanges,
-                    isExplorerOpen: panelController.target == .rightExplorer,
-                    pendingHandoffCount: 0,
-                    showsTabStrip: true,
-                    onOpenSidebar: { panelController.openSidebar() },
-                    onToggleExplorer: {
-                        explorerInitialTab = .changes
-                        panelController.toggleExplorer()
-                    },
-                    onTapWorkspaceTitle: { showingWorkspacePicker = true },
-                    onSelectTab: { tabItem in
-                        selectWorkspaceTab(tabItem)
-                    },
-                    onNewAgent: {
-                        openNewSession(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID)
-                    },
-                    onNewTerminal: {
-                        openEmbeddedTerminal(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID)
-                    },
-                    onRenameTab: { tabItem, newTitle in
-                        if let tabUUID = UUID(uuidString: tabItem.id) {
-                            workspaceStore.renameTab(tabUUID, title: newTitle, in: activeWorkspacePath)
-                        }
-                    },
-                    onReloadTab: { tabItem in
-                        reloadWorkspaceTab(tabItem)
-                    },
-                    onCloseTab: { tabItem in
-                        closeWorkspaceTab(tabItem)
-                    },
-                    onOpenPreviews: {
-                        explorerInitialTab = .previews
-                        panelController.openExplorer()
-                    },
-                    onOpenHandoffs: {
-                        opensThreadsForHandoff = true
-                    },
-                    onOpenMachineStatus: {
-                        showingMachineMonitor = true
-                    },
-                    onOpenSettings: {
-                        openDestination(.settings)
+                if let launch = chatLaunch, activeWorkspaceTab?.kind.isTerminal != true {
+                    // Observed here so the title and status follow the chat as it
+                    // streams; the root itself does not observe the chat model.
+                    RelayChatModelObserver(viewModel: launch.viewModel) { viewModel in
+                        let names = headerWorkspaceNames(for: viewModel)
+                        workspaceHeader(
+                            activeTab: liveActiveTabItem(for: viewModel),
+                            workspaceName: names.workspace,
+                            projectName: names.project,
+                            showsExplorer: viewModel.projectLabel?.trimmedNonEmpty != nil
+                        )
                     }
-                )
+                } else {
+                    workspaceHeader(activeTab: headerTabItems.first(where: { $0.isActive }))
+                }
                 activeWorkspaceSurface
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -911,6 +857,78 @@ struct POCVaultRootView: View {
             )
             .id("\(activeWorkspacePath)|\(explorerInitialTab.rawValue)")
         }
+    }
+
+    /// The folder the header names is the one the chat on screen runs in, so the
+    /// header and the chat can never disagree about where the agent works.
+    private func headerWorkspaceNames(for viewModel: RelayChatViewModel) -> (workspace: String, project: String?) {
+        if let path = viewModel.workspacePath?.trimmedNonEmpty,
+           let record = workspaceStore.workspace(forPath: path) {
+            let workspace = record.displayBranch.trimmedNonEmpty ?? record.name
+            return (workspace, record.projectName == workspace ? nil : record.projectName)
+        }
+        if let label = viewModel.projectLabel?.trimmedNonEmpty {
+            return (label, nil)
+        }
+        // A chat with no folder says so, as its own empty state does; naming
+        // the first workspace here would claim a folder the agent is not in.
+        return ("No folder", nil)
+    }
+
+    private func workspaceHeader(
+        activeTab: RelayWorkspaceTabItem?,
+        workspaceName: String? = nil,
+        projectName: String? = nil,
+        showsExplorer: Bool = true
+    ) -> some View {
+        let workspaceID = activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID
+        return RelayWorkspaceHeader(
+            workspaceName: workspaceName ?? activeWorkspaceDisplayName,
+            projectName: workspaceName == nil ? activeProjectDisplayName : projectName,
+            activeTab: activeTab,
+            tabs: headerTabItems,
+            hasGitChanges: activeWorkspaceHasGitChanges,
+            isExplorerOpen: panelController.target == .rightExplorer,
+            pendingHandoffCount: 0,
+            showsTabStrip: true,
+            showsExplorer: showsExplorer,
+            onOpenSidebar: { panelController.openSidebar() },
+            onToggleExplorer: {
+                explorerInitialTab = .changes
+                panelController.toggleExplorer()
+            },
+            onTapWorkspaceTitle: { showingWorkspacePicker = true },
+            onSelectTab: { tabItem in
+                selectWorkspaceTab(tabItem)
+            },
+            onNewAgent: {
+                openNewSession(folderPath: activeWorkspacePath, workspaceID: workspaceID)
+            },
+            onNewTerminal: {
+                openEmbeddedTerminal(folderPath: activeWorkspacePath, workspaceID: workspaceID)
+            },
+            onRenameTab: { tabItem, newTitle in
+                if let tabUUID = UUID(uuidString: tabItem.id) {
+                    workspaceStore.renameTab(tabUUID, title: newTitle, in: activeWorkspacePath)
+                }
+            },
+            onReloadTab: { tabItem in
+                reloadWorkspaceTab(tabItem)
+            },
+            onCloseTab: { tabItem in
+                closeWorkspaceTab(tabItem)
+            },
+            onOpenPreviews: {
+                explorerInitialTab = .previews
+                panelController.openExplorer()
+            },
+            onOpenHandoffs: {
+                opensThreadsForHandoff = true
+            },
+            onOpenMachineStatus: {
+                showingMachineMonitor = true
+            }
+        )
     }
 
     @ViewBuilder
@@ -953,6 +971,55 @@ struct POCVaultRootView: View {
             .id(launch.id)
         } else {
             theme.surface0.ignoresSafeArea()
+        }
+    }
+
+    /// A handoff push carries no content — only a node id and an event type —
+    /// so the tap opens the threads list and the card loads from the node.
+    private func handlePendingPushRoute(_ route: RelayPushRoute?) {
+        guard let route, !foldersAreHiddenAfterComputerDisconnect else { return }
+        switch route {
+        case .handoff:
+            pushService.clearPendingRoute()
+            if chatLaunch == nil {
+                openChat(folderPath: nil, workspaceID: nil)
+            }
+            opensThreadsForHandoff = true
+        case .machine:
+            pushService.clearPendingRoute()
+            if selectedRootTab == .sessions {
+                showingMachineMonitor = true
+            } else {
+                pendingMachineMonitor = true
+                selectedRootTab = .sessions
+            }
+        case .job(_, let jobID):
+            pushService.clearPendingRoute()
+            selectedRootTab = .sessions
+            Task { await openFeedItem(forJobID: jobID) }
+        case .none:
+            break
+        }
+    }
+
+    private func openFeedItem(forJobID jobID: String) async {
+        await statusFeedViewModel.refresh()
+        let match = statusFeedViewModel.feedItems.first { item in
+            Self.feedItem(item, matchesJobID: jobID)
+        }
+        guard let match else {
+            statusFeedViewModel.reportRoutingMiss("That run is not in Sessions yet.")
+            return
+        }
+        openSession(match)
+    }
+
+    private static func feedItem(_ item: CodexThreadFeedItem, matchesJobID jobID: String) -> Bool {
+        switch item.source {
+        case .pendingJob(let job):
+            return job.id == jobID
+        case .thread(let thread):
+            return thread.lastJobId == jobID
         }
     }
 
@@ -1063,7 +1130,7 @@ struct POCVaultRootView: View {
         selectWorkspaceContext(folderPath: folderPath, workspaceID: workspaceID)
         chatLaunch = launch
         let targetPath = folderPath?.trimmedNonEmpty ?? activeWorkspacePath
-        let resolvedTitle = tabTitle?.trimmedNonEmpty ?? launch.viewModel.conversationTitle.trimmedNonEmpty ?? "New agent"
+        let resolvedTitle = tabTitle?.trimmedNonEmpty ?? launch.viewModel.tabTitle
         let launchUUID = chatLaunchesByID.first(where: { $0.value.id == launch.id })?.key ?? UUID()
         chatLaunchesByID[launchUUID] = launch
         _ = workspaceStore.openAgentTab(
@@ -1080,7 +1147,7 @@ struct POCVaultRootView: View {
         selectWorkspaceContext(folderPath: itemPath, workspaceID: item.workspaceID)
         selectedRootTab = .sessions
         panelController.showCenter()
-        if let activeTab = workspaceStore.activeTab(for: itemPath) {
+        if let activeTab = workspaceStore.activeTab(for: itemPath), tab(activeTab, runsIn: itemPath) {
             selectWorkspaceTab(RelayWorkspaceTabItem.from(activeTab, activeTabID: activeTab.id), in: itemPath)
             return
         }
@@ -1089,6 +1156,16 @@ struct POCVaultRootView: View {
         } else {
             openChat(folderPath: itemPath, workspaceID: item.workspaceID)
         }
+    }
+
+    /// A stored chat tab is reused only when its chat runs in that folder. A
+    /// chat started before any folder was chosen is filed under the fallback
+    /// workspace, and reopening it from that workspace's row would show
+    /// "No folder chosen" under the folder the user just picked.
+    private func tab(_ tab: RelayWorkspaceTab, runsIn path: String) -> Bool {
+        guard case .agent(let launchID, _, _, _) = tab.kind,
+              let launch = chatLaunchesByID[launchID] else { return true }
+        return launch.viewModel.workspacePath?.trimmedNonEmpty == path
     }
 
     private func openEmbeddedTerminal(folderPath: String?, workspaceID: String?) {
@@ -1319,6 +1396,22 @@ struct POCVaultRootView: View {
         }
     }
     #endif
+}
+
+/// Re-renders its content whenever the chat model publishes, for chrome that
+/// lives outside the chat view but describes it (the header's title and status).
+private struct RelayChatModelObserver<Content: View>: View {
+    @ObservedObject var viewModel: RelayChatViewModel
+    let content: (RelayChatViewModel) -> Content
+
+    init(viewModel: RelayChatViewModel, @ViewBuilder content: @escaping (RelayChatViewModel) -> Content) {
+        self.viewModel = viewModel
+        self.content = content
+    }
+
+    var body: some View {
+        content(viewModel)
+    }
 }
 
 private struct RelaySecondaryDestinationView: View {
@@ -1809,9 +1902,15 @@ enum RelayProviderBadgeStyle: Equatable {
     case capsule
 }
 
+/// A provider's mark, drawn in the text colour. The glyph identifies the
+/// provider; painting each one in its brand colour put teal and orange icons in
+/// every list without saying anything the shape did not already say.
 struct RelayProviderMark: View {
     let provider: CodexProvider
     var size: CGFloat = 15
+    var tint: Color? = nil
+
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
         Group {
@@ -1826,7 +1925,7 @@ struct RelayProviderMark: View {
                     .scaledToFit()
             }
         }
-        .foregroundStyle(provider.relayPresentation.accent)
+        .foregroundStyle(tint ?? theme.foregroundMuted)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
@@ -1838,25 +1937,21 @@ struct RelayProviderBadge: View {
     var style: RelayProviderBadgeStyle = .capsule
     var size: CGFloat = 10
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         HStack(spacing: 6) {
-            RelayProviderMark(provider: provider, size: size + 3)
-            Text(label.uppercased())
-                .font(AppTheme.uiFont(size: size, weight: .semibold))
-                .tracking(0.9)
-                .foregroundStyle(provider.relayPresentation.accent)
+            RelayProviderMark(provider: provider, size: max(12, size + 3))
+            Text(label)
+                .font(RelayTheme.uiFont(max(12, size + 2), weight: .medium))
+                .foregroundStyle(theme.foregroundMuted)
                 .lineLimit(1)
         }
         .padding(.horizontal, style == .capsule ? 9 : 0)
-        .padding(.vertical, style == .capsule ? 5 : 0)
+        .padding(.vertical, style == .capsule ? 4 : 0)
         .background {
             if style == .capsule {
-                Capsule().fill(provider.relayPresentation.accent.opacity(0.11))
-            }
-        }
-        .overlay {
-            if style == .capsule {
-                Capsule().stroke(provider.relayPresentation.accent.opacity(0.28), lineWidth: 1)
+                Capsule().fill(theme.surface2)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -2454,7 +2549,7 @@ struct RelayConversationRow: View {
             RelayProviderMark(provider: item.provider, size: 12)
             Text(item.provider.relayPresentation.title)
                 .font(.system(size: 12).weight(.medium))
-                .foregroundStyle(item.provider.relayPresentation.accent)
+                .foregroundStyle(AppTheme.textSecondary)
                 .lineLimit(1)
         }
         .fixedSize()
@@ -2477,58 +2572,61 @@ struct RelayConversationRow: View {
     }
 }
 
-/// Editorial Ember design language — see docs/superpowers/specs/2026-08-11-editorial-ember-design.md.
-/// Serif for identity, sans for function; one surface with hairlines; ember only where
-/// attention belongs; status is typographic, never a dot.
+/// Compatibility names for the screens written before the theme system.
+///
+/// Every token resolves against the active `RelayThemePalette`, so those screens
+/// draw in the same colours as the rest of the app whichever theme is selected —
+/// they used to carry a fixed warm palette of their own, which is why some
+/// screens looked like a different product. New code reads
+/// `@Environment(\.relayTheme)` directly.
 enum AppTheme {
+    private static var palette: RelayThemePalette { RelayThemeRuntime.palette }
+
     // Canvas
-    static let canvasTop = Color(hex: 0x1E1B17)
-    static let canvasBottom = Color(hex: 0x1C1B19)
-    /// Solid canvas for sheets and fills that cannot take the gradient.
-    static let bgCanvas = Color(hex: 0x232220)
-    // Relay uses a flat canvas. Keep the historical property name so older views
-    // adopt the flatter treatment without each screen carrying its own background.
-    static let canvasGradient = canvasBottom
+    static var canvasTop: Color { palette.surface0 }
+    static var canvasBottom: Color { palette.surface0 }
+    /// Solid raised surface for sheets and fills.
+    static var bgCanvas: Color { palette.surface1 }
+    static var canvasGradient: Color { palette.surface0 }
 
-    // Ink — cream at four opacity steps. Success/neutral status text uses these.
-    static let textPrimary = ink
-    static let textSecondary = ink.opacity(0.55)
-    static let textTertiary = ink.opacity(0.38)
-    static let textFaint = ink.opacity(0.25)
+    // Ink
+    static var textPrimary: Color { palette.foreground }
+    static var textSecondary: Color { palette.foregroundMuted }
+    static var textTertiary: Color { palette.foregroundExtraMuted }
+    static var textFaint: Color { palette.foregroundExtraMuted.opacity(0.6) }
 
-    // Structure — hairlines instead of boxes.
-    static let hairline = ink.opacity(0.10)
-    static let hairlineStrong = ink.opacity(0.16)
+    // Structure
+    static var hairline: Color { palette.border }
+    static var hairlineStrong: Color { palette.borderAccent }
 
-    // Ember — the primary action, the user's own words, live activity. Nothing else.
-    static let accent = Color(hex: 0xD4804A)
-    static let accentBright = Color(hex: 0xE8965C)
-    static let accentDeep = Color(hex: 0xC96F35)
-    static let onEmber = Color(hex: 0x1C1207)
-    static let accentGradient = accent
-    static let userBubbleGradient = accentGradient
+    // Accent — the primary action only.
+    static var accent: Color { palette.accent }
+    static var accentBright: Color { palette.accentBright }
+    static var accentDeep: Color { palette.accent }
+    static var onEmber: Color { palette.accentForeground }
+    static var accentGradient: Color { palette.accent }
+    static var userBubbleGradient: Color { palette.accent }
 
-    // Status text colors (words, not shapes). Success stays cream on purpose.
-    static let statusWarn = Color(hex: 0xE0B25C)
-    static let statusError = Color(hex: 0xD9776B)
+    // Status text colours (words, not shapes).
+    static var statusWarn: Color { palette.statusWarning }
+    static var statusError: Color { palette.statusDanger }
 
     // Depth
-    static let shadowColor = Color.black.opacity(0.35)
-    static let emberShadow = accentDeep.opacity(0.25)
-
-    private static let ink = Color(hex: 0xEDE8DF)
+    static var shadowColor: Color { Color.black.opacity(palette.isDark ? 0.35 : 0.10) }
+    static var emberShadow: Color { Color.black.opacity(palette.isDark ? 0.25 : 0.08) }
 
     static func uiFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        Font(UIFontMetrics.default.scaledFont(for: UIFont.systemFont(ofSize: size))).weight(weight)
+        RelayTheme.uiFont(size, weight: weight)
     }
 
     static func monoFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        Font(UIFontMetrics.default.scaledFont(for: UIFont.monospacedSystemFont(ofSize: size, weight: .regular))).weight(weight)
+        RelayTheme.monoFont(size, weight: weight)
     }
 
-    /// New York serif — screen titles, wordmark, folder/chat headers only.
-    static func serifFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+    /// Kept for source compatibility. Relay sets every title in the system sans;
+    /// a serif on a handful of screens read as a second design language.
+    static func serifFont(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        RelayTheme.uiFont(size, weight: weight)
     }
 }
 

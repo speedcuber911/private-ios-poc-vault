@@ -216,6 +216,7 @@ struct RelayFloatingSubagentsPill: View {
                 Capsule()
                     .strokeBorder(theme.border, lineWidth: 1)
             }
+            .compositingGroup()
             .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 8, y: 3)
             .contentShape(Capsule())
         }
@@ -430,16 +431,14 @@ private struct RelaySubagentTimelineDetailView: View {
 /// Swift's randomized Hasher would change the avatar after every app launch.
 struct RelayAgentAvatar: View {
     let seed: String
+    @Environment(\.relayTheme) private var theme
 
     static func fingerprint(_ seed: String) -> UInt32 {
         seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
     }
 
-    private var tint: Color {
-        let palette: [Color] = [Color(hex: 0x9B9AF4), Color(hex: 0x75B8E8), Color(hex: 0x72C7A7),
-                                Color(hex: 0xE5AB68), Color(hex: 0xD590C2), Color(hex: 0x8DC8CF)]
-        return palette[Int(Self.fingerprint(seed) % UInt32(palette.count))]
-    }
+    /// The pattern tells agents apart; colour stays reserved for status.
+    private var tint: Color { theme.foregroundMuted }
 
     var body: some View {
         Canvas { context, size in
@@ -457,7 +456,7 @@ struct RelayAgentAvatar: View {
             }
         }
         .frame(width: 28, height: 28)
-        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .accessibilityHidden(true)
     }
 }

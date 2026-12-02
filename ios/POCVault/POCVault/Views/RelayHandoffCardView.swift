@@ -148,7 +148,7 @@ struct RelayMacSessionRow: View {
             HStack(spacing: 12) {
                 RelayProviderMark(provider: provider, size: 17)
                     .frame(width: 34, height: 34)
-                    .background(provider.relayPresentation.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                    .background(RelayThemeRuntime.palette.surface2, in: RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(session.displayTitle)
                         .font(AppTheme.uiFont(size: 14))
@@ -166,7 +166,7 @@ struct RelayMacSessionRow: View {
                 Spacer(minLength: 6)
                 Text("Start \(provider.relayPresentation.title)")
                     .font(AppTheme.uiFont(size: 12, weight: .medium))
-                    .foregroundStyle(provider.relayPresentation.accent)
+                    .foregroundStyle(AppTheme.textPrimary)
             }
             .contentShape(Rectangle())
         }
@@ -183,16 +183,4 @@ struct RelayMacSessionRow: View {
     }
 }
 
-/// Shared abbreviated relative formatter — the freshness stamp on Mac sessions
-/// and on the index itself.
-enum RelayRelativeTime {
-    static func string(for date: Date, relativeTo now: Date = Date()) -> String {
-        formatter.localizedString(for: date, relativeTo: now)
-    }
 
-    private static let formatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter
-    }()
-}
