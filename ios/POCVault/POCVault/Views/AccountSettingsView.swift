@@ -1632,15 +1632,10 @@ private struct AccountSettingsChatSection: View {
             let name = nodeStore.pairedNode?.nodeName ?? RelayMachineLabel.fallback
             return powerModel.status == .starting ? "Starting machine…" : "\(name) is off"
         }
-        let installed = state.harnesses.filter(\.installed)
-        if installed.isEmpty {
-            return state.isLoadingHarnesses ? "Checking agents…" : "Manage Codex, Claude Code, Antigravity and provider sign-ins"
+        if let summary = AccountSettingsHelpers.codingAgentsSummary(for: state.harnesses) {
+            return summary
         }
-        let connected = installed.filter { $0.loggedIn == true && $0.authRejection == nil }
-        if connected.isEmpty {
-            return "\(installed.count) installed · sign in from phone"
-        }
-        return connected.map(\.provider.displayName).joined(separator: ", ")
+        return state.isLoadingHarnesses ? "Checking agents…" : "Manage Codex, Claude Code, Antigravity and provider sign-ins"
     }
 
     var body: some View {
@@ -1686,7 +1681,7 @@ private struct AccountSettingsChatSection: View {
                         RelaySettingsRow(
                             "Coding agents & sign-ins",
                             subtitle: codingAgentsSummary,
-                            systemImage: "sparkles",
+                            systemImage: "terminal",
                             showsChevron: true
                         )
                     }
@@ -2313,7 +2308,9 @@ enum AccountSettingsHelpers {
     /// or a direct sign-in row if an older relayd omits it completely).
     static func displayedHarnesses(from harnesses: [RelayHarnessStatus]) -> [RelayHarnessStatus] {
         guard !harnesses.isEmpty else { return [] }
-        var rows = harnesses.filter(\.installed)
+        // A retired harness (Cursor) still reported by an older machine is
+        // not an agent this app offers, so it is not listed either.
+        var rows = harnesses.filter { $0.installed && $0.provider != .unsupported }
         if !rows.contains(where: { $0.provider == .antigravity }) {
             if let reported = harnesses.first(where: { $0.provider == .antigravity }) {
                 rows.append(reported)
@@ -2334,6 +2331,22 @@ enum AccountSettingsHelpers {
             let rhsIndex = harnessDisplayOrder.firstIndex(of: rhs.provider) ?? harnessDisplayOrder.count
             return lhsIndex < rhsIndex
         }
+    }
+
+    /// The Coding agents row's line: every installed agent, in the order the
+    /// list shows them, ready ones first. It used to name only the signed-in
+    /// ones, so an installed agent still waiting for its sign-in (Antigravity
+    /// on a machine nobody had signed it in on) was simply missing from it.
+    static func codingAgentsSummary(for harnesses: [RelayHarnessStatus]) -> String? {
+        let installed = displayedHarnesses(from: harnesses).filter(\.installed)
+        guard !installed.isEmpty else { return nil }
+        let isReady: (RelayHarnessStatus) -> Bool = { $0.loggedIn == true && $0.authRejection == nil }
+        let ready = installed.filter(isReady).map(\.provider.displayName)
+        let waiting = installed.filter { !isReady($0) }.map(\.provider.displayName)
+        guard !ready.isEmpty else { return "\(installed.count) installed · sign in from phone" }
+        guard !waiting.isEmpty else { return ready.joined(separator: ", ") }
+        let need = waiting.count == 1 ? "needs sign-in" : "need sign-in"
+        return "\(ready.joined(separator: ", ")) · \(waiting.joined(separator: ", ")) \(need)"
     }
 
     static func machineInfo(for node: RelayPairedNode?) -> String {

@@ -64,6 +64,36 @@ final class AccountTests: XCTestCase {
 
     // MARK: - Coding Agents (Antigravity + Codex + Claude Code)
 
+    func testCodingAgentsSummaryNamesAnInstalledAgentStillWaitingForSignIn() {
+        // A machine like the real one: Antigravity installed, its sign-in not done.
+        let machine = [
+            RelayHarnessStatus(provider: .codex, installed: true, loggedIn: true, authKind: "subscription"),
+            RelayHarnessStatus(provider: .claude, installed: true, loggedIn: true, authKind: "subscription"),
+            RelayHarnessStatus(provider: .antigravity, installed: true, loggedIn: false, authKind: "unknown"),
+            RelayHarnessStatus(provider: .kimi, installed: false, loggedIn: false, authKind: "unknown"),
+            // Retired Cursor, still reported by the machine: never listed.
+            RelayHarnessStatus(provider: .unsupported, installed: true, loggedIn: true, authKind: "subscription"),
+        ]
+        XCTAssertEqual(
+            AccountSettingsHelpers.codingAgentsSummary(for: machine),
+            "Codex, Claude Code · Antigravity needs sign-in"
+        )
+
+        let allSignedIn = machine.map {
+            RelayHarnessStatus(provider: $0.provider, installed: $0.installed, loggedIn: true, authKind: $0.authKind)
+        }
+        XCTAssertEqual(
+            AccountSettingsHelpers.codingAgentsSummary(for: allSignedIn),
+            "Codex, Claude Code, Antigravity"
+        )
+
+        let noneSignedIn = machine.map {
+            RelayHarnessStatus(provider: $0.provider, installed: $0.installed, loggedIn: false, authKind: $0.authKind)
+        }
+        XCTAssertEqual(AccountSettingsHelpers.codingAgentsSummary(for: noneSignedIn), "3 installed · sign in from phone")
+        XCTAssertNil(AccountSettingsHelpers.codingAgentsSummary(for: []))
+    }
+
     func testDisplayedHarnessesShowsAntigravityInstalledUninstalledAndFallbackForOlderRelayd() {
         XCTAssertTrue(AccountSettingsHelpers.displayedHarnesses(from: []).isEmpty)
 

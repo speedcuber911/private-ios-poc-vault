@@ -2221,7 +2221,7 @@ private struct RelayComposer: View {
                 isFocused = false
                 addSheetStart = .skills
             } label: {
-                Label("Skills…", systemImage: "sparkles")
+                Label("Skills…", systemImage: "puzzlepiece.extension")
             }
         } label: {
             Image(systemName: "plus")

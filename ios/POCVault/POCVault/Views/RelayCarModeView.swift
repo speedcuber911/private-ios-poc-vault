@@ -811,7 +811,7 @@ struct RelayCarModeView: View {
                 if let provider = viewModel.selectedChoice?.executionProvider {
                     RelayComposerProviderMark(provider: provider, size: 22, color: theme.foreground)
                 } else {
-                    Image(systemName: "sparkles")
+                    Image(systemName: "circle.dashed")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(theme.foregroundMuted)
                 }
@@ -1623,7 +1623,7 @@ struct RelayCarAgentAvatar: View {
             } else if let provider {
                 RelayComposerProviderMark(provider: provider, size: size * 0.4, color: theme.foreground)
             } else {
-                Image(systemName: "sparkles")
+                Image(systemName: "circle.dashed")
                     .font(.system(size: size * 0.32, weight: .semibold))
                     .foregroundStyle(theme.foregroundMuted)
             }
