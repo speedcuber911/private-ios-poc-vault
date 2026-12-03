@@ -121,6 +121,8 @@ export async function startTestApp(overrides = {}) {
       : {}),
     ...(overrides.log ? { log: overrides.log } : {}),
     ...(overrides.ec2 ? { ec2: overrides.ec2 } : {}),
+    ...(overrides.snsFetch ? { snsFetch: overrides.snsFetch } : {}),
+    ...(overrides.pagerOptions ? { pagerOptions: overrides.pagerOptions } : {}),
   });
 
   await app.auth.ready;

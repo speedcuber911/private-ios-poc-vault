@@ -2,6 +2,8 @@
 Description=Relay Server account and control-plane service
 After=network-online.target
 Wants=network-online.target
+# Never stop restarting after a transient burst of failures (e.g. EBS/network hiccup).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

@@ -7,6 +7,7 @@ enum RelayPushRoute: Equatable {
     case handoff(nodeID: String)
     case job(nodeID: String, jobID: String)
     case machine(nodeID: String)
+    case pager(incidentID: String?)
     case none
 }
 
@@ -28,6 +29,9 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
 
     private static let approveAction = "RELAY_APPROVE"
     private static let denyAction = "RELAY_DENY"
+    nonisolated static let pagerAckAction = "RELAY_PAGER_ACK"
+    nonisolated static let pagerSnoozeAction = "RELAY_PAGER_SNOOZE_15M"
+    nonisolated static let pagerResolveAction = "RELAY_PAGER_RESOLVE"
 
     @Published private(set) var pendingRoute: RelayPushRoute?
     @Published private(set) var isRegistered = false
@@ -38,6 +42,7 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     private let codexClient: CodexClient
     private let identityStore: ClientIdentityStore?
     private let powerPush: RelayPowerPushSubscribing
+    private let pagerClient: RelayPagerAPI
     /// The token iOS handed us before an account session existed. Registration
     /// needs a bearer token, and the token only arrives once per launch, so it
     /// is held here until sign-in makes the call possible.
@@ -48,16 +53,21 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     /// Called when a power push (paused, ready) arrives while the app is open,
     /// so a switch on screen follows the machine instead of waiting on a poll.
     var onMachinePowerPush: (() -> Void)?
+    /// Called when a pager incident or resolution push arrives while open or
+    /// after a lock-screen Ack/Snooze/Resolve completes.
+    var onPagerPush: (() -> Void)?
     /// node | wake token | APNs token of the last successful power
     /// subscription. A re-pair rotates the wake token, which the server
     /// answers by dropping every subscriber, so the key includes it.
     private var powerSubscriptionKey: String?
+    private var pagerSubscriptionKey: String?
 
     init(
         accountStore: RelayAccountStore,
         codexClient: CodexClient,
         identityStore: ClientIdentityStore? = nil,
         powerPush: RelayPowerPushSubscribing = RelayPowerClient(baseURL: AppConfiguration.authBaseURL),
+        pagerClient: RelayPagerAPI = RelayPagerClient(baseURL: AppConfiguration.authBaseURL),
         authBaseURL: URL = AppConfiguration.authBaseURL,
         session: URLSession = .shared
     ) {
@@ -65,6 +75,7 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
         self.codexClient = codexClient
         self.identityStore = identityStore
         self.powerPush = powerPush
+        self.pagerClient = pagerClient
         self.authBaseURL = authBaseURL
         self.session = session
         super.init()
@@ -76,12 +87,13 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
         }
     }
 
-    /// Ask once, then register with APNs. Declining is a normal outcome: the app
-    /// keeps working, it just will not be told when a handoff lands.
-    func registerForPushNotifications() {
+    /// Attach the notification center delegate and action categories synchronously
+    /// at launch (without prompting for permission yet) so cold-launch lock-screen
+    /// actions (Ack / Snooze / Resolve) and notification taps are never dropped.
+    func configureNotificationCenterDelegate() {
 #if targetEnvironment(simulator)
         return
-#endif
+#else
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories([
@@ -92,8 +104,28 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
                     UNNotificationAction(identifier: Self.denyAction, title: "Deny", options: [.destructive])
                 ],
                 intentIdentifiers: []
+            ),
+            UNNotificationCategory(
+                identifier: "RELAY_PAGER_INCIDENT",
+                actions: [
+                    UNNotificationAction(identifier: Self.pagerAckAction, title: "Acknowledge", options: []),
+                    UNNotificationAction(identifier: Self.pagerSnoozeAction, title: "Snooze 15m", options: []),
+                    UNNotificationAction(identifier: Self.pagerResolveAction, title: "Resolve", options: [.authenticationRequired])
+                ],
+                intentIdentifiers: []
             )
         ])
+#endif
+    }
+
+    /// Ask once, then register with APNs. Declining is a normal outcome: the app
+    /// keeps working, it just will not be told when a handoff lands.
+    func registerForPushNotifications() {
+#if targetEnvironment(simulator)
+        return
+#else
+        configureNotificationCenterDelegate()
+        let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else {
                 CodexDiagnostics.log("push_authorization_denied")
@@ -103,6 +135,7 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
                 UIApplication.shared.registerForRemoteNotifications()
             }
         }
+#endif
     }
 
     /// Registers this device's APNs token with the cloud so the account's pushes
@@ -110,6 +143,7 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     func handleDeviceToken(_ token: Data) async {
         deviceToken = token
         await subscribeToMachinePower()
+        await subscribeToPager()
         pendingDeviceToken = token
         guard let sessionToken = accountStore.currentSessionToken else {
             CodexDiagnostics.log("push_register_deferred")
@@ -144,8 +178,60 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     /// when APNs delivered the token. Safe to call on every foreground.
     func registerPendingDeviceTokenIfNeeded() async {
         await subscribeToMachinePower()
+        await subscribeToPager()
         guard !isRegistered, let token = pendingDeviceToken else { return }
         await handleDeviceToken(token)
+    }
+
+    /// Registers this phone with the control plane's on-call pager (silently
+    /// skipped for non-operator accounts / nodes). Works signed out when paired
+    /// with an allowlisted machine, even while EC2 is stopped.
+    func subscribeToPager() async {
+        guard let token = deviceToken else { return }
+        let creds = pagerCredentials()
+        guard !creds.isEmpty else { return }
+        let apnsToken = Self.hexToken(from: token)
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        let criticalEnabled = settings.criticalAlertSetting == .enabled
+        let credKey = creds.map { cred -> String in
+            switch cred {
+            case .session(let t): return "s:\(t.prefix(8))"
+            case .wake(let n, let t): return "w:\(n):\(t.prefix(8))"
+            }
+        }.joined(separator: ",")
+        let key = "\(credKey)|\(apnsToken)|\(criticalEnabled)"
+        guard key != pagerSubscriptionKey else { return }
+
+        for cred in creds {
+            do {
+                try await pagerClient.registerDevice(
+                    apnsToken: apnsToken,
+                    environment: Self.apnsEnvironment,
+                    label: UIDevice.current.name,
+                    criticalAlerts: criticalEnabled,
+                    credential: cred
+                )
+                pagerSubscriptionKey = key
+                CodexDiagnostics.log("pager_push_subscribed")
+                return
+            } catch RelayPagerError.unauthorized, RelayPagerError.forbidden {
+                continue
+            } catch {
+                CodexDiagnostics.log("pager_push_subscribe_failed", fields: ["error": String(describing: error)])
+                return
+            }
+        }
+    }
+
+    private func pagerCredentials() -> [RelayPagerCredential] {
+        var out: [RelayPagerCredential] = []
+        if let token = accountStore.currentSessionToken, !token.isEmpty {
+            out.append(.session(token))
+        }
+        if let wake = identityStore?.wakeCredential() {
+            out.append(.wake(nodeID: wake.nodeID, token: wake.token))
+        }
+        return out
     }
 
     /// Signs this phone up for the paired machine's power pushes: paused when
@@ -171,6 +257,7 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     /// phone that no longer holds it must stop hearing about that machine.
     func unsubscribeFromMachinePower(nodeID: String, wakeToken: String) async {
         powerSubscriptionKey = nil
+        pagerSubscriptionKey = nil
         guard let token = deviceToken else { return }
         try? await powerPush.unsubscribePush(nodeID: nodeID, wakeToken: wakeToken,
                                              apnsToken: Self.hexToken(from: token))
@@ -188,6 +275,7 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
             registerForPushNotifications()
         } else {
             await subscribeToMachinePower()
+            await subscribeToPager()
         }
 #endif
     }
@@ -232,8 +320,12 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     /// Pure routing, so the contract is testable without a device.
     nonisolated static func route(from userInfo: [AnyHashable: Any]) -> RelayPushRoute {
         guard let relay = userInfo["relay"] as? [AnyHashable: Any],
-              let nodeID = (relay["nodeId"] as? String)?.trimmedNonEmpty,
               let type = (relay["type"] as? String)?.trimmedNonEmpty else { return .none }
+
+        if type == "pager.incident" || type == "pager.resolved" {
+            return .pager(incidentID: (relay["incidentId"] as? String)?.trimmedNonEmpty)
+        }
+        guard let nodeID = (relay["nodeId"] as? String)?.trimmedNonEmpty else { return .none }
 
         if type.hasPrefix("handoff.") { return .handoff(nodeID: nodeID) }
         if type.hasPrefix("job."), let jobID = (relay["jobId"] as? String)?.trimmedNonEmpty {
@@ -252,14 +344,24 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
         return type.hasPrefix("power.")
     }
 
+    nonisolated static func isPagerPush(_ userInfo: [AnyHashable: Any]) -> Bool {
+        guard let relay = userInfo["relay"] as? [AnyHashable: Any],
+              let type = relay["type"] as? String else { return false }
+        return type.hasPrefix("pager.")
+    }
+
     // MARK: - UNUserNotificationCenterDelegate
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        if Self.isPowerPush(notification.request.content.userInfo) {
+        let userInfo = notification.request.content.userInfo
+        if Self.isPowerPush(userInfo) {
             await MainActor.run { self.onMachinePowerPush?() }
+        }
+        if Self.isPagerPush(userInfo) {
+            await MainActor.run { self.onPagerPush?() }
         }
         return [.banner, .list, .sound]
     }
@@ -270,6 +372,22 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
     ) async {
         let route = Self.route(from: response.notification.request.content.userInfo)
         guard route != .none else { return }
+
+        if case .pager(let incidentID) = route {
+            let action = response.actionIdentifier
+            if let incidentID,
+               action == Self.pagerAckAction || action == Self.pagerSnoozeAction || action == Self.pagerResolveAction {
+                await handlePagerNotificationAction(action, incidentID: incidentID)
+                await MainActor.run { self.onPagerPush?() }
+                return
+            }
+            await MainActor.run {
+                self.onPagerPush?()
+                self.pendingRoute = route
+            }
+            return
+        }
+
         if case .job(_, let jobID) = route {
             if response.actionIdentifier == "RELAY_APPROVE" {
                 try? await codexClient.decideFirstPendingApproval(jobID: jobID, decision: .accept)
@@ -278,6 +396,41 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
             }
         }
         await MainActor.run { self.pendingRoute = route }
+    }
+
+    private func handlePagerNotificationAction(_ action: String, incidentID: String) async {
+        // Load persisted Keychain credentials directly too so lock-screen background
+        // actions still work if the app was cold-launched by iOS before accountStore.restore().
+        var creds = pagerCredentials()
+        let hasSession = creds.contains {
+            if case .session = $0 { return true }
+            return false
+        }
+        if !hasSession, let savedSession = try? RelaySessionTokenStore().load(), !savedSession.isEmpty {
+            creds.insert(.session(savedSession), at: 0)
+        }
+        for cred in creds {
+            do {
+                let res: RelayPagerMutationResponse
+                switch action {
+                case Self.pagerAckAction:
+                    res = try await pagerClient.ack(incidentID: incidentID, credential: cred)
+                case Self.pagerSnoozeAction:
+                    res = try await pagerClient.snooze(incidentID: incidentID, minutes: 15, credential: cred)
+                case Self.pagerResolveAction:
+                    res = try await pagerClient.resolve(incidentID: incidentID, credential: cred)
+                default:
+                    return
+                }
+                try? await UNUserNotificationCenter.current().setBadgeCount(max(0, res.counts.triggered))
+                return
+            } catch RelayPagerError.unauthorized, RelayPagerError.forbidden {
+                continue
+            } catch {
+                CodexDiagnostics.log("pager_action_failed", fields: ["action": action, "error": String(describing: error)])
+                return
+            }
+        }
     }
 }
 

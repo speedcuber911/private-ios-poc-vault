@@ -119,11 +119,19 @@ function apsAlert(banner) {
   const title = typeof banner?.title === "string" && banner.title.trim()
     ? banner.title.trim()
     : "Relay";
+  const subtitle = typeof banner?.subtitle === "string" && banner.subtitle.trim()
+    ? banner.subtitle.trim()
+    : null;
   const body = typeof banner?.body === "string" && banner.body.trim()
     ? banner.body.trim()
     : null;
-  return body ? { title, body } : { title };
+  const out = { title };
+  if (subtitle) out.subtitle = subtitle;
+  if (body) out.body = body;
+  return out;
 }
+
+const VALID_INTERRUPTION_LEVELS = new Set(["passive", "active", "time-sensitive", "critical"]);
 
 export function createApnsClient({ config, transport, now = () => Date.now() }) {
   const { keyId, teamId, bundleId, signingKeyPem, host } = config.apns;
@@ -180,11 +188,28 @@ export function createApnsClient({ config, transport, now = () => Date.now() }) 
   }
 
   // kind: "silent" (background state sync) or "mutable" (user-visible).
-  // banner: {title, body} for a mutable push — see notify.js's bannerFor, which
+  // banner: {title, subtitle?, body?} for a mutable push — see notify.js's bannerFor, which
   //   is the single place that decides what a user reads and what therefore
   //   becomes visible to Apple. Ignored for silent pushes.
+  // Optional pager/alert fields (omitted for normal Relay pushes so existing payloads stay unchanged):
+  //   interruptionLevel: "passive" | "active" | "time-sensitive" | "critical"
+  //   sound: string | { critical: 1, name: string, volume: number }
+  //   threadId: string
+  //   badge: non-negative integer
   // Resolves to {outcome, status, reason} — see APNS_OUTCOME. Never rejects.
-  async function send({ deviceToken, kind, category, payload, collapseId, banner, apnsEnvironment }) {
+  async function send({
+    deviceToken,
+    kind,
+    category,
+    payload,
+    collapseId,
+    banner,
+    apnsEnvironment,
+    interruptionLevel,
+    sound,
+    threadId,
+    badge,
+  }) {
     // BEFORE any JWT work, and the reason is the header block below: it
     // interpolates providerToken() while building `headers`, which happens
     // outside the try/catch that guards the transport. With no signing key,
@@ -214,6 +239,20 @@ export function createApnsClient({ config, transport, now = () => Date.now() }) 
             "mutable-content": 1,
             category: category || "RELAY_EVENT",
           };
+    if (kind !== "silent") {
+      if (typeof interruptionLevel === "string" && VALID_INTERRUPTION_LEVELS.has(interruptionLevel)) {
+        aps["interruption-level"] = interruptionLevel;
+      }
+      if (sound !== undefined && sound !== null) {
+        aps.sound = sound;
+      }
+      if (typeof threadId === "string" && threadId.trim()) {
+        aps["thread-id"] = threadId.trim().slice(0, 128);
+      }
+      if (Number.isInteger(badge) && badge >= 0) {
+        aps.badge = badge;
+      }
+    }
     const body = JSON.stringify({ aps, relay: payload });
     const headers = {
       authorization: `bearer ${providerToken()}`,

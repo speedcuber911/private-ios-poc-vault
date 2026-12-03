@@ -87,6 +87,7 @@ struct RelayWorkspaceHeader: View {
     var hasGitChanges: Bool
     var isExplorerOpen: Bool
     var pendingHandoffCount: Int
+    var pagerTriggeredCount: Int
     var showsTabStrip: Bool
     /// False while the chat on screen has no folder: there are no changes or
     /// files to show, so the header does not offer them.
@@ -105,6 +106,7 @@ struct RelayWorkspaceHeader: View {
     var onOpenPreviews: (() -> Void)?
     var onOpenHandoffs: (() -> Void)?
     var onOpenMachineStatus: (() -> Void)?
+    var onOpenPager: (() -> Void)?
     /// Set while a chat is on screen: car mode shows that chat.
     var onOpenCarMode: (() -> Void)?
 
@@ -119,6 +121,7 @@ struct RelayWorkspaceHeader: View {
         hasGitChanges: Bool = false,
         isExplorerOpen: Bool = false,
         pendingHandoffCount: Int = 0,
+        pagerTriggeredCount: Int = 0,
         showsTabStrip: Bool = true,
         showsExplorer: Bool = true,
         onOpenSidebar: @escaping () -> Void,
@@ -134,6 +137,7 @@ struct RelayWorkspaceHeader: View {
         onOpenPreviews: (() -> Void)? = nil,
         onOpenHandoffs: (() -> Void)? = nil,
         onOpenMachineStatus: (() -> Void)? = nil,
+        onOpenPager: (() -> Void)? = nil,
         onOpenCarMode: (() -> Void)? = nil
     ) {
         self.workspaceName = workspaceName
@@ -143,6 +147,7 @@ struct RelayWorkspaceHeader: View {
         self.hasGitChanges = hasGitChanges
         self.isExplorerOpen = isExplorerOpen
         self.pendingHandoffCount = pendingHandoffCount
+        self.pagerTriggeredCount = pagerTriggeredCount
         self.showsTabStrip = showsTabStrip
         self.showsExplorer = showsExplorer
         self.onOpenSidebar = onOpenSidebar
@@ -158,6 +163,7 @@ struct RelayWorkspaceHeader: View {
         self.onOpenPreviews = onOpenPreviews
         self.onOpenHandoffs = onOpenHandoffs
         self.onOpenMachineStatus = onOpenMachineStatus
+        self.onOpenPager = onOpenPager
         self.onOpenCarMode = onOpenCarMode
     }
 
@@ -217,6 +223,25 @@ struct RelayWorkspaceHeader: View {
 
                 titleButton
                     .padding(.horizontal, RelaySpace.xs)
+
+                if pagerTriggeredCount > 0, let onOpenPager {
+                    Button(action: onOpenPager) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bell.badge.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text("\(min(pagerTriggeredCount, 99))")
+                                .font(RelayTheme.uiFont(12, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(theme.statusDanger, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: RelayHitTarget.minimum)
+                    .accessibilityLabel("On-Call Pager, \(pagerTriggeredCount) firing")
+                    .accessibilityIdentifier("relay-header-pager")
+                }
 
                 if let onOpenCarMode {
                     RelayToolbarIconButton(

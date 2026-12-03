@@ -11,6 +11,7 @@ struct POCVaultApp: App {
     @StateObject private var nodeStore: RelayNodeStore
     @StateObject private var computerLinkStore: RelayComputerLinkStore
     @StateObject private var pushService: RelayPushService
+    @StateObject private var pagerStore: RelayPagerStore
     /// The one power model. Settings and Usage both draw their switch from it,
     /// and it is told about the starts and stops it did not issue itself.
     @StateObject private var powerModel: RelayMachinePowerModel
@@ -72,11 +73,31 @@ struct POCVaultApp: App {
         _computerLinkStore = StateObject(wrappedValue: RelayComputerLinkStore(
             client: RelayAuthClient(baseURL: AppConfiguration.authBaseURL)
         ))
+        let pagerClient = RelayPagerClient(baseURL: AppConfiguration.authBaseURL)
+        let pagerStore = RelayPagerStore(client: pagerClient) { [weak accountStore, weak identityStore] in
+            var creds: [RelayPagerCredential] = []
+            if let token = accountStore?.currentSessionToken, !token.isEmpty {
+                creds.append(.session(token))
+            }
+            if let wake = identityStore?.wakeCredential() {
+                creds.append(.wake(nodeID: wake.nodeID, token: wake.token))
+            }
+            return creds
+        }
+        _pagerStore = StateObject(wrappedValue: pagerStore)
         let pushService = RelayPushService(
             accountStore: accountStore,
             codexClient: codexClient,
-            identityStore: identityStore
+            identityStore: identityStore,
+            pagerClient: pagerClient
         )
+        pushService.onPagerPush = { [weak pagerStore] in
+            Task { await pagerStore?.refresh() }
+        }
+        RelayAppDelegate.pushService = pushService
+        #if !targetEnvironment(simulator)
+        pushService.configureNotificationCenterDelegate()
+        #endif
         _pushService = StateObject(wrappedValue: pushService)
         let powerModel = RelayMachinePowerModel()
         powerModel.configure(identityStore: identityStore)
@@ -164,6 +185,7 @@ struct POCVaultApp: App {
                 codexClient: codexClient,
                 authClient: authClient,
                 pushService: pushService,
+                pagerStore: pagerStore,
                 powerModel: powerModel,
                 workspaceStore: workspaceStore,
                 themeStore: themeStore
@@ -284,6 +306,7 @@ struct POCVaultRootView: View {
     let codexClient: CodexClient
     let authClient: RelayAuthClient
     @ObservedObject var pushService: RelayPushService
+    @ObservedObject var pagerStore: RelayPagerStore
     /// Observed here, not just passed through: whether the machine is up
     /// decides what Chats, Folders and Previews show and whether they poll.
     @ObservedObject var powerModel: RelayMachinePowerModel
@@ -322,6 +345,8 @@ struct POCVaultRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDiagnostics = false
     @State private var showingMachineMonitor = false
+    @State private var showingPager = false
+    @State private var pendingPagerIncidentID: String?
 
     private var theme: RelayThemePalette { themeStore.palette }
 
@@ -556,6 +581,19 @@ struct POCVaultRootView: View {
             .environment(\.relayTheme, theme)
             .preferredColorScheme(themeStore.colorScheme)
         }
+        .sheet(isPresented: $showingPager, onDismiss: {
+            pendingPagerIncidentID = nil
+        }) {
+            RelayPagerView(
+                store: pagerStore,
+                powerModel: powerModel,
+                machineName: nodeStore.pairedNode?.nodeName ?? "Machine",
+                initialIncidentID: pendingPagerIncidentID,
+                onDismiss: { showingPager = false }
+            )
+            .environment(\.relayTheme, theme)
+            .preferredColorScheme(themeStore.colorScheme)
+        }
         .alert("Worktree", isPresented: Binding(
             get: { worktreeAlertMessage != nil },
             set: { if !$0 { worktreeAlertMessage = nil } }
@@ -680,7 +718,9 @@ struct POCVaultRootView: View {
         }
         // A handoff push carries no content — only a node id and an event type —
         // so the tap opens the threads list and the card loads from the node.
-        .onChange(of: pushService.pendingRoute) { _, route in
+        // `initial: true` ensures a cold-launch notification tap captured before
+        // POCVaultRootView mounted is still routed immediately.
+        .onChange(of: pushService.pendingRoute, initial: true) { _, route in
             handlePendingPushRoute(route)
         }
         .onChange(of: foldersAreHiddenAfterComputerDisconnect) { _, isHidden in
@@ -716,6 +756,12 @@ struct POCVaultRootView: View {
             guard scenePhase == .active else { return }
             await powerModel.watch()
         }
+        // On-call pager status lives on the always-on control plane, independent
+        // of whether the paired EC2 machine is running.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await pagerStore.refresh()
+        }
         .onChange(of: powerModel.status, initial: true) { _, status in
             codexClient.setMachineKnownDown(status == .off || status == .starting)
         }
@@ -750,6 +796,7 @@ struct POCVaultRootView: View {
                 selectedWorkspacePath: sidebarSelectedWorkspacePath,
                 selectedThreadID: chatLaunch?.viewModel.nativeSessionID,
                 pendingHandoffCount: 0,
+                pagerTriggeredCount: pagerStore.counts.triggered,
                 onSelectWorkspace: { item in
                     openWorkspaceItem(item)
                 },
@@ -783,6 +830,11 @@ struct POCVaultRootView: View {
                     panelController.showCenter()
                     opensThreadsForHandoff = true
                 },
+                onOpenPager: pagerStore.isAuthorized ? {
+                    panelController.showCenter()
+                    pendingPagerIncidentID = nil
+                    showingPager = true
+                } : nil,
                 onSelectHost: { host in
                     identityStore.activateHostMaterial(for: host.host ?? host.nodeID)
                     nodeStore.selectHost(id: host.nodeID)
@@ -889,6 +941,7 @@ struct POCVaultRootView: View {
             hasGitChanges: activeWorkspaceHasGitChanges,
             isExplorerOpen: panelController.target == .rightExplorer,
             pendingHandoffCount: 0,
+            pagerTriggeredCount: pagerStore.counts.triggered,
             showsTabStrip: true,
             showsExplorer: showsExplorer,
             onOpenSidebar: { panelController.openSidebar() },
@@ -927,6 +980,10 @@ struct POCVaultRootView: View {
             onOpenMachineStatus: {
                 showingMachineMonitor = true
             },
+            onOpenPager: pagerStore.isAuthorized ? {
+                pendingPagerIncidentID = nil
+                showingPager = true
+            } : nil,
             onOpenCarMode: onOpenCarMode
         )
     }
@@ -979,7 +1036,18 @@ struct POCVaultRootView: View {
     /// A handoff push carries no content — only a node id and an event type —
     /// so the tap opens the threads list and the card loads from the node.
     private func handlePendingPushRoute(_ route: RelayPushRoute?) {
-        guard let route, !foldersAreHiddenAfterComputerDisconnect else { return }
+        guard let route else { return }
+        // On-call pager routes live on the control plane and must always open,
+        // even when the paired EC2 box is off or disconnected.
+        if case .pager(let incidentID) = route {
+            pushService.clearPendingRoute()
+            pendingPagerIncidentID = incidentID
+            selectedRootTab = .sessions
+            panelController.showCenter()
+            showingPager = true
+            return
+        }
+        guard !foldersAreHiddenAfterComputerDisconnect else { return }
         switch route {
         case .handoff:
             pushService.clearPendingRoute()
@@ -999,7 +1067,7 @@ struct POCVaultRootView: View {
             pushService.clearPendingRoute()
             selectedRootTab = .sessions
             Task { await openFeedItem(forJobID: jobID) }
-        case .none:
+        case .pager, .none:
             break
         }
     }

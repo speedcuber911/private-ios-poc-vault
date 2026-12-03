@@ -391,11 +391,108 @@ CREATE TABLE IF NOT EXISTS node_power_watch (
   awaiting_ready_since INTEGER,
   ready_fallback_sent_at INTEGER
 );
+
+-- On-call pager: direct AWS SNS HTTPS webhook deliveries, stateful incidents,
+-- timeline events, registered pager push devices, silences, and severity overrides.
+CREATE TABLE IF NOT EXISTS pager_sns_deliveries (
+  sns_message_id     TEXT PRIMARY KEY,
+  topic_arn          TEXT NOT NULL,
+  event_fingerprint  TEXT NOT NULL,
+  received_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pager_sns_deliveries_fp
+  ON pager_sns_deliveries (event_fingerprint);
+CREATE INDEX IF NOT EXISTS idx_pager_sns_deliveries_received
+  ON pager_sns_deliveries (received_at);
+
+CREATE TABLE IF NOT EXISTS pager_incidents (
+  id                TEXT PRIMARY KEY,
+  dedup_key         TEXT NOT NULL,
+  service           TEXT NOT NULL,
+  source            TEXT NOT NULL,
+  severity          TEXT NOT NULL,
+  status            TEXT NOT NULL,
+  title             TEXT NOT NULL,
+  summary           TEXT NOT NULL,
+  region            TEXT NOT NULL,
+  alarm_name        TEXT,
+  console_url       TEXT,
+  runbook_path      TEXT,
+  occurrence_count  INTEGER NOT NULL DEFAULT 1,
+  last_fingerprint  TEXT NOT NULL,
+  triggered_at      INTEGER NOT NULL,
+  last_event_at     INTEGER NOT NULL,
+  acked_at          INTEGER,
+  acked_by          TEXT,
+  snoozed_until     INTEGER,
+  resolved_at       INTEGER,
+  resolved_by       TEXT,
+  escalation_step   INTEGER NOT NULL DEFAULT 0,
+  next_page_at      INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pager_incidents_open_dedup
+  ON pager_incidents (dedup_key) WHERE status IN ('triggered', 'acknowledged');
+CREATE INDEX IF NOT EXISTS idx_pager_incidents_due
+  ON pager_incidents (status, next_page_at);
+CREATE INDEX IF NOT EXISTS idx_pager_incidents_triggered
+  ON pager_incidents (triggered_at);
+
+CREATE TABLE IF NOT EXISTS pager_incident_events (
+  id           TEXT PRIMARY KEY,
+  incident_id  TEXT NOT NULL REFERENCES pager_incidents(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL,
+  actor        TEXT,
+  detail       TEXT,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pager_incident_events_inc
+  ON pager_incident_events (incident_id, created_at);
+
+CREATE TABLE IF NOT EXISTS pager_devices (
+  apns_token       TEXT PRIMARY KEY,
+  apns_environment TEXT,
+  label            TEXT,
+  critical_alerts  INTEGER NOT NULL DEFAULT 0,
+  owner_key        TEXT NOT NULL,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pager_silences (
+  id           TEXT PRIMARY KEY,
+  match_prefix TEXT NOT NULL,
+  reason       TEXT,
+  starts_at    INTEGER NOT NULL,
+  ends_at      INTEGER NOT NULL,
+  created_by   TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pager_silences_ends
+  ON pager_silences (ends_at);
+
+CREATE TABLE IF NOT EXISTS pager_severity_overrides (
+  alarm_key   TEXT PRIMARY KEY,
+  severity    TEXT NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  updated_by  TEXT NOT NULL
+);
+
+-- Tracks latest CloudWatch StateChangeTime seen per dedup_key so out-of-order
+-- SNS Standard deliveries (e.g. a delayed ALARM arriving after its OK) cannot
+-- open a phantom incident.
+CREATE TABLE IF NOT EXISTS pager_alarm_watermarks (
+  dedup_key      TEXT PRIMARY KEY,
+  last_state_at  INTEGER NOT NULL,
+  last_action    TEXT NOT NULL
+);
 `;
 
 export function createDb(path = ":memory:") {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL;");
+  // Wait up to 5s on concurrent writers (e.g. backup-sqlite.sh checkpoints)
+  // instead of immediately failing SNS webhooks with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA foreign_keys = ON;");
   migratePairingSessions(db);
   db.exec(SCHEMA);

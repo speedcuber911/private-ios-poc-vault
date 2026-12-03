@@ -227,6 +227,21 @@ export function loadConfig(env = process.env) {
       region: env.RELAY_POWER_AWS_REGION || env.AWS_REGION || "ap-south-1",
       enrollToken: env.RELAY_POWER_ENROLL_TOKEN || "",
     },
+
+    // On-call pager: ingests AWS SNS HTTPS webhooks directly (CloudWatch
+    // alarms, EventBridge rules, Lambda summaries) and pages operator phones
+    // through APNs even when dev EC2 instances are stopped.
+    // Empty allowedTopicArns disables /webhooks/aws-sns cleanly (503).
+    pager: {
+      allowedTopicArns: parseCsv(env.RELAY_PAGER_SNS_TOPIC_ARNS),
+      allowedNodeIds: parseCsv(env.RELAY_PAGER_NODE_ALLOWLIST),
+      allowPowerNodes: env.RELAY_PAGER_ALLOW_POWER_NODES !== "0",
+      ignoredAlarmPrefixes: parseCsv(env.RELAY_PAGER_IGNORED_PREFIXES),
+      criticalAlertsEnabled: env.RELAY_PAGER_CRITICAL_ALERTS === "1",
+      retentionDays: Math.max(1, intFrom(env.RELAY_PAGER_RETENTION_DAYS, 30)),
+      snsMaxBytes: Math.max(4096, intFrom(env.RELAY_PAGER_SNS_MAX_BYTES, 256 * 1024)),
+      alarmSound: (env.RELAY_PAGER_ALARM_SOUND || "pager_alarm.caf").trim() || "default",
+    },
   };
 }
 
@@ -258,4 +273,11 @@ function parseInstanceAllowlist(value) {
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter((entry) => EC2_INSTANCE_ID_RE.test(entry));
+}
+
+function parseCsv(value) {
+  return String(value || "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 }

@@ -35,6 +35,7 @@ import {
   createAppStoreVerifier,
 } from "./app-store.js";
 import { createPower } from "./power.js";
+import { createPager } from "./pager.js";
 
 const NODE_KINDS = new Set(["byo", "managed"]);
 
@@ -428,6 +429,10 @@ export function createApp({
   // EC2 start/stop/describe. Tests inject a fake; production builds one from
   // the instance role when RELAY_POWER_INSTANCE_ALLOWLIST is set.
   ec2 = null,
+  // Injectable fetch for AWS SNS certificate + SubscribeURL confirmation in tests.
+  snsFetch = globalThis.fetch,
+  // Optional overrides for pager timing in tests (e.g. apnsRetryDelayMs).
+  pagerOptions = {},
 } = {}) {
   const registry = createRegistry(db, { now });
   const legacyAuth = createAuth({ registry, config, jwksFetcher, mailTransport, now });
@@ -555,6 +560,16 @@ export function createApp({
   // (nodeId, ts, signature) triples across app instances.
   const handoffReplayGuard = createReplayGuard();
   const power = createPower({ db, config, now, ec2, apns, replayGuard: handoffReplayGuard, log });
+  const pager = createPager({
+    db,
+    registry,
+    config,
+    apns,
+    now,
+    fetchImpl: snsFetch,
+    log,
+    ...pagerOptions,
+  });
 
   // Per-account sliding window for POST /v1/auth/device/inspect. Mirrors the
   // spirit of the per-IP live-code ceiling on /device/start, but inspect is
@@ -640,6 +655,7 @@ export function createApp({
     if (shuttingDown) return;
     pairing.sweep();
     notify.sweep();
+    pager.sweep();
     registry.sweepDeviceCodes(now());
     registry.sweepSyncNotices(now());
   }
@@ -701,6 +717,123 @@ export function createApp({
     // ── health ──────────────────────────────────────────────────────────
     if (method === "GET" && path === "/healthz") {
       return sendJson(res, 200, { ok: true });
+    }
+
+    // ── on-call pager: direct AWS SNS HTTPS webhook ─────────────────────
+    // Lives outside /v1/ so AWS SNS's `Content-Type: text/plain; charset=UTF-8`
+    // is never rejected by the browser CSRF simple-content-type guard. No
+    // session cookies are consulted; auth is strictly AWS SNS X.509 signature
+    // verification + exact TopicArn allowlist.
+    if (method === "POST" && path === "/webhooks/aws-sns") {
+      const maxBytes = config.pager?.snsMaxBytes || 256 * 1024;
+      const raw = await readRaw(req, maxBytes);
+      if (raw === null) return sendJson(res, 413, { error: "body_too_large" });
+      const result = await pager.handleSnsWebhook(raw, req.headers);
+      return sendJson(res, result.status, result.body);
+    }
+
+    // ── on-call pager API (/v1/pager/*) ─────────────────────────────────
+    // Authorized by ADMIN_TOKEN, a Better Auth admin session, OR an allowlisted
+    // paired machine's wake token (X-Relay-Node + Bearer <wakeToken>), so an
+    // operator phone stays paged and can ack/resolve even while EC2 is stopped
+    // and whether or not the phone is signed into a Relay account.
+    if (seg[0] === "v1" && seg[1] === "pager") {
+      const caller = await authorizePager(req);
+      if (!caller.ok) {
+        return sendJson(res, caller.status, { error: caller.error });
+      }
+      if (method === "GET" && seg.length === 3 && seg[2] === "status") {
+        return sendJson(res, 200, pager.status());
+      }
+      if (method === "GET" && seg.length === 3 && seg[2] === "incidents") {
+        const statusFilter = url.searchParams.get("status") || "open";
+        const serviceFilter = url.searchParams.get("service") || "all";
+        const limit = pageLimit(url.searchParams.get("limit"), 50, 200);
+        return sendJson(res, 200, pager.listIncidents({ statusFilter, serviceFilter, limit }));
+      }
+      if (seg[2] === "incidents" && seg[3]) {
+        const id = decodeURIComponent(seg[3]);
+        if (method === "GET" && seg.length === 4) {
+          const detail = pager.getIncidentDetail(id);
+          if (!detail) return sendJson(res, 404, { error: "unknown_incident" });
+          return sendJson(res, 200, detail);
+        }
+        if (method === "POST" && seg.length === 5 && seg[4] === "ack") {
+          const result = pager.ackIncident(id, caller.actor);
+          return sendJson(res, result.status, result.body);
+        }
+        if (method === "POST" && seg.length === 5 && seg[4] === "snooze") {
+          const body = await readJson(req, config.jsonBodyMaxBytes);
+          const minutes = body?.minutes ?? 15;
+          const result = pager.snoozeIncident(id, minutes, caller.actor);
+          return sendJson(res, result.status, result.body);
+        }
+        if (method === "POST" && seg.length === 5 && seg[4] === "resolve") {
+          const result = pager.resolveIncident(id, caller.actor);
+          return sendJson(res, result.status, result.body);
+        }
+      }
+      if ((method === "PUT" || method === "DELETE") && seg.length === 3 && seg[2] === "device") {
+        const body = await readJson(req, config.jsonBodyMaxBytes);
+        if (!body || typeof body !== "object") return sendJson(res, 400, { error: "invalid_apns_token" });
+        const result =
+          method === "PUT"
+            ? pager.registerDevice({
+                apnsToken: body.apnsToken,
+                apnsEnvironment: body.apnsEnvironment,
+                label: body.label,
+                criticalAlerts: Boolean(body.criticalAlerts),
+                ownerKey: caller.ownerKey,
+              })
+            : pager.unregisterDevice({ apnsToken: body.apnsToken });
+        return sendJson(res, result.status, result.body);
+      }
+      if (seg[2] === "silences") {
+        if (method === "GET" && seg.length === 3) {
+          return sendJson(res, 200, { silences: pager.listSilences() });
+        }
+        if (method === "POST" && seg.length === 3) {
+          const body = await readJson(req, config.jsonBodyMaxBytes);
+          if (!body || typeof body !== "object") return sendJson(res, 400, { error: "invalid_silence" });
+          const result = pager.createSilence(body, caller.actor);
+          return sendJson(res, result.status, result.body);
+        }
+        if (method === "DELETE" && seg.length === 4 && seg[3]) {
+          const result = pager.deleteSilence(decodeURIComponent(seg[3]));
+          return sendJson(res, result.status, result.body);
+        }
+      }
+      if (seg[2] === "rules") {
+        if (method === "GET" && seg.length === 3) {
+          return sendJson(res, 200, { rules: pager.listRules() });
+        }
+        if (method === "PUT" && seg.length === 3) {
+          const body = await readJson(req, config.jsonBodyMaxBytes);
+          if (!body || typeof body !== "object") return sendJson(res, 400, { error: "invalid_rule" });
+          const result = pager.upsertRule(body, caller.actor);
+          return sendJson(res, result.status, result.body);
+        }
+        if (method === "DELETE" && seg.length === 4 && seg[3]) {
+          const result = pager.deleteRule(decodeURIComponent(seg[3]));
+          return sendJson(res, result.status, result.body);
+        }
+      }
+      if (method === "POST" && seg.length === 3 && seg[2] === "test") {
+        const raw = await readRaw(req, config.jsonBodyMaxBytes);
+        if (raw === null) return sendJson(res, 413, { error: "body_too_large" });
+        let body = {};
+        if (raw.length > 0) {
+          try {
+            const parsed = JSON.parse(raw.toString("utf8"));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed;
+          } catch {
+            return sendJson(res, 400, { error: "invalid_json" });
+          }
+        }
+        const result = pager.triggerTestPage(body, caller.actor);
+        return sendJson(res, result.status, result.body);
+      }
+      return sendJson(res, 404, { error: "not_found" });
     }
 
     // ── machine power (pairing wake token, no account) ──────────────────
@@ -1910,11 +2043,40 @@ export function createApp({
     return sendJson(res, 404, { error: "not_found" });
   }
 
+  async function authorizePager(req) {
+    if (config.adminToken && bearerMatches(req, config.adminToken)) {
+      return { ok: true, actor: "admin_token", ownerKey: "admin_token" };
+    }
+    const nodeHeader = typeof req.headers["x-relay-node"] === "string"
+      ? req.headers["x-relay-node"].trim()
+      : "";
+    if (nodeHeader) {
+      const authed = power.authorizeWake(req, nodeHeader);
+      if (!authed.error) {
+        if (!pager.isNodeAllowedForPager(authed.row)) {
+          return { ok: false, status: 403, error: "forbidden" };
+        }
+        return { ok: true, actor: `node:${authed.row.node_id}`, ownerKey: `node:${authed.row.node_id}` };
+      }
+      // Fall through only if no session could possibly exist; otherwise return 401.
+      return { ok: false, status: 401, error: "unauthorized" };
+    }
+    const account = await auth.authenticate(req);
+    if (!account) return { ok: false, status: 401, error: "unauthorized" };
+    const isAdmin = isRelayAdmin(readBetterAuthUser(db, account.id), account, config);
+    if (!isAdmin) return { ok: false, status: 403, error: "forbidden" };
+    return {
+      ok: true,
+      actor: account.email || `account:${account.id}`,
+      ownerKey: `account:${account.id}`,
+    };
+  }
+
   // handoffWaiters is exposed for test observability only (leak/cap/release
   // assertions — see the Task 8 review, I-1/I-2) — not a public API.
   return {
-    server, registry, auth, pairing, notify, power, runSweeps, db, config,
-    handoffWaiters, power,
+    server, registry, auth, pairing, notify, power, pager, runSweeps, db, config,
+    handoffWaiters,
   };
 }
 

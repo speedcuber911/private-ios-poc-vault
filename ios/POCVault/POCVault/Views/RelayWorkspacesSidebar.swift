@@ -349,6 +349,7 @@ struct RelayWorkspacesSidebar: View {
     var selectedWorkspacePath: String?
     var selectedThreadID: String?
     var pendingHandoffCount: Int
+    var pagerTriggeredCount: Int
 
     let onSelectWorkspace: (RelaySidebarWorkspaceItem) -> Void
     let onSelectThread: (CodexThreadFeedItem) -> Void
@@ -361,6 +362,7 @@ struct RelayWorkspacesSidebar: View {
     var onOpenSessions: (() -> Void)?
     var onBrowseFolders: (() -> Void)?
     var onOpenHandoffs: (() -> Void)?
+    var onOpenPager: (() -> Void)?
     var onSelectHost: ((RelayPairedNode) -> Void)?
     var onAddHost: (() -> Void)?
     let onOpenSettings: () -> Void
@@ -399,6 +401,7 @@ struct RelayWorkspacesSidebar: View {
         selectedWorkspacePath: String? = nil,
         selectedThreadID: String? = nil,
         pendingHandoffCount: Int = 0,
+        pagerTriggeredCount: Int = 0,
         onSelectWorkspace: @escaping (RelaySidebarWorkspaceItem) -> Void,
         onSelectThread: @escaping (CodexThreadFeedItem) -> Void,
         onNewAgent: ((RelaySidebarWorkspaceItem) -> Void)? = nil,
@@ -410,6 +413,7 @@ struct RelayWorkspacesSidebar: View {
         onOpenSessions: (() -> Void)? = nil,
         onBrowseFolders: (() -> Void)? = nil,
         onOpenHandoffs: (() -> Void)? = nil,
+        onOpenPager: (() -> Void)? = nil,
         onSelectHost: ((RelayPairedNode) -> Void)? = nil,
         onAddHost: (() -> Void)? = nil,
         onOpenSettings: @escaping () -> Void
@@ -423,6 +427,7 @@ struct RelayWorkspacesSidebar: View {
         self.selectedWorkspacePath = selectedWorkspacePath
         self.selectedThreadID = selectedThreadID
         self.pendingHandoffCount = pendingHandoffCount
+        self.pagerTriggeredCount = pagerTriggeredCount
         self.onSelectWorkspace = onSelectWorkspace
         self.onSelectThread = onSelectThread
         self.onNewAgent = onNewAgent
@@ -434,6 +439,7 @@ struct RelayWorkspacesSidebar: View {
         self.onOpenSessions = onOpenSessions
         self.onBrowseFolders = onBrowseFolders
         self.onOpenHandoffs = onOpenHandoffs
+        self.onOpenPager = onOpenPager
         self.onSelectHost = onSelectHost
         self.onAddHost = onAddHost
         self.onOpenSettings = onOpenSettings
@@ -1219,6 +1225,30 @@ struct RelayWorkspacesSidebar: View {
                 .menuOrder(.fixed)
                 .accessibilityLabel("Add")
                 .accessibilityIdentifier("relay-new-chat")
+
+                if let onOpenPager {
+                    Button(action: onOpenPager) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: pagerTriggeredCount > 0 ? "bell.badge.fill" : "bell")
+                                .font(.system(size: 17, weight: .regular))
+                                .foregroundStyle(pagerTriggeredCount > 0 ? theme.statusDanger : theme.foregroundMuted)
+                                .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                            if pagerTriggeredCount > 0 {
+                                Text("\(min(pagerTriggeredCount, 99))")
+                                    .font(RelayTheme.uiFont(10, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(theme.statusDanger, in: Capsule())
+                                    .offset(x: -4, y: 6)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RelaySidebarPressStyle(highlight: theme.interactionHighlight))
+                    .accessibilityLabel(pagerTriggeredCount > 0 ? "On-Call Pager, \(pagerTriggeredCount) firing" : "On-Call Pager")
+                    .accessibilityIdentifier("relay-sidebar-pager")
+                }
 
                 RelayToolbarIconButton(
                     systemImage: "gearshape",

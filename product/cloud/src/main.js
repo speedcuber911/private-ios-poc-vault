@@ -26,6 +26,9 @@ if (!config.brokerToken) console.warn("BROKER_TOKEN unset — /v1/tunnel/* disab
 if (!config.power.allowlist.length) {
   console.warn("RELAY_POWER_INSTANCE_ALLOWLIST unset — machine start/stop disabled.");
 }
+if (!config.pager.allowedTopicArns.length) {
+  console.warn("RELAY_PAGER_SNS_TOPIC_ARNS unset — /webhooks/aws-sns disabled.");
+}
 if (!config.stt.sharedSecret) {
   console.warn("RELAY_STT_SHARED_SECRET unset — /v1/stt/stream refuses every upgrade.");
 } else if (!config.stt.sarvamApiKey) {
@@ -127,6 +130,17 @@ const powerWatcher = setInterval(() => {
   });
 }, 30_000);
 powerWatcher.unref();
+
+// Re-pages unacknowledged P1/P2 incidents on schedule even while dev EC2
+// instances are stopped. State lives in SQLite, so restarts preserve escalation.
+const pagerWorker = setInterval(() => {
+  try {
+    app.pager.tick();
+  } catch (err) {
+    console.error(`pager worker failed: ${err?.message}`);
+  }
+}, 30_000);
+pagerWorker.unref();
 
 app.server.listen(config.port, config.host, () => {
   console.log(`relay-cloud listening on ${config.host}:${config.port}`);
