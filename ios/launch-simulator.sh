@@ -144,19 +144,25 @@ else
   echo "Simulator.app not found; continuing with simctl boot/install/launch." >&2
 fi
 
+# Build by scheme and destination so each target gets its own SDK: Relay for the
+# iOS Simulator, and the RelayWatch app it embeds for the watchOS Simulator. Forcing
+# `-sdk iphonesimulator` built the Watch app with the iPhone SDK, and its asset
+# catalog failed. The bundle id comes from the project: a PRODUCT_BUNDLE_IDENTIFIER
+# passed here would apply to every target, the Watch app included, so BUNDLE_ID
+# must match the project's com.parikshit.pocvault.
+DERIVED_DATA="$ROOT/ios/POCVault/build/simulator"
 xcodebuild build \
   -project "$ROOT/ios/POCVault/POCVault.xcodeproj" \
-  -target POCVault \
+  -scheme POCVault \
   -configuration Debug \
-  -sdk iphonesimulator \
-  -arch arm64 \
-  PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+  -destination "id=$SIM_ID" \
+  -derivedDataPath "$DERIVED_DATA" \
   POC_VAULT_CODEX_BASE_URL="${POC_VAULT_SIM_CODEX_BASE_URL:-http://127.0.0.1:${PORT}}" \
   RELAY_AUTH_BASE_URL="${POC_VAULT_SIM_AUTH_BASE_URL:-http://127.0.0.1:${PORT}}" \
   POC_VAULT_MANIFEST_PUBLIC_KEY="$POC_VAULT_MANIFEST_PUBLIC_KEY" \
   CODE_SIGNING_ALLOWED=YES >/tmp/poc-vault-simulator-build.log
 
-APP_PATH="$ROOT/ios/POCVault/build/Debug-iphonesimulator/Relay.app"
+APP_PATH="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Relay.app"
 xcrun simctl terminate "$SIM_ID" "$BUNDLE_ID" >/dev/null 2>&1 || true
 xcrun simctl uninstall "$SIM_ID" "$BUNDLE_ID" >/dev/null 2>&1 || true
 xcrun simctl install "$SIM_ID" "$APP_PATH"
