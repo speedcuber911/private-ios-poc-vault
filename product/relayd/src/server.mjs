@@ -21,6 +21,7 @@ import { listWorktrees, createWorktree, removeWorktree } from "./worktree-api.mj
 import { listProviderSkills, publicSkill } from "./skills.mjs";
 import { cleanThreadProviderFilter, workspaceForJob, listWorkspaceSessions, listWorkspaceThreads, resolveOptionalWorkspaceFilter, threadDetailResponse, subagentThreadDetailResponse, serveThreadAttachment, isSafeThreadAttachmentId, deleteThread } from "./threads.mjs";
 import { handleChatRequest } from "./chat.mjs";
+import { writeNarration } from "./narration.mjs";
 import { isSafeArtifactId, serveJobArtifact } from "./artifacts.mjs";
 import { transcribeAudio, cleanAudioContentType, cleanAudioFilename } from "./transcribe.mjs";
 import { jobsState, jobs, activeChildren, responseShape, wantsFullLogs, enqueueJob, cleanJobProviderFilter, normalizeJobProvider, compareJobsForList, jobThreadId, cancelJob, submitJobInput, streamJobEvents, jobTimelinePage, toJobResponse, serveJobAttachment, isSafeAttachmentIndex } from "./jobs.mjs";
@@ -233,6 +234,11 @@ async function routeRequest(req, res) {
   if (req.method === "POST" && url.pathname === "/v1/codex/chat") {
     const body = await readBody(req);
     return handleChatRequest(req, res, body, auth.subject);
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/codex/narration") {
+    const body = await readBody(req);
+    return sendJson(res, 200, await writeNarration(body, { certSubject: auth.subject }));
   }
 
   if (shouldProxyCodexRequest(req, url)) {

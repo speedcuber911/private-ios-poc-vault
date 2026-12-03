@@ -60,6 +60,8 @@ final class RelayCarModeTests: XCTestCase {
         XCTAssertEqual(status.recent.last?.detail, "roundPrice")
         XCTAssertEqual(status.tasks, RelayCarModeStatus.Tasks(done: 1, total: 3, current: "Fix the rounding bug"))
         XCTAssertEqual(status.message, "Found it: roundPrice floors instead of rounding.")
+        // The live edit is not counted until it finishes.
+        XCTAssertEqual(status.steps, 2)
     }
 
     func testASendShowsWhatWasAsked() {
@@ -98,6 +100,17 @@ final class RelayCarModeTests: XCTestCase {
         XCTAssertEqual(status.detail, "Run the migration")
         XCTAssertEqual(status.progress, "npm run migrate")
         XCTAssertEqual(status.approval?.id, "a1")
+    }
+
+    func testAnApprovalCarriesWhatTheAgentSaidBeforeAsking() throws {
+        let approval = try decodeApproval(["id": "a1", "jobId": "j1", "provider": "codex", "kind": "command",
+                                           "title": "Run a command", "command": "npm test -- pricing",
+                                           "status": "pending", "availableDecisions": ["accept", "decline"]])
+        let line = timeline([
+            .text(id: "p1", delta: "I'll read the pricing module, then run its tests to see what fails."),
+        ])
+        let status = make([], timelines: ["j1": line], approvals: [approval])
+        XCTAssertEqual(status.message, "I'll read the pricing module, then run its tests to see what fails.")
     }
 
     func testAParkedRunWhoseRequestHasNotLoadedOffersNoButtons() throws {
@@ -164,25 +177,32 @@ final class RelayCarModeTests: XCTestCase {
         XCTAssertEqual(status.detail, "Connection pooling keeps sockets open.")
     }
 
-    // MARK: Announcements
+    func testAReplyStillArrivingShowsOnlyItsFinishedSentences() {
+        let reply = RelayConversationItem(id: "a1", role: .assistant,
+                                          text: "All 12 tests pass. The checklist still lists the fix as",
+                                          provider: .bedrock, isStreaming: true)
+        XCTAssertEqual(make([reply]).detail, "All 12 tests pass.")
+        // Before a first sentence ends there is nothing else to show.
+        XCTAssertEqual(RelayCarModeText.settled("The checklist still"), "The checklist still")
+        XCTAssertEqual(RelayCarModeText.settled("Tests pass. Next, the callers:"), "Tests pass. Next, the callers:")
+        XCTAssertEqual(RelayCarModeText.settled("Tests pass. It printed \"ok.\""), "Tests pass. It printed \"ok.\"")
+    }
 
-    func testFinishingARunCarModeSawIsAnnounced() {
+    // MARK: Narrator
+
+    func testFinishingARunCarModeSawIsNews() {
         let working = RelayCarModeStatus(kind: .working, headline: "Working", detail: "Running: npm test")
-        let done = RelayCarModeStatus(kind: .done, headline: "Done",
-                                      detail: "Fixed the bug. All tests pass. Also tidied the imports.")
-        XCTAssertEqual(
-            RelayCarModeStatus.announcement(from: working, to: done, agent: "Claude Code"),
-            "Claude Code is done. Fixed the bug. All tests pass."
-        )
+        let done = RelayCarModeStatus(kind: .done, headline: "Done", detail: "Fixed the bug.")
+        XCTAssertEqual(RelayCarNarration.moment(from: working, to: done), .done)
     }
 
     func testAnOldConversationOpeningIsNotNews() {
         let done = RelayCarModeStatus(kind: .done, headline: "Done", detail: "Fixed.")
-        XCTAssertNil(RelayCarModeStatus.announcement(from: .ready, to: done, agent: "Codex"))
-        XCTAssertNil(RelayCarModeStatus.announcement(from: done, to: done, agent: "Codex"))
+        XCTAssertNil(RelayCarNarration.moment(from: .ready, to: done))
+        XCTAssertNil(RelayCarNarration.moment(from: done, to: done))
     }
 
-    func testAnApprovalIsAnnouncedOnceItsRequestArrives() throws {
+    func testAnApprovalIsNewsOnceItsRequestArrives() throws {
         let approval = try decodeApproval(["id": "a1", "jobId": "j1", "provider": "codex", "kind": "command",
                                            "title": "Delete the build folder", "status": "pending",
                                            "availableDecisions": ["accept", "decline"]])
@@ -191,20 +211,213 @@ final class RelayCarModeTests: XCTestCase {
                                        detail: "Delete the build folder", approval: approval)
         let working = RelayCarModeStatus(kind: .working, headline: "Working", detail: nil)
 
-        XCTAssertNil(RelayCarModeStatus.announcement(from: working, to: parked, agent: "Codex"))
+        XCTAssertNil(RelayCarNarration.moment(from: working, to: parked))
+        XCTAssertEqual(RelayCarNarration.moment(from: parked, to: asked), .needsApproval)
+    }
+
+    func testPlainUpdatesLeaveCommandsAndPathsOut() {
+        var asking = RelayCarBrief(agent: "Codex", kind: .needsApproval)
+        asking.request = "run npm test -- src/pricing.test.ts"
         XCTAssertEqual(
-            RelayCarModeStatus.announcement(from: parked, to: asked, agent: "Codex"),
-            "Codex needs your OK. Delete the build folder"
+            RelayCarNarration.plainLine(for: .needsApproval, brief: asking),
+            "Codex needs your OK to run a command. Approve or deny?"
+        )
+
+        var working = RelayCarBrief(agent: "Claude Code", kind: .working)
+        working.now = "Editing src/pricing.ts"
+        working.nowSpoken = "editing code"
+        working.steps = 3
+        XCTAssertEqual(
+            RelayCarNarration.plainLine(for: .progress, brief: working),
+            "Claude Code is editing code. 3 steps done so far."
         )
     }
 
-    func testAFailureIsAnnouncedWithItsReason() {
-        let working = RelayCarModeStatus(kind: .working, headline: "Working", detail: nil)
-        let failed = RelayCarModeStatus(kind: .failed, headline: "Timed out", detail: "The run hit its time limit.")
+    func testAFinishedRunIsToldInItsOpeningWords() {
+        var brief = RelayCarBrief(agent: "Codex", kind: .done)
+        brief.reply = "Fixed the rounding bug. All 12 tests pass. I also tidied the imports."
+        XCTAssertEqual(RelayCarNarration.plainLine(for: .done, brief: brief), "Done. Fixed the rounding bug. All 12 tests pass.")
+
+        brief.kind = .failed
+        brief.reply = "The run hit its time limit."
+        XCTAssertEqual(RelayCarNarration.plainLine(for: .failed, brief: brief), "That didn't work. The run hit its time limit.")
+    }
+
+    func testAShortYesOrNoAnswersAWaitingRequest() {
+        var waiting = RelayCarBrief(agent: "Codex", kind: .needsApproval)
+        waiting.request = "run npm test"
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Yes, go ahead.", brief: waiting), .approve)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Nope", brief: waiting), .deny)
+        // A longer no is an instruction to pass on, not a refusal.
+        XCTAssertNil(RelayCarNarration.plainAction(for: "No, run the whole test suite instead", brief: waiting))
+        // With nothing waiting, yes means nothing special.
+        XCTAssertNil(RelayCarNarration.plainAction(for: "yes", brief: RelayCarBrief(agent: "Codex", kind: .working)))
+    }
+
+    func testCommandsThatNeedNoJudgement() {
+        let working = RelayCarBrief(agent: "Codex", kind: .working)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Stop.", brief: working), .stop)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Say that again?", brief: working), .sayAgain)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Start over", brief: working), .newChat)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "never mind", brief: working), .nevermind)
+        XCTAssertNil(RelayCarNarration.plainAction(for: "Stop using the old API and update the docs", brief: working))
+    }
+
+    func testStatusQuestionsAreToldApartFromInstructions() {
+        XCTAssertTrue(RelayCarNarration.isStatusQuestion("Hey, how's it going?"))
+        XCTAssertTrue(RelayCarNarration.isStatusQuestion("What is it doing right now"))
+        XCTAssertFalse(RelayCarNarration.isStatusQuestion("Update the docs too"))
+        XCTAssertFalse(RelayCarNarration.isStatusQuestion("Also add a test for the status page"))
+    }
+
+    @MainActor
+    func testWithNothingRunningWhateverIsSaidIsTheNextTask() async {
+        let reply = await RelayCarNarrator().reply(to: "How's it going?", brief: RelayCarBrief(agent: "Codex", kind: .ready))
+        XCTAssertEqual(reply.action, .forward)
+    }
+
+    // MARK: Narrator on the machine
+
+    func testTheMachinesTwoLinesBecomeADecision() {
+        let pass = RelayCarNarration.parseDecision("PASS\nGot it, Claude Code will update the readme next.")
+        XCTAssertEqual(pass?.forward, true)
+        XCTAssertEqual(pass?.reply, "Got it, Claude Code will update the readme next.")
+        let answer = RelayCarNarration.parseDecision("Line 1: ANSWER\nLine 2: The rounding cut prices short.")
+        XCTAssertEqual(answer?.forward, false)
+        XCTAssertEqual(answer?.reply, "The rounding cut prices short.")
+        // Words on the verdict's own line, and markup around it.
+        XCTAssertEqual(RelayCarNarration.parseDecision("**PASS**: On it.")?.reply, "On it.")
+        // An instruction can go on without words; a question cannot.
+        let bare = RelayCarNarration.parseDecision("PASS")
+        XCTAssertEqual(bare?.forward, true)
+        XCTAssertNil(bare?.reply)
+        XCTAssertNil(RelayCarNarration.parseDecision("ANSWER"))
+        // Not the shape asked for: the next writer decides.
+        XCTAssertNil(RelayCarNarration.parseDecision("Passing that on to Claude Code."))
+        XCTAssertNil(RelayCarNarration.parseDecision(""))
+    }
+
+    func testASpokenLineNeverMentionsTheNotes() {
+        XCTAssertEqual(RelayCarNarration.tidy("From the notes, the rounding cut prices short."), "The rounding cut prices short.")
+        XCTAssertEqual(RelayCarNarration.tidy("According to the notes the tests failed."), "The tests failed.")
+    }
+
+    func testARequestForPermissionAlwaysEndsByAsking() {
+        // Haiku sometimes asks in a third sentence, which tidying cuts.
+        let cut = RelayCarNarration.tidy(
+            "Claude Code wants to run the pricing tests. It has read the pricing code. Approve or deny?"
+        ) ?? ""
         XCTAssertEqual(
-            RelayCarModeStatus.announcement(from: working, to: failed, agent: "Codex"),
-            "Codex timed out. The run hit its time limit."
+            RelayCarNarration.completed(cut, for: .needsApproval),
+            "Claude Code wants to run the pricing tests. It has read the pricing code. Approve or deny?"
         )
+        let asked = "Claude Code wants to run the tests. Do you approve?"
+        XCTAssertEqual(RelayCarNarration.completed(asked, for: .needsApproval), asked)
+        XCTAssertEqual(RelayCarNarration.completed("All done.", for: .done), "All done.")
+    }
+
+    func testWhatIsSpokenNeverReadsCodeOut() {
+        XCTAssertEqual(
+            RelayCarModeText.speakable("Edited pricing.ts and the launch-checklist.html page."),
+            "Edited the pricing file and the launch checklist file page."
+        )
+        XCTAssertEqual(
+            RelayCarModeText.speakable("roundPrice truncates with Math.floor."),
+            "round Price truncates with Math floor."
+        )
+        XCTAssertEqual(
+            RelayCarModeText.speakable("It renamed fetch_user_data in /srv/app/src/api."),
+            "It renamed fetch user data in a path."
+        )
+        // Plain sentences, versions and numbers are left alone.
+        XCTAssertEqual(
+            RelayCarModeText.speakable("Claude Code bumped it to v1.2 and all 12 tests pass."),
+            "Claude Code bumped it to v1.2 and all 12 tests pass."
+        )
+    }
+
+    func testOnlyAMachineThatCannotNarrateIsLeftAlone() {
+        XCTAssertTrue(RelayCarNarration.machineCannotNarrate(CodexClientError.httpFailure(404, "not found")))
+        XCTAssertTrue(RelayCarNarration.machineCannotNarrate(
+            CodexClientError.httpFailure(503, "Claude Code is not signed in on this machine")
+        ))
+        XCTAssertFalse(RelayCarNarration.machineCannotNarrate(CodexClientError.httpFailure(503, "machine is waking")))
+        XCTAssertFalse(RelayCarNarration.machineCannotNarrate(CodexClientError.httpFailure(502, "narration failed")))
+        XCTAssertFalse(RelayCarNarration.machineCannotNarrate(URLError(.timedOut)))
+    }
+
+    @MainActor
+    func testTheMachineWritesTheLineWhenItAnswers() async {
+        let narrator = RelayCarNarrator(onDeviceModel: false)
+        narrator.machine = { instructions, prompt in
+            XCTAssertTrue(instructions.contains("third person"))
+            XCTAssertTrue(prompt.contains("It has finished."))
+            return "From the notes, Claude Code fixed the rounding. All twelve tests pass. Tick it off when you ship."
+        }
+        var brief = RelayCarBrief(agent: "Claude Code", kind: .done)
+        brief.reply = "Fixed. roundPrice now rounds half up."
+        let line = await narrator.line(for: .done, brief: brief)
+        XCTAssertEqual(line, "Claude Code fixed the rounding. All twelve tests pass.")
+        XCTAssertEqual(narrator.lastLine, line)
+    }
+
+    @MainActor
+    func testAProgressLineBelongsToTheStepItDescribes() async {
+        let narrator = RelayCarNarrator(onDeviceModel: false)
+        narrator.machine = { _, prompt in
+            XCTAssertTrue(prompt.contains("at most 12 words, starting with Claude Code"))
+            return "Claude Code found the rounding bug and is checking the docs."
+        }
+        var brief = RelayCarBrief(agent: "Claude Code", kind: .working)
+        brief.steps = 4
+        _ = await narrator.line(for: .progress, brief: brief)
+        XCTAssertEqual(narrator.progressLine, "Claude Code found the rounding bug and is checking the docs.")
+        XCTAssertEqual(narrator.progressSteps, 4)
+        narrator.startRun()
+        XCTAssertNil(narrator.progressLine)
+        XCTAssertEqual(narrator.progressSteps, 0)
+    }
+
+    @MainActor
+    func testAMachineThatCannotNarrateIsNotAskedAgain() async {
+        let narrator = RelayCarNarrator(onDeviceModel: false)
+        let calls = CallCounter()
+        narrator.machine = { _, _ in
+            await calls.add()
+            throw CodexClientError.httpFailure(404, "not found")
+        }
+        let brief = RelayCarBrief(agent: "Codex", kind: .working)
+        let first = await narrator.line(for: .status, brief: brief)
+        XCTAssertEqual(first, RelayCarNarration.plainStatus(brief))
+        _ = await narrator.line(for: .status, brief: brief)
+        let count = await calls.value
+        XCTAssertEqual(count, 1)
+    }
+
+    @MainActor
+    func testTheMachineTellsAQuestionFromAnInstruction() async {
+        let narrator = RelayCarNarrator(onDeviceModel: false)
+        narrator.machine = { _, prompt in
+            prompt.contains("What was wrong") ? "ANSWER\nThe rounding cut prices short." : "PASS\nGot it."
+        }
+        let brief = RelayCarBrief(agent: "Claude Code", kind: .working)
+        let question = await narrator.reply(to: "What was wrong with it?", brief: brief)
+        XCTAssertEqual(question, RelayCarNarration.Reply(action: .answer, words: "The rounding cut prices short."))
+        XCTAssertEqual(narrator.lastLine, "The rounding cut prices short.")
+        let instruction = await narrator.reply(to: "Also update the readme", brief: brief)
+        XCTAssertEqual(instruction, RelayCarNarration.Reply(action: .forward, words: "Got it."))
+    }
+
+    @MainActor
+    func testWithoutAnAnswerFromTheMachineTheRulesDecide() async {
+        let narrator = RelayCarNarrator(onDeviceModel: false)
+        narrator.machine = { _, _ in throw URLError(.notConnectedToInternet) }
+        let brief = RelayCarBrief(agent: "Codex", kind: .working)
+        let status = await narrator.reply(to: "How's it going?", brief: brief)
+        XCTAssertEqual(status.action, .answer)
+        XCTAssertEqual(status.words, RelayCarNarration.plainStatus(brief))
+        let other = await narrator.reply(to: "Use the staging database instead", brief: brief)
+        XCTAssertEqual(other.action, .forward)
     }
 
     // MARK: Text
@@ -245,6 +458,28 @@ final class RelayCarModeTests: XCTestCase {
         )
     }
 
+    func testAReplyLeadsWithItsFirstSentence() {
+        let reply = "I updated the parser to handle empty input. Tests pass. Want me to push it?"
+        let parts = RelayCarModeText.lead(reply)
+        XCTAssertEqual(parts.lead, "I updated the parser to handle empty input.")
+        XCTAssertEqual(parts.rest, "Tests pass. Want me to push it?")
+    }
+
+    func testAShortOpeningJoinsTheNextSentence() {
+        let parts = RelayCarModeText.lead("Done. The failing test in Parser.swift passes now.")
+        XCTAssertEqual(parts.lead, "Done. The failing test in Parser.swift passes now.")
+        XCTAssertNil(parts.rest)
+    }
+
+    func testALongOpeningIsCutAndAnEmptyReplyHasNoLead() {
+        let long = Array(repeating: "word", count: 40).joined(separator: " ") + ". Next."
+        let parts = RelayCarModeText.lead(long)
+        XCTAssertLessThanOrEqual(parts.lead?.count ?? 0, 111)
+        XCTAssertEqual(parts.lead?.hasSuffix("…"), true)
+        XCTAssertEqual(parts.rest, "Next.")
+        XCTAssertNil(RelayCarModeText.lead("  ").lead)
+    }
+
     func testASubagentStepSaysSubagentNotAgent() throws {
         let job = try decodeJob(["id": "j1", "status": "running", "provider": "claude"])
         let line = timeline([
@@ -253,6 +488,14 @@ final class RelayCarModeTests: XCTestCase {
         let status = make([RelayConversationItem(id: "j1", role: .job, text: "", job: job)], timelines: ["j1": line])
         XCTAssertEqual(status.current?.verb, "Subagent")
         XCTAssertEqual(status.detail, "Subagent: Check the docs")
+    }
+
+    func testAStepAlreadyInWordsNeedsNoVerb() {
+        XCTAssertTrue(RelayCarModeStatus.describes("Run the pricing tests", kind: .command))
+        XCTAssertFalse(RelayCarModeStatus.describes("npm test -- pricing", kind: .command))
+        XCTAssertTrue(RelayCarModeStatus.describes("Check the docs for rounding rules", kind: .agent))
+        XCTAssertFalse(RelayCarModeStatus.describes("src/pricing.ts", kind: .read))
+        XCTAssertFalse(RelayCarModeStatus.describes("Mark Chapter", kind: .tool))
     }
 
     func testDictationStretchesJoinWithOneSpace() {
@@ -289,5 +532,14 @@ final class RelayCarModeTests: XCTestCase {
 
     private func decodeApproval(_ object: [String: Any]) throws -> CodexApproval {
         try CodexClient.makeDecoder().decode(CodexApproval.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+}
+
+/// How many times a fake machine was asked.
+private actor CallCounter {
+    private(set) var value = 0
+
+    func add() {
+        value += 1
     }
 }

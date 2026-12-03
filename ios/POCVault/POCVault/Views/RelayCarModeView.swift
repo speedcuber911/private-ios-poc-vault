@@ -1,15 +1,19 @@
 import AVFoundation
 import Combine
+import OSLog
 import SwiftUI
 import UIKit
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 // Car mode: the open conversation, drawn for a phone on a dashboard mount.
 //
-// One big control (talk, then tap again to send), the agent's state in words
-// you can read at a glance, and big Approve / Deny / Stop buttons when they
-// apply. Updates are read aloud between turns, so the screen is something to
-// glance at rather than to read. It drives the same chat the composer does:
-// sending goes through the chat's own send path, so queueing, steering and
+// The screen is an instrument read at a glance: a tile for the state, a line
+// for what is happening, and big round controls. A narrator does the talking:
+// it gives the news in a sentence of its own rather than reading the agent's
+// output, answers questions about the run, and passes everything else to the
+// agent through the chat's own send path, so queueing, steering and
 // interrupting follow the user's Send-while-running setting.
 
 // MARK: - Status
@@ -36,6 +40,10 @@ struct RelayCarModeStatus: Equatable {
         let verb: String
         let detail: String?
         let failed: Bool
+        /// The detail is the step put in words ("Run the pricing tests")
+        /// rather than what it acted on ("src/pricing.ts"), so a verb in
+        /// front of it would only say the same thing twice.
+        var describes = false
 
         /// "Read: src/pricing.ts", for speech and plain text.
         var sentence: String {
@@ -78,6 +86,11 @@ struct RelayCarModeStatus: Equatable {
     var duration: TimeInterval? = nil
     /// What was asked, while it is on its way.
     var prompt: String? = nil
+    /// Steps the run has finished, as the transcript counts them.
+    var steps = 0
+    /// The whole finished reply or failure, plain, for the narrator to
+    /// summarise; the screen shows only its opening.
+    var reply: String? = nil
 
     static let ready = RelayCarModeStatus(
         kind: .ready,
@@ -104,7 +117,7 @@ struct RelayCarModeStatus: Equatable {
                 )
             }
             let what = approval.command ?? approval.reason
-            return RelayCarModeStatus(
+            var status = RelayCarModeStatus(
                 kind: .needsApproval,
                 headline: "Needs your OK",
                 detail: RelayCarModeText.excerpt(approval.title, limit: 140),
@@ -112,6 +125,11 @@ struct RelayCarModeStatus: Equatable {
                 approval: approval,
                 agent: approval.provider
             )
+            // What it said before asking is the reason to say yes or no.
+            status.message = timeline(approval.jobId)
+                .flatMap(Self.latestProse)
+                .flatMap { RelayCarModeText.lastSentences($0, limit: 140).trimmedNonEmpty }
+            return status
         }
 
         if isSending {
@@ -136,18 +154,22 @@ struct RelayCarModeStatus: Equatable {
                 return RelayCarModeStatus(
                     kind: .working,
                     headline: "Working",
-                    detail: text.isEmpty ? "Thinking…" : RelayCarModeText.tail(item.text, limit: 200),
+                    detail: text.isEmpty
+                        ? "Thinking…"
+                        : RelayCarModeText.lastSentences(RelayCarModeText.settled(item.text), limit: 120),
                     startedAt: item.timestamp,
                     agent: item.provider
                 )
             }
-            return RelayCarModeStatus(
+            var status = RelayCarModeStatus(
                 kind: .done,
                 headline: "Done",
                 detail: text.isEmpty ? nil : text,
                 agent: item.provider,
                 duration: item.elapsedSeconds
             )
+            status.reply = RelayCarModeText.excerpt(item.text, limit: 1_200).trimmedNonEmpty
+            return status
         }
 
         let runTimeline = timeline(job.id) ?? item.historyTimeline
@@ -175,8 +197,11 @@ struct RelayCarModeStatus: Equatable {
             status = RelayCarModeStatus(
                 kind: .working,
                 headline: "Working",
+                // With no step running, its words may still be arriving.
                 detail: live.map(Self.describe)
-                    ?? prose.flatMap { RelayCarModeText.tail($0, limit: 200).trimmedNonEmpty }
+                    ?? prose.flatMap {
+                        RelayCarModeText.lastSentences(RelayCarModeText.settled($0), limit: 120).trimmedNonEmpty
+                    }
                     ?? "Thinking…",
                 progress: progress,
                 startedAt: job.startedAt ?? job.createdAt
@@ -207,6 +232,7 @@ struct RelayCarModeStatus: Equatable {
                 detail: answer.flatMap { RelayCarModeText.excerpt($0, limit: 280).trimmedNonEmpty },
                 progress: progress
             )
+            status.reply = answer.flatMap { RelayCarModeText.excerpt($0, limit: 1_200).trimmedNonEmpty }
             status.duration = Self.duration(of: job)
         case .failed, .timeout:
             let reason = job.errorMessage?.trimmedNonEmpty ?? job.displayOutput
@@ -216,6 +242,7 @@ struct RelayCarModeStatus: Equatable {
                 detail: reason.flatMap { RelayCarModeText.excerpt($0, limit: 200).trimmedNonEmpty },
                 progress: progress
             )
+            status.reply = reason.flatMap { RelayCarModeText.excerpt($0, limit: 600).trimmedNonEmpty }
             status.duration = Self.duration(of: job)
         case .canceled:
             status = RelayCarModeStatus(kind: .stopped, headline: "Stopped", detail: nil, progress: progress)
@@ -227,6 +254,7 @@ struct RelayCarModeStatus: Equatable {
             )
         }
         status.agent = job.provider
+        status.steps = counted.count
         return status
     }
 
@@ -236,14 +264,30 @@ struct RelayCarModeStatus: Equatable {
     }
 
     private static func step(_ step: RelayStep) -> Step {
-        Step(
+        let detail = step.liveDetail?.trimmedNonEmpty.map { RelayCarModeText.excerpt($0, limit: 120) }
+        return Step(
             id: step.id,
             symbol: step.kind.symbol,
             // An agent step's own word is "Agent", which reads as a name.
             verb: step.kind == .agent && step.status != .failed ? "Subagent" : step.statusWord,
-            detail: step.liveDetail?.trimmedNonEmpty.map { RelayCarModeText.excerpt($0, limit: 120) },
-            failed: step.status == .failed
+            detail: detail,
+            failed: step.status == .failed,
+            describes: detail.map { describes($0, kind: step.kind) } ?? false
         )
+    }
+
+    /// A subagent's task and a thought are always words; a command is words
+    /// when the agent gave it a description ("Run the pricing tests") rather
+    /// than the command line itself.
+    static func describes(_ detail: String, kind: RelayStepKind) -> Bool {
+        switch kind {
+        case .agent, .reasoning:
+            return true
+        case .command:
+            return detail.first?.isUppercase == true && detail.contains(" ")
+        default:
+            return false
+        }
     }
 
     /// The last three finished steps worth naming. Thinking and plan updates
@@ -290,64 +334,6 @@ struct RelayCarModeStatus: Equatable {
             if item.role == .assistant, let text = item.text.trimmedNonEmpty { return text }
         }
         return nil
-    }
-
-    // MARK: Speech
-
-    /// The status as one or two spoken sentences, for Repeat.
-    func spoken(agent: String) -> String {
-        let said = detail.map { RelayCarModeText.firstSentences($0, limit: 200) }
-        switch kind {
-        case .ready:
-            return "\(agent) is ready. Tap the mic and say what to do."
-        case .sending:
-            return "Sending your message."
-        case .working:
-            return Self.sentence("\(agent) is working", said)
-        case .needsApproval:
-            return Self.sentence("\(agent) needs your OK", approval == nil ? nil : said)
-        case .needsAnswer:
-            return "\(agent) has a question. Exit car mode to answer it."
-        case .done:
-            return Self.sentence("\(agent) is done", said)
-        case .failed:
-            return Self.sentence("\(agent) \(headline.lowercased())", said)
-        case .stopped:
-            return "\(agent) stopped."
-        }
-    }
-
-    /// What to say when the status changes, or nil when the change is not
-    /// news: it is still the same state, or it finished a run car mode never
-    /// saw start (a history thread opening, say).
-    static func announcement(
-        from previous: RelayCarModeStatus,
-        to current: RelayCarModeStatus,
-        agent: String
-    ) -> String? {
-        guard previous.kind != current.kind || previous.approval?.id != current.approval?.id else {
-            return nil
-        }
-        let wasUnderway: Bool
-        switch previous.kind {
-        case .sending, .working, .needsApproval, .needsAnswer: wasUnderway = true
-        case .ready, .done, .failed, .stopped: wasUnderway = false
-        }
-        switch current.kind {
-        case .done, .failed:
-            return wasUnderway ? current.spoken(agent: agent) : nil
-        case .needsApproval:
-            return current.approval == nil ? nil : current.spoken(agent: agent)
-        case .needsAnswer:
-            return current.spoken(agent: agent)
-        case .ready, .sending, .working, .stopped:
-            return nil
-        }
-    }
-
-    private static func sentence(_ lead: String, _ detail: String?) -> String {
-        guard let detail = detail?.trimmedNonEmpty else { return lead + "." }
-        return "\(lead). \(detail)"
     }
 }
 
@@ -437,12 +423,97 @@ enum RelayCarModeText {
         return picked.isEmpty ? tail(text, limit: limit) : picked.joined(separator: " ")
     }
 
+    /// A reply still arriving, up to its last finished sentence, so the screen
+    /// changes a sentence at a time rather than a word at a time. Until its
+    /// first sentence ends, the words so far.
+    static func settled(_ markdown: String) -> String {
+        let text = plain(markdown)
+        let all = sentences(text)
+        guard all.count > 1, let last = all.last, !isFinished(last) else { return text }
+        return all.dropLast().joined(separator: " ")
+    }
+
+    /// A stop ends a sentence, also inside a closing quote or bracket, and a
+    /// colon ends one that leads into the next step.
+    private static func isFinished(_ sentence: String) -> Bool {
+        let trimmed = sentence.trimmingCharacters(in: CharacterSet(charactersIn: "\"')]\u{201D}\u{2019}"))
+        return trimmed.last.map { ".!?:…".contains($0) } ?? false
+    }
+
     /// At most two sentences, for speaking: enough to know what happened.
     static func firstSentences(_ text: String, limit: Int) -> String {
         let plain = plain(text)
         let spoken = sentences(plain).prefix(2).joined(separator: " ")
         let words = spoken.isEmpty ? plain : spoken
         return words.count > limit ? excerpt(words, limit: limit) : words
+    }
+
+    /// A reply split for the screen: a lead to read at a glance (its first
+    /// sentence, joined to the next while it is as short as "Done."), and
+    /// the rest beneath it.
+    static func lead(_ markdown: String, minimum: Int = 24, limit: Int = 110) -> (lead: String?, rest: String?) {
+        let all = sentences(plain(markdown))
+        guard let first = all.first else { return (nil, nil) }
+        var lead = first
+        var used = 1
+        while lead.count < minimum, used < all.count, lead.count + 1 + all[used].count <= limit {
+            lead += " " + all[used]
+            used += 1
+        }
+        if lead.count > limit {
+            lead = excerpt(lead, limit: limit)
+        }
+        let rest = all.dropFirst(used).joined(separator: " ")
+        return (lead, rest.isEmpty ? nil : rest)
+    }
+
+    /// Words safe to read aloud, whoever wrote them: a model that broke its
+    /// rules, or the agent's own reply in a fixed sentence. A path is "a
+    /// path", a file is "the pricing file", and an identifier is its words
+    /// ("roundPrice" is "round Price", "Math.floor" is "Math floor").
+    static func speakable(_ text: String) -> String {
+        let extensions = "tsx?|jsx?|mjs|cjs|swift|py|rb|go|rs|java|kt|cs|cpp|cc|c|h|m|php|html|css|scss|json|ya?ml"
+            + "|toml|md|sh|sql|xml|txt|plist"
+        // A path's parts may hold dots ("v1.2", "api.ts") but never end on one:
+        // that is the sentence's full stop.
+        var words = replacing(#"(?:~|\.{1,2})?(?:/[\w-]+(?:\.[\w-]+)*){2,}/?"#, in: text) { _ in "a path" }
+        // A file name starts clean, never partway through "launch-checklist".
+        words = replacing(#"(?<![\w-])(?<![Tt]he )([A-Za-z0-9_-]+)\.(?:\#(extensions))\b"#, in: words) {
+            "the \(spokenWords($0[1])) file"
+        }
+        words = replacing(#"(?<![\w-])([A-Za-z0-9_-]+)\.(?:\#(extensions))\b"#, in: words) { "\(spokenWords($0[1])) file" }
+        words = replacing(#"\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b"#, in: words) {
+            "\(spokenWords($0[1])) \(spokenWords($0[2]))"
+        }
+        return replacing(#"\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*\b|\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b"#, in: words) {
+            spokenWords($0[0])
+        }
+    }
+
+    /// An identifier's words: "roundPrice" and "round_price" both read "round Price" / "round price".
+    static func spokenWords(_ identifier: String) -> String {
+        identifier
+            .replacingOccurrences(of: #"([a-z0-9])([A-Z])"#, with: "$1 $2", options: .regularExpression)
+            .replacingOccurrences(of: #"[_-]+"#, with: " ", options: .regularExpression)
+    }
+
+    /// Every match of `pattern` replaced by what `transform` makes of its
+    /// groups (the whole match first).
+    private static func replacing(_ pattern: String, in text: String, with transform: ([String]) -> String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let source = text as NSString
+        var result = ""
+        var cursor = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            let groups = (0..<match.numberOfRanges).map { index -> String in
+                let range = match.range(at: index)
+                return range.location == NSNotFound ? "" : source.substring(with: range)
+            }
+            result += transform(groups)
+            cursor = match.range.location + match.range.length
+        }
+        return result + source.substring(from: cursor)
     }
 
     /// Sentences end at a full stop, question or exclamation mark followed by
@@ -478,6 +549,18 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
 
     private let synthesizer = AVSpeechSynthesizer()
 
+    /// The best voice installed for the phone's language: a premium or
+    /// enhanced one when the user has downloaded it, never a novelty voice.
+    private static let voice: AVSpeechSynthesisVoice? = {
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter {
+            !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
+        }
+        let exact = voices.filter { $0.language == language }
+        let pool = exact.isEmpty ? voices.filter { $0.language.hasPrefix(String(language.prefix(2))) } : exact
+        return pool.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: language)
+    }()
+
     override init() {
         super.init()
         synthesizer.delegate = self
@@ -490,8 +573,8 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         guard !words.isEmpty else { return }
         if interrupting, synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         try? RelaySpeechTranscriber.activateAudioSession(for: .handsFree)
-        let utterance = AVSpeechUtterance(string: words)
-        utterance.voice = AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
+        let utterance = AVSpeechUtterance(string: RelayCarModeText.speakable(words))
+        utterance.voice = Self.voice
         synthesizer.speak(utterance)
         isSpeaking = true
     }
@@ -518,6 +601,586 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         // Ducked music and podcasts come back once Relay stops talking.
         guard !isMicrophoneLive() else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+}
+
+// MARK: - Narrator
+
+/// What the narrator knows about the run when it speaks: the facts the
+/// screen has, with the agent's own words kept apart from its steps so a line
+/// meant for the ear can leave file names and commands out.
+struct RelayCarBrief: Equatable {
+    var agent: String
+    var kind: RelayCarModeStatus.Kind
+    /// What the driver last asked for.
+    var asked: String?
+    /// The live step as the transcript writes it: "Editing pricing.ts".
+    var now: String?
+    /// The live step in a few plain words: "editing code".
+    var nowSpoken: String?
+    /// The last few finished steps, oldest first.
+    var finished: [String] = []
+    /// The agent's newest words.
+    var said: String?
+    /// The agent's plan, counted.
+    var plan: String?
+    /// What it asks permission for, and why.
+    var request: String?
+    var reason: String?
+    /// What it asked the driver.
+    var question: String?
+    /// The finished reply, or the error.
+    var reply: String?
+    var elapsed: TimeInterval?
+    var steps = 0
+}
+
+/// The short spoken layer between the driver and the agent. It gives news in
+/// a sentence of its own instead of reading the agent's output, and works out
+/// what the driver's words are for: a question it can answer, something to
+/// pass to the agent, or a yes, a no or a stop.
+///
+/// These rules work on every phone. A model writes the sentences and makes
+/// the judgement calls where one answers in time (Claude Haiku on the
+/// driver's machine, else Apple's on-device model), and these rules are what
+/// both fall back on.
+enum RelayCarNarration {
+    enum Moment: Equatable {
+        case needsApproval, needsAnswer, done, failed
+        /// A run that has gone on a while and has news.
+        case progress
+        /// Asked for: where things stand.
+        case status
+    }
+
+    enum Action: Equatable {
+        /// Pass the driver's words to the agent, as typing them would.
+        case forward
+        /// A question about the work, answered without bothering the agent.
+        case answer
+        case approve, deny, stop, newChat, sayAgain, nevermind
+    }
+
+    struct Reply: Equatable {
+        var action: Action
+        /// What to say back, when there is something to say.
+        var words: String?
+    }
+
+    // MARK: When to speak
+
+    /// The changes worth saying out loud, or nil. A finished run car mode
+    /// never saw start (a history thread opening) is not news.
+    static func moment(from previous: RelayCarModeStatus, to current: RelayCarModeStatus) -> Moment? {
+        guard previous.kind != current.kind || previous.approval?.id != current.approval?.id else {
+            return nil
+        }
+        let wasUnderway: Bool
+        switch previous.kind {
+        case .sending, .working, .needsApproval, .needsAnswer: wasUnderway = true
+        case .ready, .done, .failed, .stopped: wasUnderway = false
+        }
+        switch current.kind {
+        case .done: return wasUnderway ? .done : nil
+        case .failed: return wasUnderway ? .failed : nil
+        case .needsApproval: return current.approval == nil ? nil : .needsApproval
+        case .needsAnswer: return .needsAnswer
+        case .ready, .sending, .working, .stopped: return nil
+        }
+    }
+
+    // MARK: Plain words
+
+    static func plainLine(for moment: Moment, brief: RelayCarBrief) -> String {
+        switch moment {
+        case .needsApproval:
+            return "\(brief.agent) needs your OK to \(plainRequest(brief)). Approve or deny?"
+        case .needsAnswer:
+            return "\(brief.agent) has a question for you. You can answer it on the chat screen."
+        case .done:
+            return lead(of: brief.reply).map { "Done. \($0)" } ?? "\(brief.agent) is done."
+        case .failed:
+            return lead(of: brief.reply).map { "That didn't work. \($0)" } ?? "\(brief.agent) ran into a problem."
+        case .progress, .status:
+            return plainStatus(brief)
+        }
+    }
+
+    static func plainStatus(_ brief: RelayCarBrief) -> String {
+        switch brief.kind {
+        case .working:
+            let doing = brief.nowSpoken ?? "working"
+            guard brief.steps > 0 else { return "\(brief.agent) is \(doing)." }
+            return "\(brief.agent) is \(doing). \(brief.steps) step\(brief.steps == 1 ? "" : "s") done so far."
+        case .needsApproval: return "\(brief.agent) is waiting for your OK."
+        case .needsAnswer: return "\(brief.agent) is waiting for an answer from you."
+        case .sending: return "Sending that to \(brief.agent)."
+        case .done: return plainLine(for: .done, brief: brief)
+        case .failed: return plainLine(for: .failed, brief: brief)
+        case .stopped: return "\(brief.agent) is stopped. What next?"
+        case .ready: return "\(brief.agent) is ready. What should it do?"
+        }
+    }
+
+    /// Commands and paths are noise read aloud; a few plain words name the
+    /// request, and the screen shows the rest.
+    static func plainRequest(_ brief: RelayCarBrief) -> String {
+        guard let request = brief.request?.trimmedNonEmpty else { return "go ahead" }
+        if request.hasPrefix("run ") { return "run a command" }
+        let plainWords = request.allSatisfy { $0.isLetter || $0 == " " }
+        guard plainWords, request.count <= 40 else { return "go ahead" }
+        return request.prefix(1).lowercased() + request.dropFirst()
+    }
+
+    /// A step in the few words a passenger would use.
+    static func spokenActivity(_ step: RelayCarModeStatus.Step) -> String {
+        switch step.symbol {
+        case "terminal": return "running a command"
+        case "doc.text": return "reading code"
+        case "pencil.line": return "editing code"
+        case "magnifyingglass": return "searching the code"
+        case "globe": return "looking something up"
+        case "person.2": return "working with helpers"
+        case "ellipsis": return "thinking"
+        case "list.bullet": return "planning"
+        case "wrench": return "using a tool"
+        default: return "working"
+        }
+    }
+
+    private static func lead(of text: String?) -> String? {
+        text.flatMap { RelayCarModeText.lead($0, minimum: 24, limit: 160).lead }
+    }
+
+    // MARK: What the driver means
+
+    /// Yes, no, stop and the like: the words that need no judgement. A yes
+    /// or no only counts while a request waits, and only when it is short;
+    /// "no, run the whole suite" is an instruction, not a refusal.
+    static func plainAction(for said: String, brief: RelayCarBrief) -> Action? {
+        let words = normalized(said)
+        let count = words.split(separator: " ").count
+        func opens(_ phrases: [String]) -> Bool {
+            phrases.contains { words == $0 || words.hasPrefix($0 + " ") }
+        }
+        if brief.kind == .needsApproval, brief.request != nil, count <= 4 {
+            if opens(["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "approve", "approved", "go ahead",
+                      "do it", "allow it", "run it", "sounds good", "fine"]) {
+                return .approve
+            }
+            if opens(["no", "nope", "nah", "deny", "denied", "don't", "do not", "reject", "decline", "skip it"]) {
+                return .deny
+            }
+        }
+        if ["stop", "stop it", "stop that", "stop the run", "stop running", "cancel the run", "abort", "halt",
+            "kill it"].contains(words) {
+            return .stop
+        }
+        if ["repeat", "repeat that", "say that again", "say again", "come again", "what did you say", "pardon",
+            "sorry what"].contains(words) {
+            return .sayAgain
+        }
+        if ["new chat", "start a new chat", "start over", "new conversation", "start fresh", "fresh start"]
+            .contains(words) {
+            return .newChat
+        }
+        if ["never mind", "nevermind", "forget it", "cancel", "cancel that", "nothing"].contains(words) {
+            return .nevermind
+        }
+        return nil
+    }
+
+    /// "How's it going?" and its cousins, which the run itself can answer.
+    static func isStatusQuestion(_ said: String) -> Bool {
+        let words = normalized(said)
+        let cues = [
+            "how's it going", "how is it going", "how's it doing", "what's it doing", "what is it doing",
+            "what are you doing", "what's happening", "what is happening", "where are we", "what's the status",
+            "status update", "give me an update", "any update", "is it done", "is it finished", "are you done",
+            "how far along", "how much longer",
+        ]
+        return cues.contains { words.contains($0) }
+    }
+
+    /// Lower case, letters and digits only, single spaces: what the rules
+    /// compare, whatever punctuation dictation added.
+    static func normalized(_ said: String) -> String {
+        let lowered = said.lowercased().replacingOccurrences(of: "’", with: "'")
+        let kept = lowered.map { $0.isLetter || $0.isNumber || $0 == "'" ? $0 : " " }
+        return String(kept).split(separator: " ").joined(separator: " ")
+    }
+
+    // MARK: Words for the model
+
+    /// Tried on Claude Haiku against real notes: without the third person it
+    /// spoke as the agent ("I'd like to run…"), without the last rule it said
+    /// tests passed that had failed, and without "function or variable names"
+    /// it read out an identifier.
+    static func instructions(agent: String) -> String {
+        """
+        You are the voice of \(agent), a coding agent, talking to the person who asked for the work \
+        while they drive. Speak about \(agent) in the third person, like a calm, friendly co-pilot.
+        Rules:
+        - At most two short sentences, under 30 words in all.
+        - Never say file names, paths, function or variable names, code, commands, flags or symbols. \
+        Say what they are for instead, like "the pricing code" or "the tests".
+        - Plain spoken English: no lists, no markdown, no quotation marks, no emoji.
+        - Say only what the notes say, and never mention the notes. Never claim that tests pass, that a \
+        fix works or that anything is finished unless the notes say so; if you don't know, say you're \
+        not sure yet.
+        """
+    }
+
+    static func prompt(for moment: Moment, brief: RelayCarBrief) -> String {
+        let ask: String
+        switch moment {
+        case .needsApproval:
+            ask = "It has paused for the driver's permission. Say in plain words what it wants to do and why, "
+                + "then ask whether to approve or deny."
+        case .needsAnswer:
+            ask = "It has asked the driver a question. Say in plain words what it is asking, and that they can "
+                + "answer on the chat screen."
+        case .done:
+            ask = "It has finished. Tell the driver what came of it."
+        case .failed:
+            ask = "It stopped because something went wrong. Tell the driver what happened."
+        case .progress:
+            // Shown under the headline as well as said, so two lines' worth.
+            // Starting with the name keeps Haiku from speaking as the agent.
+            ask = "It is still working. In one short sentence of at most 12 words, starting with \(brief.agent), "
+                + "say what it has found or done and what it is doing now."
+        case .status:
+            ask = "The driver asked where things stand. Tell them."
+        }
+        return notes(brief) + "\n\n" + ask
+    }
+
+    static func decisionPrompt(said: String, brief: RelayCarBrief) -> String {
+        notes(brief) + "\n\nThe driver just said: \(said)\n\n"
+            + "If they are telling the agent to do something, change course, or take on new work, set "
+            + "forwardToAgent to true and reply with a few words saying what you'll pass on. If they are "
+            + "asking about the work so far, set forwardToAgent to false and answer from the notes."
+    }
+
+    /// The same call for the machine, answered in two plain lines. One quick
+    /// call can do that; a schema costs Claude Code a second round trip.
+    static func decisionLinesPrompt(said: String, brief: RelayCarBrief) -> String {
+        notes(brief) + "\n\nThe driver just said: \"\(said)\"\n\n"
+            + "Decide which it is:\n"
+            + "- An instruction for the agent: to do something, change course or take on more work. Pass it on.\n"
+            + "- A question about the work so far. Answer it from the notes alone.\n\n"
+            + "Reply in exactly two lines. Line 1: PASS or ANSWER. Line 2: what to say to the driver."
+    }
+
+    /// The machine's two lines as a decision: PASS or ANSWER, then the words.
+    /// Nil when the answer is not in that shape, and the next writer decides.
+    static func parseDecision(_ text: String) -> (forward: Bool, reply: String?)? {
+        func unlabelled(_ line: String) -> String {
+            line.replacingOccurrences(of: #"^\s*line\s*\d\s*[:.)-]\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        var lines = text.split(whereSeparator: \.isNewline)
+            .map { unlabelled(String($0)).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return nil }
+        let first = lines.removeFirst()
+        guard let verdict = first.range(of: #"^\W*(PASS|ANSWER)\b"#, options: [.regularExpression, .caseInsensitive]) else {
+            return nil
+        }
+        let forward = first[verdict].uppercased().contains("PASS")
+        // The words may follow on the same line: "PASS: Got it."
+        let sameLine = String(first[verdict.upperBound...])
+            .replacingOccurrences(of: #"^[\s*:.\-–—]+"#, with: "", options: .regularExpression)
+        let reply = tidy(([sameLine] + lines).filter { !$0.isEmpty }.joined(separator: " "))
+        // A question needs its answer; an instruction can go on with a "Got it".
+        if !forward, reply == nil { return nil }
+        return (forward, reply)
+    }
+
+    /// The machine answered that it cannot narrate at all (an older relayd
+    /// without the route, or Claude Code missing or signed out), as opposed to
+    /// missing one line.
+    static func machineCannotNarrate(_ error: Error) -> Bool {
+        guard case .httpFailure(let status, let message)? = error as? CodexClientError else { return false }
+        switch status {
+        case 404, 405, 501: return true
+        case 503: return message?.localizedCaseInsensitiveContains("Claude Code") == true
+        default: return false
+        }
+    }
+
+    static func notes(_ brief: RelayCarBrief) -> String {
+        var lines = ["Notes on the work:"]
+        if let asked = brief.asked { lines.append("The driver asked for: \(asked)") }
+        lines.append("Right now: \(stateWords(brief.kind)).")
+        if let elapsed = brief.elapsed, elapsed >= 1 { lines.append("Time so far: \(RelayStepClock.short(elapsed)).") }
+        if !brief.finished.isEmpty { lines.append("Recent steps, oldest first: \(brief.finished.joined(separator: "; ")).") }
+        if let now = brief.now { lines.append("Doing now: \(now).") }
+        if let plan = brief.plan { lines.append("Plan: \(plan).") }
+        if let request = brief.request { lines.append("It wants permission to: \(request)") }
+        if let reason = brief.reason { lines.append("Its reason: \(reason)") }
+        if let question = brief.question { lines.append("It asked the driver: \(question)") }
+        if let said = brief.said { lines.append("Its latest words: \(said)") }
+        if let reply = brief.reply { lines.append("Its final message: \(reply)") }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func stateWords(_ kind: RelayCarModeStatus.Kind) -> String {
+        switch kind {
+        case .ready: return "nothing is running"
+        case .sending: return "the request is on its way"
+        case .working: return "it is working"
+        case .needsApproval: return "it is paused, waiting for permission"
+        case .needsAnswer: return "it is paused, waiting for an answer"
+        case .done: return "it has finished"
+        case .failed: return "it failed"
+        case .stopped: return "it was stopped"
+        }
+    }
+
+    /// A model's line made sure to do its job: a request for permission ends
+    /// by asking for the answer, even when the model asked in a third
+    /// sentence that tidying cut.
+    static func completed(_ line: String, for moment: Moment) -> String {
+        guard moment == .needsApproval, !line.localizedCaseInsensitiveContains("approve") else { return line }
+        return line + " Approve or deny?"
+    }
+
+    /// A model's line made fit to say: no markup, no "From the notes," (the
+    /// driver never saw any), two sentences at most.
+    static func tidy(_ text: String) -> String? {
+        var words = text.replacingOccurrences(of: "\"", with: "")
+        words = words.replacingOccurrences(
+            of: #"^\s*(from|according to|based on) the notes\s*,?\s*"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        if let first = words.first, first.isLowercase {
+            words = first.uppercased() + words.dropFirst()
+        }
+        return RelayCarModeText.firstSentences(words, limit: 240).trimmedNonEmpty
+    }
+
+    /// The result of `work`, or nil if it fails or `seconds` pass first: a
+    /// slow model must never hold up the car.
+    static func race<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { try? await work() }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(seconds))
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
+    }
+}
+
+#if canImport(FoundationModels)
+/// The model's call on what the driver said.
+@available(iOS 26.0, *)
+@Generable
+struct RelayCarDecision {
+    @Guide(description: "True when the driver is telling the agent to do something, change course or take on new work. False when they are asking a question about the work so far.")
+    var forwardToAgent: Bool
+    @Guide(description: "What to say back to the driver: one or two short spoken sentences.")
+    var reply: String
+}
+
+/// Apple's on-device model, used for the narrator's sentences and calls.
+/// Nothing leaves the phone, and it costs nothing per update.
+@available(iOS 26.0, *)
+enum RelayCarOnDeviceVoice {
+    static var isAvailable: Bool { SystemLanguageModel.default.isAvailable }
+
+    static func say(_ prompt: String, agent: String) async throws -> String {
+        let session = LanguageModelSession(instructions: RelayCarNarration.instructions(agent: agent))
+        let options = GenerationOptions(temperature: 0.3, maximumResponseTokens: 90)
+        return try await session.respond(to: prompt, options: options).content
+    }
+
+    static func decide(_ prompt: String, agent: String) async throws -> (forward: Bool, reply: String) {
+        let session = LanguageModelSession(instructions: RelayCarNarration.instructions(agent: agent))
+        let options = GenerationOptions(temperature: 0.2, maximumResponseTokens: 120)
+        let decision = try await session.respond(to: prompt, generating: RelayCarDecision.self, options: options).content
+        return (decision.forwardToAgent, decision.reply)
+    }
+}
+#endif
+
+/// Speaks for the run and listens for the driver: the narrator's memory (what
+/// it last said) and its choice of writer.
+///
+/// Three writers, best first: Claude Haiku on the driver's own machine (any
+/// iPhone, the driver's own subscription), Apple's on-device model, then the
+/// fixed sentences. A writer that is slow or failing is passed over, so the
+/// car never waits on one.
+@MainActor
+final class RelayCarNarrator: ObservableObject {
+    /// The newest progress update, shown under the headline while it works.
+    @Published private(set) var progressLine: String?
+    /// How many steps the run had when that update was written. One more
+    /// and the update is history: on a live run, the screen saying "now
+    /// running the tests" under a headline that has moved on is worse than
+    /// saying nothing.
+    private(set) var progressSteps = 0
+    /// The last thing it said, so "say that again" works.
+    private(set) var lastLine: String?
+    /// Whether Apple's on-device model writes the words.
+    let usesModel: Bool
+
+    /// Asks the machine for words: the instructions and the notes in, the
+    /// text out (`CodexClient.narrate`).
+    typealias MachineWriter = @Sendable (_ instructions: String, _ prompt: String) async throws -> String
+    /// Set by car mode once it knows its machine.
+    var machine: MachineWriter?
+    /// The machine has said it cannot narrate (no route, no Claude Code, not
+    /// signed in): no point asking again this drive.
+    private var machineCannot = false
+    /// Failed or late calls in a row. Three, and the machine rests for two
+    /// minutes: a tunnel or a patch of no signal passes.
+    private var machineMisses = 0
+    private var machineRestsUntil = Date.distantPast
+    private var machineUsable: Bool { machine != nil && !machineCannot && Date() >= machineRestsUntil }
+
+    /// `onDeviceModel` decides for a test whether Apple's model is there,
+    /// whatever the phone running it has.
+    init(onDeviceModel: Bool? = nil) {
+        usesModel = onDeviceModel ?? Self.onDeviceModelIsAvailable
+        Logger(subsystem: "com.parikshit.pocvault", category: "car-mode")
+            .info("Car mode narrator uses the on-device model: \(self.usesModel, privacy: .public)")
+    }
+
+    private static var onDeviceModelIsAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            return RelayCarOnDeviceVoice.isAvailable
+        }
+        #endif
+        return false
+    }
+
+    /// A new run starts with nothing said about it.
+    func startRun() {
+        progressLine = nil
+        progressSteps = 0
+    }
+
+    func line(for moment: RelayCarNarration.Moment, brief: RelayCarBrief) async -> String {
+        let prompt = RelayCarNarration.prompt(for: moment, brief: brief)
+        var written = await machineText(prompt, agent: brief.agent).flatMap(RelayCarNarration.tidy)
+        if written == nil {
+            written = await modelLine(prompt, agent: brief.agent)
+        }
+        written = written.map { RelayCarNarration.completed($0, for: moment) }
+        let line = written ?? RelayCarNarration.plainLine(for: moment, brief: brief)
+        lastLine = line
+        // Only a model's own sentence takes the agent's place on screen; a
+        // rule's "is editing code" says less than the agent's words do.
+        if moment == .progress, let written {
+            progressSteps = brief.steps
+            progressLine = written
+        }
+        return line
+    }
+
+    /// What the driver's words are for, and what to say back.
+    func reply(to said: String, brief: RelayCarBrief) async -> RelayCarNarration.Reply {
+        if let action = RelayCarNarration.plainAction(for: said, brief: brief) {
+            return RelayCarNarration.Reply(action: action)
+        }
+        // Before anything has happened, whatever is said is the next task.
+        if brief.kind == .ready || brief.kind == .sending {
+            return RelayCarNarration.Reply(action: .forward)
+        }
+        var decision = await machineText(RelayCarNarration.decisionLinesPrompt(said: said, brief: brief), agent: brief.agent)
+            .flatMap(RelayCarNarration.parseDecision)
+        if decision == nil,
+           let onDevice = await modelDecision(RelayCarNarration.decisionPrompt(said: said, brief: brief), agent: brief.agent) {
+            decision = (onDevice.forward, onDevice.reply)
+        }
+        if let decision {
+            if !decision.forward, let words = decision.reply { lastLine = words }
+            return RelayCarNarration.Reply(action: decision.forward ? .forward : .answer, words: decision.reply)
+        }
+        if RelayCarNarration.isStatusQuestion(said) {
+            let words = RelayCarNarration.plainStatus(brief)
+            lastLine = words
+            return RelayCarNarration.Reply(action: .answer, words: words)
+        }
+        return RelayCarNarration.Reply(action: .forward)
+    }
+
+    /// The machine's words, or nil when it has none to give in time. Eight
+    /// seconds: a line any later is no longer news.
+    private func machineText(_ prompt: String, agent: String) async -> String? {
+        guard machineUsable, let machine else { return nil }
+        let instructions = RelayCarNarration.instructions(agent: agent)
+        let outcome = await RelayCarNarration.race(seconds: 8) { () async -> Result<String, Error> in
+            do {
+                return .success(try await machine(instructions, prompt))
+            } catch {
+                return .failure(error)
+            }
+        }
+        switch outcome {
+        case .success(let text)?:
+            machineMisses = 0
+            return text
+        case .failure(let error)?:
+            if RelayCarNarration.machineCannotNarrate(error) {
+                machineCannot = true
+                Logger(subsystem: "com.parikshit.pocvault", category: "car-mode")
+                    .info("The machine cannot narrate: \(error.localizedDescription, privacy: .public)")
+            } else {
+                machineMissed()
+            }
+            return nil
+        case nil:
+            machineMissed()
+            return nil
+        }
+    }
+
+    private func machineMissed() {
+        machineMisses += 1
+        guard machineMisses >= 3 else { return }
+        machineMisses = 0
+        machineRestsUntil = Date().addingTimeInterval(120)
+    }
+
+    /// Model calls that came back empty in a row. A model that keeps failing
+    /// (switched off, or its assets missing) is left alone for the drive.
+    private var misses = 0
+
+    private var modelUsable: Bool { usesModel && misses < 3 }
+
+    private func modelLine(_ prompt: String, agent: String) async -> String? {
+        guard modelUsable else { return nil }
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            let written = await RelayCarNarration.race(seconds: 6) {
+                try await RelayCarOnDeviceVoice.say(prompt, agent: agent)
+            }
+            misses = written == nil ? misses + 1 : 0
+            return written.flatMap(RelayCarNarration.tidy)
+        }
+        #endif
+        return nil
+    }
+
+    private func modelDecision(_ prompt: String, agent: String) async -> (forward: Bool, reply: String)? {
+        guard modelUsable else { return nil }
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            let decision = await RelayCarNarration.race(seconds: 6) {
+                try await RelayCarOnDeviceVoice.decide(prompt, agent: agent)
+            }
+            misses = decision == nil ? misses + 1 : 0
+            guard let decision, let reply = RelayCarNarration.tidy(decision.reply) else { return nil }
+            return (decision.forward, reply)
+        }
+        #endif
+        return nil
     }
 }
 
@@ -581,6 +1244,16 @@ struct RelayCarModeCoverModifier: ViewModifier {
 
 // MARK: - Screen
 
+/// Car mode, built on the grammar of the system's Now Playing and call
+/// screens, which a driver already reads without thinking.
+///
+/// A large tile is the state at a glance. Its glyph is what the agent is doing
+/// (a terminal, a pencil, a check), and it takes a colour only when the state
+/// needs the driver: amber to approve, green when it is done, red when it
+/// failed. Under it, one line says what is happening and a quieter line says
+/// more. A thin bar keeps time while it works. Three round controls sit where
+/// the thumb lands and keep their places: a second action on the left, the
+/// main one in the middle, Repeat on the right.
 struct RelayCarModeView: View {
     @ObservedObject var viewModel: RelayChatViewModel
     @ObservedObject var powerModel: RelayMachinePowerModel
@@ -590,8 +1263,7 @@ struct RelayCarModeView: View {
     /// could not, in words, or nil once it is on its way.
     let onSend: (String) -> String?
     let onStop: () -> Void
-    /// A new chat in another folder. Without it the folder tile only names
-    /// where this chat runs.
+    /// A new chat in another folder. Without it the folder cannot change here.
     let onStartChatInFolder: ((CodexWorkspace) -> Void)?
     /// A fresh conversation in this folder with the same agent.
     let onNewChat: () -> Void
@@ -602,6 +1274,7 @@ struct RelayCarModeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var listener = RelaySpeechTranscriber()
     @StateObject private var voice = RelayCarVoice()
+    @StateObject private var narrator = RelayCarNarrator()
     @AppStorage("relay.carMode.speaksUpdates") private var speaksUpdates = true
     @State private var notice: Notice?
     /// News that arrived while the user was talking; said once they finish.
@@ -611,10 +1284,18 @@ struct RelayCarModeView: View {
     /// Applied once the folder list has gone, so the chat underneath is not
     /// swapped while a sheet is still on its way down.
     @State private var pendingFolder: CodexWorkspace?
+    /// When the narrator last gave progress, and how many steps it covered.
+    @State private var progressSpokenAt = Date.distantPast
+    @State private var progressSpokenSteps = 0
+    /// The narrator is working out what the driver meant.
+    @State private var routing = false
 
     private struct Notice: Equatable {
+        let id = UUID()
         let text: String
         let isProblem: Bool
+        /// Overrides the usual tick or warning.
+        var symbol: String? = nil
     }
 
     private enum Picker: String, Identifiable {
@@ -624,9 +1305,59 @@ struct RelayCarModeView: View {
         var id: String { rawValue }
     }
 
-    private static let cardRadius: CGFloat = 30
-    private static let tileRadius: CGFloat = 22
-    private static let sideButtonSize: CGFloat = 60
+    private enum Metric {
+        static let margin: CGFloat = 24
+        static let bar: CGFloat = 44
+    }
+
+    /// What the screen shows for one state, worked out once per render.
+    private struct Face {
+        enum Tone { case neutral, warning, success, danger }
+
+        enum Glyph: Equatable {
+            /// The agent's own mark, while nothing is happening.
+            case mark
+            /// The microphone's levels, while the driver talks.
+            case levels
+            case symbol(String)
+            /// A step's symbol inside a turning ring.
+            case busy(String)
+        }
+
+        struct Progress {
+            /// Nil when there is no plan to measure against.
+            var fraction: Double?
+            var startedAt: Date?
+            var trailing: String?
+        }
+
+        var tone: Tone = .neutral
+        var glyph: Glyph
+        var title: String
+        var titleMuted = false
+        var titleIsCode = false
+        var subtitle: String?
+        var subtitleTinted = false
+        var progress: Progress?
+    }
+
+    /// One of the three round controls.
+    private struct Control {
+        enum Style { case plain, danger, primary, approve }
+
+        let id: String
+        let label: String
+        let symbol: String
+        var style: Style = .plain
+        var enabled = true
+        var hidden = false
+        var busy = false
+        /// The microphone's level, for a ring that breathes with the voice.
+        var level: Double = 0
+        /// Drawn instead of the symbol when set.
+        var mark: CodexProvider? = nil
+        let action: () -> Void
+    }
 
     private var status: RelayCarModeStatus {
         RelayCarModeStatus.make(
@@ -646,10 +1377,10 @@ struct RelayCarModeView: View {
         if let provider = viewModel.activeConversationJob?.provider {
             return RelayModelChoice.harnessTitle(for: provider)
         }
-        return viewModel.selectedChoice?.harnessTitle ?? "The agent"
+        return viewModel.selectedChoice?.harnessTitle ?? "the agent"
     }
 
-    /// What the agent tile can offer: inside a conversation, its own
+    /// What the agent picker can offer: inside a conversation, its own
     /// harness's models only, as in the composer's model sheet.
     private var sections: RelayModelPickerSections {
         viewModel.pickerSections.restricted(to: viewModel.currentSessionProvider)
@@ -657,26 +1388,52 @@ struct RelayCarModeView: View {
 
     var body: some View {
         let current = status
+        let face = face(for: current)
+        let provider = markProvider(for: current)
         GeometryReader { geometry in
-            let compact = geometry.size.height < 700
-            VStack(spacing: compact ? 12 : 16) {
-                header
-                contextTiles(compact: compact)
-                runCard(current, compact: compact)
-                if powerModel.isDown, !listener.isActive {
-                    machineRow
+            let size = geometry.size
+            let landscape = size.width > size.height
+            let compact = !landscape && size.height < 700
+            VStack(spacing: 0) {
+                topBar(provider: provider)
+                if landscape {
+                    let side = max(120, min(size.height - Metric.bar - 24, size.width * 0.4))
+                    HStack(alignment: .center, spacing: 32) {
+                        tile(face, provider: provider)
+                            .frame(width: side, height: side)
+                        VStack(alignment: .leading, spacing: 0) {
+                            // Short but wide: two lines of its words fit beside the tile.
+                            textBlock(face, compact: true, subtitleLines: 2)
+                            progressRow(face)
+                                .padding(.top, 12)
+                            controlsRow(current, compact: true)
+                                .padding(.top, 14)
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    tile(face, provider: provider)
+                        .padding(.top, compact ? 4 : 12)
+                    textBlock(face, compact: compact)
+                        .padding(.top, compact ? 18 : 28)
+                    progressRow(face)
+                        .padding(.top, compact ? 12 : 18)
+                    controlsRow(current, compact: compact)
+                        .padding(.top, compact ? 16 : 26)
                 }
-                if let notice {
-                    noticeLine(notice)
-                }
-                controls(current, compact: compact)
             }
-            .padding(.horizontal, RelaySpace.lg)
-            .padding(.top, RelaySpace.xs)
-            .padding(.bottom, RelaySpace.xs)
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            .padding(.horizontal, Metric.margin)
+            .padding(.bottom, compact ? 6 : 12)
+            .frame(width: size.width, height: size.height)
+            .overlay(alignment: .top) {
+                banners
+                    .padding(.top, Metric.bar + 6)
+                    .padding(.horizontal, Metric.margin)
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: current.kind)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: listener.isActive)
         }
-        .background(backdrop.ignoresSafeArea())
+        .background(theme.surface0.ignoresSafeArea())
         .preferredColorScheme(theme.colorScheme)
         .sheet(item: $picker, onDismiss: applyPendingFolder) { picker in
             switch picker {
@@ -703,6 +1460,9 @@ struct RelayCarModeView: View {
             // A dashboard-mounted phone must not lock mid-drive.
             UIApplication.shared.isIdleTimerDisabled = true
             voice.isMicrophoneLive = { [weak listener] in listener?.isActive ?? false }
+            narrator.machine = { [client] instructions, prompt in
+                try await client.narrate(instructions: instructions, prompt: prompt)
+            }
         }
         .onDisappear {
             listener.cancel()
@@ -730,772 +1490,695 @@ struct RelayCarModeView: View {
         }
     }
 
-    /// A faint glow under the talk button on dark themes, brighter while
-    /// listening. Light themes stay flat.
-    private var backdrop: some View {
-        ZStack {
-            theme.surface0
-            if theme.isDark {
-                RadialGradient(
-                    colors: [theme.accent.opacity(listener.isActive ? 0.16 : 0.06), .clear],
-                    center: .bottom,
-                    startRadius: 10,
-                    endRadius: 460
-                )
-                .animation(.easeOut(duration: 0.3), value: listener.isActive)
-            }
-        }
-    }
+    // MARK: Faces
 
-    // MARK: Header
-
-    private var header: some View {
-        HStack(spacing: RelaySpace.md) {
-            roundButton(systemImage: "xmark", tint: theme.foreground, action: exit)
-                .accessibilityLabel("Exit car mode")
-                .accessibilityIdentifier("relay-car-exit")
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 7) {
-                Image(systemName: "car.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                Text("Car mode")
-                    .font(RelayTheme.uiFont(16, weight: .semibold))
-            }
-            .foregroundStyle(theme.foreground)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-
-            Spacer(minLength: 0)
-
-            roundButton(
-                systemImage: speaksUpdates ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                tint: speaksUpdates ? theme.foreground : theme.foregroundMuted
-            ) {
-                speaksUpdates.toggle()
-                if !speaksUpdates { voice.stop() }
-            }
-            .accessibilityLabel("Read updates aloud")
-            .accessibilityValue(speaksUpdates ? "On" : "Off")
-            .accessibilityIdentifier("relay-car-voice")
-        }
-    }
-
-    private func roundButton(systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 48, height: 48)
-                .background(theme.surface1, in: Circle())
-                .overlay { Circle().strokeBorder(theme.border.opacity(0.8), lineWidth: 1) }
-                .contentShape(Circle())
-        }
-        .buttonStyle(RelayCarPressStyle())
-    }
-
-    // MARK: Agent and folder
-
-    /// What runs the next prompt, and where. Each tile names its choice in
-    /// two lines, so neither has to squeeze a long name onto one.
-    private func contextTiles(compact: Bool) -> some View {
-        HStack(spacing: RelaySpace.md) {
-            contextTile(
-                title: agentTitle,
-                subtitle: agentSubtitle,
-                compact: compact,
-                isEnabled: !sections.isEmpty && !listener.isActive,
-                action: { picker = .agent }
-            ) {
-                if let provider = viewModel.selectedChoice?.executionProvider {
-                    RelayComposerProviderMark(provider: provider, size: 22, color: theme.foreground)
-                } else {
-                    Image(systemName: "circle.dashed")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                }
-            }
-            .accessibilityLabel("Agent: \(agentTitle), \(agentSubtitle). Change")
-            .accessibilityIdentifier("relay-car-agent")
-
-            contextTile(
-                title: folderTitle,
-                subtitle: folderSubtitle,
-                compact: compact,
-                isEnabled: onStartChatInFolder != nil && !listener.isActive,
-                action: { picker = .folder }
-            ) {
-                if let project = viewModel.projectLabel?.trimmedNonEmpty {
-                    RelayProjectIcon(name: project, seed: viewModel.workspacePath ?? project, size: 26)
-                } else {
-                    Image(systemName: "folder")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                }
-            }
-            .accessibilityLabel("Folder: \(folderTitle). Change folder")
-            .accessibilityIdentifier("relay-car-folder")
-        }
-    }
-
-    private var agentTitle: String {
-        guard let choice = viewModel.selectedChoice else { return "Agent" }
-        return choice.mode == .chat ? choice.model.provider.displayName : choice.harnessTitle
-    }
-
-    private var agentSubtitle: String {
-        guard let choice = viewModel.selectedChoice else {
-            return sections.isEmpty ? "Loading…" : "Choose one"
-        }
-        if choice.mode == .chat { return "Chat · \(choice.shortModelLabel)" }
-        return choice.isProviderDefault ? "Default model" : choice.shortModelLabel
-    }
-
-    private var folderTitle: String {
-        viewModel.projectLabel?.trimmedNonEmpty ?? "No folder"
-    }
-
-    /// The last two parts of the path: enough to tell two checkouts apart.
-    private var folderSubtitle: String {
-        guard let path = viewModel.workspacePath?.trimmedNonEmpty else { return "Choose one" }
-        return path.split(separator: "/").suffix(2).joined(separator: "/")
-    }
-
-    private func contextTile<Icon: View>(
-        title: String,
-        subtitle: String,
-        compact: Bool,
-        isEnabled: Bool,
-        action: @escaping () -> Void,
-        @ViewBuilder icon: () -> Icon
-    ) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-                HStack(alignment: .center) {
-                    icon()
-                        .frame(width: 28, height: 28)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(subtitle)
-                        .font(RelayTheme.uiFont(14))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            .padding(compact ? 12 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(RelayCarSurface(radius: Self.tileRadius))
-            .contentShape(RoundedRectangle(cornerRadius: Self.tileRadius, style: .continuous))
-        }
-        .buttonStyle(RelayCarPressStyle())
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.5)
-    }
-
-    // MARK: Run card
-
-    /// The run as one card: who and what state at the top, then what it is
-    /// doing now, what it just did, and its latest words.
-    private func runCard(_ status: RelayCarModeStatus, compact: Bool) -> some View {
-        let tint = listener.isActive ? theme.accent : tint(for: status.kind)
-        let emphasized = !listener.isActive
-            && (status.kind == .needsApproval || status.kind == .needsAnswer || status.kind == .failed)
-        return VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-            cardHeader(status, tint: tint, compact: compact)
-            if listener.isActive {
-                listeningBody(compact: compact)
-            } else {
-                cardBody(status, compact: compact)
-            }
-        }
-        .padding(compact ? 16 : 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(RelayCarSurface(
-            radius: Self.cardRadius,
-            tint: emphasized ? tint : (listener.isActive ? theme.accent : nil)
-        ))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(listener.isActive ? "relay-car-transcript" : "relay-car-status")
-    }
-
-    private func cardHeader(_ status: RelayCarModeStatus, tint: Color, compact: Bool) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            RelayCarAgentAvatar(
-                provider: listener.isActive ? nil : (status.agent ?? viewModel.selectedChoice?.executionProvider),
-                symbol: listener.isActive ? "mic.fill" : nil,
-                ring: ring(for: status),
-                badge: listener.isActive ? nil : badge(for: status.kind),
-                tint: tint,
-                level: listener.level,
-                size: compact ? 48 : 56
-            )
-            VStack(alignment: .leading, spacing: 2) {
-                Text(listener.isActive ? (listener.phase == .finalizing ? "Finishing…" : "Listening") : status.headline)
-                    .font(RelayTheme.uiFont(compact ? 26 : 30, weight: .bold))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text(subtitle(for: status))
-                    .font(RelayTheme.uiFont(15, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            Spacer(minLength: 0)
-            clock(for: status, compact: compact)
-        }
-    }
-
-    @ViewBuilder
-    private func clock(for status: RelayCarModeStatus, compact: Bool) -> some View {
-        let font = Font.system(size: compact ? 17 : 19, weight: .semibold, design: .monospaced)
+    private func face(for status: RelayCarModeStatus) -> Face {
+        let agent = agentName(for: status)
         if listener.isActive {
-            Text(RelayStreamingTranscriber.durationLabel(listener.elapsed))
-                .font(font)
-                .monospacedDigit()
-                .foregroundStyle(theme.foregroundMuted)
-        } else if status.kind == .working, let startedAt = status.startedAt {
-            TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                Text(RelayStepClock.clock(context.date.timeIntervalSince(startedAt)))
-                    .font(font)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.foregroundMuted)
-            }
+            let heard = listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Face(
+                glyph: .levels,
+                title: heard.isEmpty ? "Listening…" : heard,
+                titleMuted: heard.isEmpty,
+                subtitle: listener.phase == .finalizing ? "Catching your last words…" : "Tap Send when you're done"
+            )
         }
-    }
-
-    @ViewBuilder
-    private func cardBody(_ status: RelayCarModeStatus, compact: Bool) -> some View {
         switch status.kind {
         case .ready:
-            Text("Tap the mic and tell \(agentName(for: status)) what to do.")
-                .font(primaryFont(compact))
-                .foregroundStyle(theme.foreground)
-                .lineLimit(4)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 0)
-            if !compact {
-                suggestions
-            }
+            return Face(glyph: .mark, title: "What should \(agent) do?", subtitle: "Tap Talk and say it")
         case .sending:
-            if let prompt = status.prompt {
-                Text("“\(prompt)”")
-                    .font(primaryFont(compact))
-                    .foregroundStyle(theme.foreground)
-                    .lineLimit(5)
-                    .minimumScaleFactor(0.7)
-            }
-            Spacer(minLength: 0)
+            return Face(
+                glyph: .symbol("arrow.up"),
+                title: status.prompt.map { "“\($0)”" } ?? "Sending…",
+                subtitle: "Sending to \(agent)"
+            )
         case .working:
-            workingBody(status, compact: compact)
+            return workingFace(status, agent: agent)
         case .needsApproval:
-            approvalBody(status, compact: compact)
+            guard status.approval != nil else {
+                return Face(
+                    tone: .warning,
+                    glyph: .symbol("hand.raised"),
+                    title: "Loading the request…",
+                    titleMuted: true,
+                    subtitle: "\(agent) needs your OK",
+                    subtitleTinted: true
+                )
+            }
+            // The command itself is the thing to approve; its reason comes
+            // from what the agent said just before asking.
+            let command = status.approval?.command == nil ? nil : status.progress
+            return Face(
+                tone: .warning,
+                glyph: .symbol("hand.raised"),
+                title: command ?? status.detail ?? "Approve this?",
+                titleIsCode: command != nil,
+                subtitle: status.message ?? "\(agent) needs your OK",
+                subtitleTinted: status.message == nil
+            )
         case .needsAnswer:
-            if let detail = status.detail {
-                Text(detail)
-                    .font(primaryFont(compact))
-                    .foregroundStyle(theme.foreground)
-                    .lineLimit(6)
-                    .minimumScaleFactor(0.6)
-            }
-            Spacer(minLength: 0)
-            footnote(status.progress, symbol: "iphone")
-        case .done, .failed, .stopped:
-            if let detail = status.detail {
-                Text(detail)
-                    .font(primaryFont(compact))
-                    .foregroundStyle(theme.foreground)
-                    .lineLimit(compact ? 5 : 8)
-                    .minimumScaleFactor(0.6)
-            } else if status.kind == .stopped {
-                Text("You stopped this run.")
-                    .font(primaryFont(compact))
-                    .foregroundStyle(theme.foregroundMuted)
-            }
-            Spacer(minLength: 0)
-            footnote(status.progress, symbol: "checklist")
+            return Face(
+                tone: .warning,
+                glyph: .symbol("questionmark"),
+                title: status.detail ?? "It has a question.",
+                subtitle: "Answer it on the chat screen",
+                subtitleTinted: true
+            )
+        case .done:
+            let lead = RelayCarModeText.lead(status.detail ?? "", minimum: 24, limit: 90).lead
+            return Face(
+                tone: .success,
+                glyph: .symbol("checkmark"),
+                title: lead ?? "Done.",
+                subtitle: took(status).map { "Done in \($0)" } ?? "Done",
+                subtitleTinted: true
+            )
+        case .failed:
+            let lead = RelayCarModeText.lead(status.detail ?? "", minimum: 24, limit: 90).lead
+            return Face(
+                tone: .danger,
+                glyph: .symbol("exclamationmark"),
+                title: lead ?? "It stopped with an error.",
+                subtitle: took(status).map { "\(status.headline) after \($0)" } ?? status.headline,
+                subtitleTinted: true
+            )
+        case .stopped:
+            return Face(glyph: .symbol("stop.fill"), title: "You stopped this run.", subtitle: "Tap Talk to start something new")
         }
     }
 
-    /// What the agent is on now leads, in the largest type; under it the last
-    /// few things it finished, newest first, then its latest words.
-    @ViewBuilder
-    private func workingBody(_ status: RelayCarModeStatus, compact: Bool) -> some View {
-        if let tasks = status.tasks {
-            tasksBar(tasks, compact: compact)
-        }
+    private func workingFace(_ status: RelayCarModeStatus, agent: String) -> Face {
+        var face: Face
         if let step = status.current {
-            stepRow(step, live: true, compact: compact)
-        } else if let detail = status.detail {
-            Text(detail)
-                .font(primaryFont(compact))
-                .foregroundStyle(theme.foreground)
-                .lineLimit(compact ? 4 : 6)
-                .minimumScaleFactor(0.6)
-        }
-        let recent = Array(status.recent.reversed().prefix(compact ? 2 : 3))
-        if !recent.isEmpty {
-            VStack(alignment: .leading, spacing: compact ? 7 : 9) {
-                ForEach(recent) { step in
-                    stepRow(step, live: false, compact: compact)
-                }
+            let title: String
+            if let detail = step.detail {
+                // "Editing pricing.ts"; a step already in words stands alone.
+                title = step.describes ? detail : "\(step.verb) \(detail)"
+            } else {
+                title = "\(step.verb)…"
             }
-        }
-        Spacer(minLength: 0)
-        if let message = status.message, !compact {
-            quote(message)
+            face = Face(glyph: .busy(step.symbol), title: title)
+        } else if status.headline.hasPrefix("Stopping") {
+            return Face(glyph: .symbol("stop.fill"), title: "Stopping…", titleMuted: true, subtitle: "\(agent) is wrapping up")
+        } else if status.headline == "Queued" {
+            face = Face(glyph: .busy("hourglass"), title: status.detail ?? "Waiting to start", subtitle: "Queued")
         } else {
-            footnote(status.progress, symbol: "checklist")
+            face = Face(glyph: .busy("ellipsis"), title: status.detail ?? "Thinking…")
         }
-    }
-
-    private func tasksBar(_ tasks: RelayCarModeStatus.Tasks, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("TASKS")
-                    .font(RelayTheme.uiFont(12, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(theme.foregroundMuted)
-                Spacer(minLength: 0)
-                Text("\(tasks.done) of \(tasks.total)")
-                    .font(RelayTheme.uiFont(14, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.foregroundMuted)
-            }
-            Capsule(style: .continuous)
-                .fill(theme.foreground.opacity(0.08))
-                .frame(height: 6)
-                .overlay(alignment: .leading) {
-                    GeometryReader { proxy in
-                        Capsule(style: .continuous)
-                            .fill(theme.accent)
-                            .frame(width: max(6, proxy.size.width * tasks.fraction))
-                    }
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: tasks.done)
-            if let current = tasks.current {
-                Text(current)
-                    .font(RelayTheme.uiFont(compact ? 16 : 17, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                    .lineLimit(2)
+        if face.subtitle == nil, let line = narrator.progressLine, narrator.progressSteps == status.steps {
+            // The narrator's own sentence, rather than the agent's raw words,
+            // for as long as the run is where the sentence says it is.
+            face.subtitle = line
+        }
+        if face.subtitle == nil {
+            let busy = viewModel.subagents.filter(\.isWorking).count
+            if busy > 0 {
+                face.subtitle = "\(busy) subagent\(busy == 1 ? "" : "s") working"
+            } else if let message = status.message {
+                face.subtitle = message
+            } else if let task = status.tasks?.current {
+                face.subtitle = task
+            } else {
+                face.subtitle = "\(agent) is working"
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Tasks, \(tasks.done) of \(tasks.total) done\(tasks.current.map { ". Now: \($0)" } ?? "")")
+        let steps = status.steps
+        face.progress = Face.Progress(
+            fraction: status.tasks.map(\.fraction),
+            startedAt: status.startedAt,
+            trailing: status.tasks.map { "\($0.done) of \($0.total) tasks" }
+                ?? (steps > 0 ? "\(steps) step\(steps == 1 ? "" : "s")" : nil)
+        )
+        return face
     }
 
-    private func stepRow(_ step: RelayCarModeStatus.Step, live: Bool, compact: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: live ? 12 : 10) {
-            Image(systemName: step.failed ? "xmark.circle" : step.symbol)
-                .font(.system(size: live ? 18 : 13, weight: .semibold))
-                .foregroundStyle(step.failed ? theme.statusDanger : (live ? theme.accent : theme.foregroundMuted))
-                .frame(width: live ? 24 : 18)
-            (Text(step.verb).fontWeight(.semibold) + Text(step.detail.map { " \($0)" } ?? ""))
-                .font(live ? primaryFont(compact) : RelayTheme.uiFont(compact ? 15 : 16))
-                .foregroundStyle(live ? theme.foreground : theme.foregroundMuted)
-                .lineLimit(live ? 3 : 1)
-                .minimumScaleFactor(live ? 0.7 : 0.9)
-        }
-        .accessibilityElement(children: .combine)
+    /// How long a finished turn took, when it took long enough to say.
+    private func took(_ status: RelayCarModeStatus) -> String? {
+        status.duration.flatMap { $0 >= 1 ? RelayStepClock.short($0) : nil }
     }
 
-    @ViewBuilder
-    private func approvalBody(_ status: RelayCarModeStatus, compact: Bool) -> some View {
-        if let detail = status.detail {
-            Text(detail)
-                .font(primaryFont(compact))
-                .foregroundStyle(theme.foreground)
-                .lineLimit(3)
-                .minimumScaleFactor(0.7)
-        }
-        if status.approval != nil, let command = status.progress {
-            Text(command)
-                .font(.system(size: compact ? 15 : 17, weight: .medium, design: .monospaced))
-                .foregroundStyle(theme.foreground)
-                .lineLimit(compact ? 2 : 4)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface0, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                }
-        }
-        Spacer(minLength: 0)
-        if let approval = status.approval {
-            approvalButtons(approval)
-        }
-    }
-
-    @ViewBuilder
-    private func listeningBody(compact: Bool) -> some View {
-        Text(listener.transcript.isEmpty ? "Say what you want \(agentName) to do." : listener.transcript)
-            .font(RelayTheme.uiFont(compact ? 24 : 28, weight: .medium))
-            .foregroundStyle(listener.transcript.isEmpty ? theme.foregroundMuted : theme.foreground)
-            .lineLimit(compact ? 5 : 7)
-            .minimumScaleFactor(0.5)
-        Spacer(minLength: 0)
-        levelBars
-    }
-
-    /// The last few seconds of loudness, newest on the right: proof the
-    /// microphone is hearing the driver.
-    private var levelBars: some View {
-        let samples = RelayComposerLogic.paddedLevels(listener.levels, count: 28)
-        let newest = max(1, samples.count - 1)
-        return HStack(alignment: .center, spacing: 4) {
-            ForEach(samples.indices, id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(theme.accent.opacity(0.3 + 0.7 * Double(index) / Double(newest)))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: max(4, 40 * samples[index]))
-            }
-        }
-        .frame(height: 40)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: samples)
-        .accessibilityHidden(true)
-    }
-
-    private func quote(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Capsule(style: .continuous)
-                .fill(theme.foreground.opacity(0.16))
-                .frame(width: 3)
-            Text(text)
-                .font(RelayTheme.uiFont(16))
-                .foregroundStyle(theme.foregroundMuted)
-                .lineLimit(3)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func footnote(_ text: String?, symbol: String) -> some View {
-        if let text {
-            Label {
-                Text(text)
-            } icon: {
-                Image(systemName: symbol)
-            }
-            .font(RelayTheme.uiFont(15, weight: .medium))
-            .foregroundStyle(theme.foregroundMuted)
-            .lineLimit(3)
-        }
-    }
-
-    /// Examples of what to say, for a chat with nothing in it yet. Read, not
-    /// tapped: a mis-tap must not send work to an agent.
-    private var suggestions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("TRY SAYING")
-                .font(RelayTheme.uiFont(12, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(theme.foregroundMuted)
-            ForEach(Self.examples, id: \.self) { example in
-                Text("“\(example)”")
-                    .font(RelayTheme.uiFont(17, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private static let examples = [
-        "Run the tests and fix what fails",
-        "What changed since yesterday?",
-        "Open a pull request for this work",
-    ]
-
-    private func primaryFont(_ compact: Bool) -> Font {
-        RelayTheme.uiFont(compact ? 21 : 24, weight: .medium)
+    private func markProvider(for status: RelayCarModeStatus) -> CodexProvider? {
+        status.agent
+            ?? viewModel.activeConversationJob?.provider
+            ?? viewModel.selectedChoice?.executionProvider
     }
 
     private func agentName(for status: RelayCarModeStatus) -> String {
         status.agent.map { RelayModelChoice.harnessTitle(for: $0) } ?? agentName
     }
 
-    private func subtitle(for status: RelayCarModeStatus) -> String {
-        let agent = agentName(for: status)
-        if listener.isActive { return "Speak to \(agent)" }
-        switch status.kind {
-        case .ready:
-            return speaksUpdates ? "Updates are read aloud" : "Updates are muted"
-        case .sending:
-            return "To \(agent)"
-        case .working:
-            let busy = viewModel.subagents.filter(\.isWorking).count
-            return busy > 0 ? "\(agent) · \(busy) subagent\(busy == 1 ? "" : "s")" : agent
-        case .needsApproval:
-            return "\(agent) is waiting on you"
-        case .needsAnswer:
-            return "\(agent) asked"
-        case .done:
-            return status.duration.map { "\(agent) · took \(RelayStepClock.short($0))" } ?? agent
-        case .failed:
-            return status.duration.map { "\(agent) · after \(RelayStepClock.short($0))" } ?? agent
-        case .stopped:
-            return agent
+    // MARK: Top bar
+
+    private func topBar(provider: CodexProvider?) -> some View {
+        HStack(spacing: 8) {
+            barButton("chevron.down", tint: theme.foreground, action: exit)
+                .accessibilityLabel("Exit car mode")
+                .accessibilityIdentifier("relay-car-exit")
+
+            sessionMenu(provider: provider)
+                .frame(maxWidth: .infinity)
+
+            barButton(
+                speaksUpdates ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                tint: speaksUpdates ? theme.foreground : theme.foregroundMuted
+            ) {
+                speaksUpdates.toggle()
+                if !speaksUpdates { voice.stop() }
+                show(speaksUpdates ? "Updates will be read aloud." : "Updates won't be read aloud.", isProblem: false)
+            }
+            .accessibilityLabel("Read updates aloud")
+            .accessibilityValue(speaksUpdates ? "On" : "Off")
+            .accessibilityIdentifier("relay-car-voice")
+        }
+        .frame(height: Metric.bar)
+    }
+
+    /// The agent and folder are the screen's title; tapping it changes either.
+    private func sessionMenu(provider: CodexProvider?) -> some View {
+        Menu {
+            Button {
+                picker = .agent
+            } label: {
+                Text("Agent")
+                Text(agentLine)
+                Image(systemName: "cpu")
+            }
+            .disabled(sections.isEmpty)
+
+            Button {
+                picker = .folder
+            } label: {
+                Text("Folder")
+                Text(folderTitle)
+                Image(systemName: "folder")
+            }
+            .disabled(onStartChatInFolder == nil)
+        } label: {
+            VStack(spacing: 2) {
+                HStack(spacing: 6) {
+                    if let provider {
+                        RelayProviderMark(provider: provider, size: 14, tint: theme.foreground)
+                    }
+                    Text(agentTitle)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(theme.foreground)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(theme.foregroundMuted)
+                }
+                Text(sessionSubtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.foregroundMuted)
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, minHeight: Metric.bar)
+            .contentShape(Rectangle())
+        }
+        .disabled(listener.isActive)
+        .accessibilityLabel("\(agentLine), in \(folderTitle). Change agent or folder")
+        .accessibilityIdentifier("relay-car-session")
+    }
+
+    private var agentTitle: String {
+        guard let choice = viewModel.selectedChoice else { return "Car mode" }
+        return choice.mode == .chat ? choice.model.provider.displayName : choice.harnessTitle
+    }
+
+    private var agentLine: String {
+        viewModel.selectedChoice?.chipLabel ?? (sections.isEmpty ? "Loading agents…" : "Choose an agent")
+    }
+
+    private var folderTitle: String {
+        viewModel.projectLabel?.trimmedNonEmpty ?? "No folder"
+    }
+
+    private var sessionSubtitle: String {
+        guard let choice = viewModel.selectedChoice else { return folderTitle }
+        let model = choice.mode == .chat
+            ? "Chat · \(choice.shortModelLabel)"
+            : (choice.isProviderDefault ? "Default model" : choice.shortModelLabel)
+        return "\(model) · \(folderTitle)"
+    }
+
+    private func barButton(_ systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Metric.bar, height: Metric.bar)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RelayCarPressStyle())
+    }
+
+    // MARK: Tile
+
+    private func tile(_ face: Face, provider: CodexProvider?) -> some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: side * 0.1, style: .continuous)
+                    .fill(tileFill(face.tone))
+                glyph(face, side: side, provider: provider)
+            }
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func glyph(_ face: Face, side: CGFloat, provider: CodexProvider?) -> some View {
+        let color = toneColor(face.tone)
+        switch face.glyph {
+        case .mark:
+            if let provider {
+                RelayProviderMark(provider: provider, size: side * 0.3, tint: color)
+            } else {
+                symbol("mic", side: side, color: color)
+            }
+        case .levels:
+            levels(side: side, color: color)
+        case .symbol(let name):
+            symbol(name, side: side, color: color)
+        case .busy(let name):
+            ZStack {
+                spinner(side: side, color: color)
+                if name == "ellipsis" {
+                    // Thinking: the dots take turns, like someone typing.
+                    Image(systemName: name)
+                        .font(.system(size: side * 0.15, weight: .medium))
+                        .foregroundStyle(color)
+                        .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                } else {
+                    Image(systemName: name)
+                        .font(.system(size: side * 0.15, weight: .medium))
+                        .foregroundStyle(color)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .smooth, value: name)
+                }
+            }
         }
     }
 
-    private func ring(for status: RelayCarModeStatus) -> RelayCarAgentAvatar.Ring {
-        if listener.isActive { return .listening }
-        switch status.kind {
-        case .sending, .working: return .spinning
-        case .needsApproval, .needsAnswer, .done, .failed: return .solid
-        case .ready, .stopped: return .none
+    private func symbol(_ name: String, side: CGFloat, color: Color) -> some View {
+        Image(systemName: name)
+            .font(.system(size: side * 0.27, weight: .medium))
+            .foregroundStyle(color)
+            .contentTransition(.symbolEffect(.replace))
+            .animation(reduceMotion ? nil : .smooth, value: name)
+    }
+
+    /// A short arc turning around a faint track: busy, at any distance.
+    private func spinner(side: CGFloat, color: Color) -> some View {
+        let width = max(3, side * 0.011)
+        return ZStack {
+            Circle()
+                .stroke(color.opacity(0.12), lineWidth: width)
+            TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+                let period = 1.4
+                let turn = context.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: period) / period
+                Circle()
+                    .trim(from: 0, to: 0.22)
+                    .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                    .rotationEffect(.degrees(turn * 360 - 90))
+            }
+        }
+        .frame(width: side * 0.5, height: side * 0.5)
+    }
+
+    /// The last few seconds of loudness, newest on the right: proof the
+    /// microphone is hearing the driver.
+    private func levels(side: CGFloat, color: Color) -> some View {
+        let samples = RelayComposerLogic.paddedLevels(listener.levels, count: 24)
+        let bar = side * 0.02
+        return HStack(alignment: .center, spacing: side * 0.014) {
+            ForEach(samples.indices, id: \.self) { index in
+                Capsule(style: .continuous)
+                    .fill(color)
+                    .frame(width: bar, height: max(bar, side * 0.44 * samples[index]))
+            }
+        }
+        .frame(height: side * 0.44)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: samples)
+    }
+
+    private func tileFill(_ tone: Face.Tone) -> Color {
+        switch tone {
+        case .neutral: return theme.foreground.opacity(theme.isDark ? 0.07 : 0.045)
+        case .warning: return theme.statusWarning.opacity(theme.isDark ? 0.18 : 0.14)
+        case .success: return theme.statusSuccess.opacity(theme.isDark ? 0.18 : 0.14)
+        case .danger: return theme.statusDanger.opacity(theme.isDark ? 0.18 : 0.12)
         }
     }
 
-    private func badge(for kind: RelayCarModeStatus.Kind) -> String? {
-        switch kind {
-        case .done: return "checkmark"
-        case .failed: return "exclamationmark"
-        case .needsApproval: return "hand.raised.fill"
-        case .needsAnswer: return "questionmark"
-        case .stopped: return "stop.fill"
-        case .ready, .sending, .working: return nil
+    private func toneColor(_ tone: Face.Tone) -> Color {
+        switch tone {
+        case .neutral: return theme.foreground
+        case .warning: return theme.statusWarning
+        case .success: return theme.statusSuccess
+        case .danger: return theme.statusDanger
         }
     }
 
-    /// Colour only where it means something: waiting on the driver, failed,
-    /// finished. Everything else reads in the plain foreground.
-    private func tint(for kind: RelayCarModeStatus.Kind) -> Color {
-        switch kind {
-        case .needsApproval, .needsAnswer: return theme.statusWarning
-        case .failed: return theme.statusDanger
-        case .done: return theme.statusSuccess
-        case .stopped: return theme.foregroundMuted
-        case .ready, .sending, .working: return theme.foreground
+    // MARK: Words
+
+    /// A title and one quieter line, in boxes of fixed height so the tile
+    /// above them never shifts while the agent's words come in.
+    private func textBlock(_ face: Face, compact: Bool, subtitleLines: Int? = nil) -> some View {
+        let titleSize: CGFloat = compact ? 21 : 24
+        let titleLines = compact ? 2 : 3
+        let subtitleLines = subtitleLines ?? (compact ? 1 : 2)
+        return ZStack(alignment: .topLeading) {
+            // The most the words can take, so the space never changes.
+            VStack(alignment: .leading, spacing: 6) {
+                reserve(lines: titleLines, font: .system(size: titleSize, weight: .semibold))
+                reserve(lines: subtitleLines, font: .system(size: 17))
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(face.title)
+                    .font(face.titleIsCode
+                          ? .system(size: titleSize - 2, weight: .semibold, design: .monospaced)
+                          : .system(size: titleSize, weight: .semibold))
+                    .tracking(face.titleIsCode ? 0 : -0.3)
+                    .foregroundStyle(face.titleMuted ? theme.foregroundMuted : theme.foreground)
+                    .lineLimit(titleLines)
+                    .minimumScaleFactor(0.85)
+                if let subtitle = face.subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 17, weight: face.subtitleTinted ? .semibold : .regular))
+                        .foregroundStyle(face.subtitleTinted ? toneColor(face.tone) : theme.foregroundMuted)
+                        .lineLimit(subtitleLines)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(listener.isActive ? "relay-car-transcript" : "relay-car-status")
+    }
+
+    /// Room for a number of lines of a font, held whatever the text is.
+    private func reserve(lines: Int, font: Font) -> some View {
+        Text(Array(repeating: "A", count: lines).joined(separator: "\n"))
+            .font(font)
+            .hidden()
+            .accessibilityHidden(true)
+    }
+
+    // MARK: Progress
+
+    private func progressRow(_ face: Face) -> some View {
+        let progress = face.progress
+        return VStack(spacing: 8) {
+            progressTrack(progress)
+            HStack(spacing: 8) {
+                if let start = progress?.startedAt {
+                    TimelineView(.periodic(from: start, by: 1)) { context in
+                        Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
+                            .contentTransition(.numericText())
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(progress?.trailing ?? " ")
+            }
+            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .foregroundStyle(theme.foregroundMuted)
+            .frame(height: 16)
+        }
+        .opacity(progress == nil ? 0 : 1)
+        .accessibilityHidden(progress == nil)
+    }
+
+    /// The plan's share done when there is a plan; otherwise a short sweep,
+    /// which says "still going" without inventing a percentage.
+    private func progressTrack(_ progress: Face.Progress?) -> some View {
+        let track = theme.foreground.opacity(theme.isDark ? 0.14 : 0.1)
+        return GeometryReader { proxy in
+            let width = proxy.size.width
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(track)
+                if let fraction = progress?.fraction {
+                    Capsule(style: .continuous)
+                        .fill(theme.foreground)
+                        .frame(width: max(5, width * fraction))
+                } else if progress != nil {
+                    TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+                        let period = 1.8
+                        let phase = context.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: period) / period
+                        let segment = width * 0.28
+                        Capsule(style: .continuous)
+                            .fill(theme.foreground.opacity(0.75))
+                            .frame(width: segment)
+                            .offset(x: (width + segment) * phase - segment)
+                    }
+                    .clipShape(Capsule(style: .continuous))
+                }
+            }
+        }
+        .frame(height: 5)
     }
 
     // MARK: Controls
 
-    private var machineRow: some View {
-        HStack(spacing: RelaySpace.md) {
-            Label {
-                Text(RelayComposerMachineState(status: powerModel.status, machineName: machineName, onStart: {}).message)
-            } icon: {
-                Image(systemName: "power")
-            }
-            .font(RelayTheme.uiFont(16, weight: .medium))
-            .foregroundStyle(theme.statusWarning)
-            .lineLimit(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if powerModel.status == .off {
-                pill("Start", systemImage: "power", foreground: theme.foreground, width: 116) {
-                    Task { await powerModel.start() }
-                }
-                .accessibilityIdentifier("relay-car-start-machine")
-            }
-        }
-        .padding(.horizontal, RelaySpace.xs)
-    }
-
-    private func noticeLine(_ notice: Notice) -> some View {
-        Label {
-            Text(notice.text)
-        } icon: {
-            Image(systemName: notice.isProblem ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-        }
-        .font(RelayTheme.uiFont(16, weight: .medium))
-        .foregroundStyle(notice.isProblem ? theme.statusWarning : theme.foregroundMuted)
-        .lineLimit(2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, RelaySpace.xs)
-        .accessibilityIdentifier("relay-car-notice")
-    }
-
-    private func approvalButtons(_ approval: CodexApproval) -> some View {
-        HStack(spacing: RelaySpace.md) {
-            if approval.availableDecisions.contains(CodexApprovalDecision.decline.rawValue) {
-                pill("Deny", systemImage: "hand.raised.fill", foreground: theme.foreground, fill: theme.surface0, bordered: true) {
-                    decide(approval, .decline)
-                }
-                .accessibilityIdentifier("relay-car-deny")
-            }
-            if approval.availableDecisions.contains(CodexApprovalDecision.accept.rawValue) {
-                pill("Approve", systemImage: "checkmark", foreground: theme.accentForeground, fill: theme.accent) {
-                    decide(approval, .accept)
-                }
-                .accessibilityIdentifier("relay-car-approve")
-            }
+    private func controlsRow(_ status: RelayCarModeStatus, compact: Bool) -> some View {
+        let set = controls(for: status)
+        let side: CGFloat = compact ? 58 : 66
+        let main: CGFloat = compact ? 72 : 82
+        return HStack(alignment: .top, spacing: 0) {
+            controlView(set.left, size: side, slot: main)
+            controlView(set.center, size: main, slot: main)
+            controlView(set.right, size: side, slot: main)
         }
     }
 
-    /// Talk in the middle, the one other thing that matters right now on
-    /// either side, laid out like a player's controls.
-    private func controls(_ status: RelayCarModeStatus, compact: Bool) -> some View {
-        HStack(alignment: .carControl, spacing: 0) {
-            leftControl
-                .frame(maxWidth: .infinity)
-            talkButton(size: compact ? 96 : 116)
-            rightControl(status)
-                .frame(maxWidth: .infinity)
+    /// Left, middle, right. The middle one is the thing to do now.
+    private func controls(for status: RelayCarModeStatus) -> (left: Control, center: Control, right: Control) {
+        let repeatControl = Control(
+            id: "relay-car-repeat",
+            label: "Repeat",
+            symbol: "arrow.counterclockwise",
+            enabled: status.kind != .ready
+        ) {
+            let brief = brief(for: status)
+            Task {
+                let line = await narrator.line(for: .status, brief: brief)
+                voice.speak(line, interrupting: true)
+            }
         }
-    }
 
-    @ViewBuilder
-    private var leftControl: some View {
         if listener.isActive {
-            sideButton("Cancel", systemImage: "xmark", tint: theme.foreground) {
-                listener.cancel()
-                show("Cancelled. Nothing was sent.", isProblem: false)
-            }
-            .accessibilityIdentifier("relay-car-cancel")
-        } else if isRunning {
-            sideButton("Stop", systemImage: "stop.fill", tint: theme.statusDanger) {
-                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                voice.stop()
-                onStop()
-                show("Stopping \(agentName).", isProblem: false)
-            }
-            .accessibilityIdentifier("relay-car-stop")
-        } else if !viewModel.messages.isEmpty {
-            sideButton("New chat", systemImage: "square.and.pencil", tint: theme.foreground) {
-                voice.stop()
-                onNewChat()
-                show("New chat with \(agentName). Tap the mic to start.", isProblem: false)
-            }
-            .accessibilityIdentifier("relay-car-new-chat")
-        } else {
-            sidePlaceholder
+            let finishing = listener.phase == .finalizing
+            return (
+                Control(id: "relay-car-cancel", label: "Cancel", symbol: "xmark") {
+                    listener.cancel()
+                    show("Cancelled. Nothing was sent.", isProblem: false)
+                },
+                Control(
+                    id: "relay-car-talk",
+                    label: "Send",
+                    symbol: "arrow.up",
+                    style: .primary,
+                    enabled: !finishing,
+                    busy: finishing,
+                    level: listener.levels.last ?? 0,
+                    action: talkTapped
+                ),
+                Control(id: "relay-car-repeat", label: "Repeat", symbol: "arrow.counterclockwise", hidden: true) {}
+            )
         }
-    }
 
-    @ViewBuilder
-    private func rightControl(_ status: RelayCarModeStatus) -> some View {
-        if listener.isActive || status.kind == .ready {
-            sidePlaceholder
-        } else {
-            sideButton("Repeat", systemImage: "speaker.wave.2.fill", tint: theme.foreground) {
-                voice.speak(status.spoken(agent: agentName(for: status)), interrupting: true)
-            }
-            .accessibilityLabel("Read the latest update aloud")
-            .accessibilityIdentifier("relay-car-repeat")
+        let talk = Control(
+            id: "relay-car-talk",
+            label: routing ? "One moment" : "Talk",
+            symbol: "mic.fill",
+            style: .primary,
+            enabled: !routing,
+            busy: routing,
+            action: talkTapped
+        )
+
+        if status.kind == .needsApproval, let approval = status.approval {
+            let canDeny = approval.availableDecisions.contains(CodexApprovalDecision.decline.rawValue)
+            let canApprove = approval.availableDecisions.contains(CodexApprovalDecision.accept.rawValue)
+            return (
+                Control(id: "relay-car-deny", label: "Deny", symbol: "xmark", style: .danger, enabled: canDeny) {
+                    decide(approval, .decline)
+                },
+                Control(id: "relay-car-approve", label: "Approve", symbol: "checkmark", style: .approve, enabled: canApprove) {
+                    decide(approval, .accept)
+                },
+                repeatControl
+            )
         }
-    }
 
-    private var sidePlaceholder: some View {
-        Color.clear
-            .frame(width: Self.sideButtonSize, height: Self.sideButtonSize)
-            .alignmentGuide(.carControl) { $0[VerticalAlignment.center] }
-            .accessibilityHidden(true)
-    }
-
-    private func sideButton(
-        _ title: String,
-        systemImage: String,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: Self.sideButtonSize, height: Self.sideButtonSize)
-                    .modifier(RelayCarSurface(radius: Self.sideButtonSize / 2))
-                    .alignmentGuide(.carControl) { $0[VerticalAlignment.center] }
-                Text(title)
-                    .font(RelayTheme.uiFont(13, weight: .semibold))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .contentShape(Rectangle())
+        if isRunning {
+            return (
+                Control(id: "relay-car-stop", label: "Stop", symbol: "stop.fill", style: .danger, action: stopRun),
+                talk,
+                repeatControl
+            )
         }
-        .buttonStyle(RelayCarPressStyle())
-        .accessibilityLabel(title)
+
+        if viewModel.messages.isEmpty {
+            // Nothing has happened yet: the choices worth making first.
+            return (
+                Control(
+                    id: "relay-car-agent",
+                    label: "Agent",
+                    symbol: "cpu",
+                    enabled: !sections.isEmpty,
+                    mark: markProvider(for: status)
+                ) {
+                    picker = .agent
+                },
+                talk,
+                Control(id: "relay-car-folder", label: "Folder", symbol: "folder", enabled: onStartChatInFolder != nil) {
+                    picker = .folder
+                }
+            )
+        }
+
+        return (
+            Control(id: "relay-car-new-chat", label: "New chat", symbol: "square.and.pencil", action: startNewChat),
+            talk,
+            repeatControl
+        )
     }
 
-    private func talkButton(size: CGFloat) -> some View {
-        let listening = listener.phase == .listening
-        let finalizing = listener.phase == .finalizing
-        let halo = size + 28
-        return Button(action: talkTapped) {
-            VStack(spacing: 8) {
+    private func controlView(_ control: Control, size: CGFloat, slot: CGFloat) -> some View {
+        Button(action: control.action) {
+            VStack(spacing: 10) {
                 ZStack {
-                    // The halo breathes with the voice while listening, so the
-                    // driver can see they are heard without reading anything.
+                    if control.style == .primary, control.level > 0.02 {
+                        // The ring breathes with the voice while it listens.
+                        Circle()
+                            .stroke(theme.foreground.opacity(0.3), lineWidth: 2)
+                            .frame(width: size, height: size)
+                            .scaleEffect(1 + 0.3 * min(1, control.level))
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: control.level)
+                    }
                     Circle()
-                        .fill(theme.accent.opacity(listening ? 0.22 : 0.10))
-                        .frame(width: halo, height: halo)
-                        .scaleEffect(listening && !reduceMotion ? 1 + 0.14 * listener.level : 1)
-                        .animation(.easeOut(duration: 0.12), value: listener.level)
-                    Circle()
-                        .fill(theme.accent)
+                        .fill(circleFill(control.style))
                         .frame(width: size, height: size)
-                        .shadow(color: Color.black.opacity(theme.isDark ? 0.4 : 0.16), radius: 16, y: 8)
-                    if finalizing {
+                    if control.busy {
                         ProgressView()
-                            .controlSize(.large)
-                            .tint(theme.accentForeground)
+                            .tint(glyphColor(control.style))
+                    } else if let mark = control.mark {
+                        RelayProviderMark(provider: mark, size: size * 0.38, tint: glyphColor(control.style))
                     } else {
-                        Image(systemName: listening ? "arrow.up" : "mic.fill")
-                            .font(.system(size: size * 0.34, weight: .semibold))
-                            .foregroundStyle(theme.accentForeground)
+                        Image(systemName: control.symbol)
+                            .font(.system(size: size * 0.33, weight: .semibold))
+                            .foregroundStyle(glyphColor(control.style))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: halo, height: halo)
-                .alignmentGuide(.carControl) { $0[VerticalAlignment.center] }
-
-                Text(listening ? "Tap to send" : finalizing ? "Finishing…" : "Tap to talk")
-                    .font(RelayTheme.uiFont(14, weight: .semibold))
+                .frame(height: slot)
+                Text(control.label)
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(theme.foregroundMuted)
-                    .accessibilityHidden(true)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(RelayCarPressStyle())
-        .disabled(finalizing)
-        .accessibilityLabel(listening ? "Send what you said" : "Talk to \(agentName)")
-        .accessibilityIdentifier("relay-car-talk")
+        .disabled(!control.enabled || control.hidden)
+        .opacity(control.hidden ? 0 : (control.enabled ? 1 : 0.35))
+        .accessibilityHidden(control.hidden)
+        .accessibilityLabel(control.label)
+        .accessibilityIdentifier(control.id)
     }
 
-    private func pill(
-        _ title: String,
-        systemImage: String,
-        foreground: Color,
-        fill: Color? = nil,
-        bordered: Bool = false,
-        width: CGFloat? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: RelaySpace.sm) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 17, weight: .bold))
-                Text(title)
-                    .font(RelayTheme.uiFont(18, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(foreground)
-            .frame(maxWidth: width ?? .infinity, minHeight: 56)
-            .frame(width: width)
-            .background(fill ?? theme.surface2, in: Capsule())
-            .overlay { if bordered { Capsule().strokeBorder(theme.border, lineWidth: 1) } }
-            .contentShape(Capsule())
+    private func circleFill(_ style: Control.Style) -> Color {
+        switch style {
+        case .plain: return theme.foreground.opacity(theme.isDark ? 0.1 : 0.06)
+        case .danger: return theme.statusDanger.opacity(theme.isDark ? 0.18 : 0.12)
+        case .primary: return theme.foreground
+        case .approve: return theme.statusSuccess
         }
-        .buttonStyle(RelayCarPressStyle())
+    }
+
+    private func glyphColor(_ style: Control.Style) -> Color {
+        switch style {
+        case .plain: return theme.foreground
+        case .danger: return theme.statusDanger
+        case .primary: return theme.surface0
+        case .approve: return theme.isDark ? theme.surface0 : .white
+        }
+    }
+
+    // MARK: Banners
+
+    /// Short news below the top bar: a machine that is off, or what just
+    /// happened. Problems stay longer than confirmations.
+    private var banners: some View {
+        VStack(spacing: 8) {
+            if powerModel.isDown, !listener.isActive {
+                machineBanner
+            }
+            if let notice {
+                noticeBanner(notice)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: notice)
+        .task(id: notice?.id) {
+            guard let shown = notice else { return }
+            // An answer stays while it is being read out.
+            try? await Task.sleep(for: .seconds(shown.isProblem ? 6 : (shown.symbol == nil ? 3 : 8)))
+            if notice?.id == shown.id { notice = nil }
+        }
+    }
+
+    private var machineBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "power")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.statusWarning)
+            Text(RelayComposerMachineState(status: powerModel.status, machineName: machineName, onStart: {}).message)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(2)
+            if powerModel.status == .off {
+                Button("Start") {
+                    Task { await powerModel.start() }
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(theme.foreground)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .background(theme.foreground.opacity(theme.isDark ? 0.12 : 0.08), in: Capsule(style: .continuous))
+                .accessibilityIdentifier("relay-car-start-machine")
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, powerModel.status == .off ? 8 : 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func noticeBanner(_ notice: Notice) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: notice.symbol ?? (notice.isProblem ? "exclamationmark.circle.fill" : "checkmark.circle.fill"))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(notice.isProblem ? theme.statusWarning : theme.foregroundMuted)
+            Text(notice.text)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.1), radius: 18, y: 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("relay-car-notice")
     }
 
     // MARK: Actions
@@ -1527,18 +2210,80 @@ struct RelayCarModeView: View {
         }
     }
 
+    /// What the driver said goes to the narrator first: it answers
+    /// questions itself, takes yes, no and stop as commands, and passes the
+    /// rest to the agent.
     private func send(_ said: String) {
         let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else {
-            show("I didn't catch that. Tap and try again.", isProblem: true, speak: true)
+            show("I didn't catch that. Tap Talk and try again.", isProblem: true, speak: true)
             return
         }
-        if let problem = onSend(words) {
+        let brief = brief(for: status)
+        routing = true
+        Task {
+            let reply = await narrator.reply(to: words, brief: brief)
+            routing = false
+            act(on: reply, said: words)
+        }
+    }
+
+    private func act(on reply: RelayCarNarration.Reply, said: String) {
+        let current = status
+        switch reply.action {
+        case .approve, .deny:
+            if let approval = current.approval {
+                decide(approval, reply.action == .approve ? .accept : .decline)
+                say(reply.action == .approve ? "Approved." : "Denied.")
+            } else {
+                forward(said, confirmation: nil)
+            }
+        case .stop:
+            if isRunning {
+                stopRun()
+            } else {
+                say("Nothing is running.")
+            }
+        case .newChat:
+            startNewChat()
+        case .sayAgain:
+            say(narrator.lastLine ?? RelayCarNarration.plainStatus(brief(for: current)))
+        case .nevermind:
+            say("Okay.")
+        case .answer:
+            let words = reply.words ?? RelayCarNarration.plainStatus(brief(for: current))
+            notice = Notice(text: words, isProblem: false, symbol: "bubble.left.fill")
+            say(words)
+        case .forward:
+            forward(said, confirmation: reply.words)
+        }
+    }
+
+    private func forward(_ said: String, confirmation: String?) {
+        if let problem = onSend(said) {
             show(problem, isProblem: true, speak: true)
             return
         }
-        show("Sent: “\(RelayCarModeText.excerpt(words, limit: 90))”", isProblem: false)
-        if speaksUpdates { voice.speak("Sent.") }
+        say(confirmation ?? "Got it.")
+    }
+
+    /// Talking back to the driver. Replies are spoken even with updates
+    /// muted: the driver asked.
+    private func say(_ words: String) {
+        voice.speak(words, interrupting: true)
+    }
+
+    private func stopRun() {
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        voice.stop()
+        onStop()
+        show("Stopping \(agentName).", isProblem: false)
+    }
+
+    private func startNewChat() {
+        voice.stop()
+        onNewChat()
+        show("New chat with \(agentName).", isProblem: false)
     }
 
     private func decide(_ approval: CodexApproval, _ decision: CodexApprovalDecision) {
@@ -1559,16 +2304,79 @@ struct RelayCarModeView: View {
         if previous.kind != current.kind, notice?.isProblem == false {
             notice = nil
         }
-        guard let line = RelayCarModeStatus.announcement(
-            from: previous,
-            to: current,
-            agent: agentName(for: current)
-        ), speaksUpdates else { return }
-        if listener.isActive {
-            heldAnnouncement = line
-        } else {
-            voice.speak(line)
+        let resumed = previous.kind == .working || previous.kind == .needsApproval || previous.kind == .needsAnswer
+        if current.kind == .sending || (current.kind == .working && !resumed) {
+            // A new run: its updates start from nothing.
+            narrator.startRun()
+            progressSpokenAt = Date()
+            progressSpokenSteps = 0
         }
+        if let moment = RelayCarNarration.moment(from: previous, to: current) {
+            feel(moment)
+            narrate(moment, status: current)
+        } else if current.kind == .working,
+                  current.steps > progressSpokenSteps,
+                  Date().timeIntervalSince(progressSpokenAt) >= 40 {
+            // A long run gets a sentence of news now and then, never a
+            // running commentary.
+            progressSpokenAt = Date()
+            progressSpokenSteps = current.steps
+            narrate(.progress, status: current)
+        }
+    }
+
+    /// News is felt as well as heard: the same taps the system uses.
+    private func feel(_ moment: RelayCarNarration.Moment) {
+        let haptics = UINotificationFeedbackGenerator()
+        switch moment {
+        case .done: haptics.notificationOccurred(.success)
+        case .needsApproval, .needsAnswer: haptics.notificationOccurred(.warning)
+        case .failed: haptics.notificationOccurred(.error)
+        case .progress, .status: break
+        }
+    }
+
+    private func narrate(_ moment: RelayCarNarration.Moment, status: RelayCarModeStatus) {
+        let brief = brief(for: status)
+        Task {
+            let line = await narrator.line(for: moment, brief: brief)
+            guard speaksUpdates else { return }
+            if listener.isActive {
+                heldAnnouncement = line
+            } else {
+                voice.speak(line)
+            }
+        }
+    }
+
+    /// The run in facts, for the narrator.
+    private func brief(for status: RelayCarModeStatus) -> RelayCarBrief {
+        var brief = RelayCarBrief(agent: agentName(for: status), kind: status.kind)
+        brief.asked = viewModel.messages.last(where: { $0.role == .user })
+            .flatMap { RelayCarModeText.excerpt($0.text, limit: 240).trimmedNonEmpty }
+        if let step = status.current {
+            brief.now = step.detail.map { step.describes ? $0 : "\(step.verb) \($0)" } ?? step.verb
+            brief.nowSpoken = RelayCarNarration.spokenActivity(step)
+        }
+        brief.finished = status.recent.map { step in
+            let line = step.detail.map { step.describes ? $0 : "\(step.verb) \($0)" } ?? step.verb
+            return step.failed ? "\(line) (failed)" : line
+        }
+        brief.said = status.message ?? (status.kind == .working && status.current == nil ? status.detail : nil)
+        brief.plan = status.tasks.map { tasks in
+            "\(tasks.done) of \(tasks.total) planned tasks done" + (tasks.current.map { "; now \($0)" } ?? "")
+        }
+        if let approval = status.approval, status.kind == .needsApproval {
+            brief.request = approval.command.map { "run \(RelayCarModeText.excerpt($0, limit: 160))" } ?? approval.title
+            brief.reason = status.message
+        }
+        if status.kind == .needsAnswer {
+            brief.question = status.detail
+        }
+        brief.reply = status.reply
+        brief.elapsed = status.duration ?? status.startedAt.map { Date().timeIntervalSince($0) }
+        brief.steps = status.steps
+        return brief
     }
 
     private func show(_ text: String, isProblem: Bool, speak: Bool = false) {
@@ -1583,150 +2391,14 @@ struct RelayCarModeView: View {
     }
 }
 
-// MARK: - Pieces
-
-/// The agent's mark in a ring that says what it is doing: turning while it
-/// works, closed in the state's colour when it stops, breathing with the
-/// voice while the driver talks.
-struct RelayCarAgentAvatar: View {
-    enum Ring: Equatable {
-        case none
-        case spinning
-        case solid
-        case listening
-    }
-
-    let provider: CodexProvider?
-    /// Drawn in place of the provider's mark.
-    var symbol: String? = nil
-    let ring: Ring
-    /// A small mark on the ring for a finished state.
-    var badge: String? = nil
-    let tint: Color
-    var level: Double = 0
-    var size: CGFloat = 56
-
-    @Environment(\.relayTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var lineWidth: CGFloat { max(2.5, size * 0.05) }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(theme.surface2)
-                .padding(lineWidth + 2)
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.34, weight: .semibold))
-                    .foregroundStyle(tint)
-            } else if let provider {
-                RelayComposerProviderMark(provider: provider, size: size * 0.4, color: theme.foreground)
-            } else {
-                Image(systemName: "circle.dashed")
-                    .font(.system(size: size * 0.32, weight: .semibold))
-                    .foregroundStyle(theme.foregroundMuted)
-            }
-            ringView
-        }
-        .frame(width: size, height: size)
-        .overlay(alignment: .bottomTrailing) {
-            if let badge {
-                Image(systemName: badge)
-                    .font(.system(size: size * 0.2, weight: .heavy))
-                    .foregroundStyle(theme.surface0)
-                    .frame(width: size * 0.38, height: size * 0.38)
-                    .background(tint, in: Circle())
-                    .overlay { Circle().strokeBorder(theme.surface1, lineWidth: 2) }
-                    .offset(x: size * 0.06, y: size * 0.06)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var ringView: some View {
-        switch ring {
-        case .none:
-            Circle()
-                .strokeBorder(theme.border, lineWidth: 1)
-        case .solid:
-            Circle()
-                .strokeBorder(tint, lineWidth: lineWidth)
-        case .spinning:
-            ZStack {
-                Circle()
-                    .stroke(tint.opacity(0.14), lineWidth: lineWidth)
-                if reduceMotion {
-                    arc(rotation: .degrees(-90))
-                } else {
-                    TimelineView(.animation) { context in
-                        let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                        arc(rotation: .degrees(turn * 360))
-                    }
-                }
-            }
-            .padding(lineWidth / 2)
-        case .listening:
-            Circle()
-                .stroke(tint, lineWidth: lineWidth)
-                .padding(lineWidth / 2)
-                .scaleEffect(reduceMotion ? 1 : 1 + 0.1 * level)
-                .animation(.easeOut(duration: 0.12), value: level)
-        }
-    }
-
-    private func arc(rotation: Angle) -> some View {
-        Circle()
-            .trim(from: 0, to: 0.28)
-            .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-            .rotationEffect(rotation)
-    }
-}
-
-/// Car mode's one surface: the raised card colour with a hairline edge, and
-/// a soft shadow on light themes where the edge alone barely shows. A tint
-/// washes it for a state that needs the driver.
-private struct RelayCarSurface: ViewModifier {
-    let radius: CGFloat
-    var tint: Color? = nil
-
-    @Environment(\.relayTheme) private var theme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content
-            .background {
-                shape
-                    .fill(theme.surface1)
-                    .overlay { if let tint { shape.fill(tint.opacity(0.06)) } }
-                    .shadow(color: Color.black.opacity(theme.isDark ? 0 : 0.06), radius: 14, y: 4)
-            }
-            .overlay {
-                shape.strokeBorder(tint?.opacity(0.5) ?? theme.border.opacity(0.8), lineWidth: tint == nil ? 1 : 1.5)
-            }
-    }
-}
-
 /// Presses read as a slight sink, so a tap registers without looking.
 private struct RelayCarPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
-}
-
-private extension VerticalAlignment {
-    /// Lines up the centres of the control row's circles, whatever sits below them.
-    struct CarControl: AlignmentID {
-        static func defaultValue(in context: ViewDimensions) -> CGFloat {
-            context[VerticalAlignment.center]
-        }
-    }
-
-    static let carControl = VerticalAlignment(CarControl.self)
 }
 
 // MARK: - Pickers

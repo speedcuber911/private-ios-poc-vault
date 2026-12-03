@@ -1835,6 +1835,36 @@ exclude files matching `CODEX_FS_READ_DENYLIST` from status/diff/discard.
 - `POST /v1/codex/worktrees` (`{ projectPath, name?, branch?, baseBranch?, action?: "branch-off"|"checkout" }`) — creates a persistent managed worktree under `<repoRoot>/.relay/worktrees/<slug>` with pre-mutation symlink containment verification and post-creation realpath verification. Returns `201 { worktree: { path, name, branch, isMain: false, isManaged: true } }`.
 - `DELETE /v1/codex/worktrees` and `POST /v1/codex/worktrees/remove` (`{ path, force? }`) — removes a managed worktree and prunes git metadata. Refuses the main checkout and any path outside `<repoRoot>/.relay/worktrees/` (403); refuses dirty worktrees unless `force: true` (409). Returns `{ ok: true, removed }`.
 
+### 2.13 `POST /v1/codex/narration` — car mode's spoken lines (implemented)
+
+Car mode decides when to speak and gathers the facts; this writes the words
+(`src/narration.mjs`). Same gate as chat. Request:
+
+```json
+{
+  "instructions": "You are the voice of Claude Code…",  // required, ≤ 4,000 chars: the system prompt
+  "prompt": "Notes on the work: …"                      // required, ≤ 12,000 chars: notes and the ask
+}
+```
+
+`200 {"text": "…", "model": "haiku", "durationMs": 1400}`; `text` is at most
+600 characters. Errors: 400 (a part missing), 413 (too long), 429 (two lines
+already being written), 502 (one failed call), 503 (this machine cannot
+narrate: Claude Code missing, signed out, or too old for the flags below),
+504 (no line within `RELAYD_NARRATION_TIMEOUT_MS`, default 15 s). A node
+without the route answers the generic 404; the app then uses its own words.
+
+Each line is one `claude --print --model haiku --output-format json` on the
+user's subscription, in the runner home with a Claude job's environment (so
+no Bedrock), with `--tools ""`, `--strict-mcp-config` and no servers,
+`--setting-sources ""`, `--disable-slash-commands`,
+`--no-session-persistence` and the instructions as `--system-prompt`, in an
+empty `<CODEX_DATA_DIR>/narration` folder. The notes go on stdin. Thinking is
+off (`MAX_THINKING_TOKENS=0`) and non-essential startup traffic skipped: with
+both on, a line took about 11 s rather than 1.5 s. `RELAYD_NARRATION_MODEL`
+overrides the model. Each line appends a `narration_written` audit row with
+its model and duration, never its words.
+
 ---
 
 ## Part 3 — Ambiguities & inconsistencies found during the freeze

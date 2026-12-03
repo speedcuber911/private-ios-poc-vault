@@ -585,6 +585,22 @@ final class CodexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
         return try decoder.decode(CodexExecResult.self, from: data)
     }
 
+    /// One line for car mode to say, written on the machine by Claude Haiku
+    /// (`POST /v1/codex/narration`). Never wakes a sleeping machine: a line is
+    /// only worth having now, and car mode has its own words to fall back on.
+    func narrate(instructions: String, prompt: String, timeout: TimeInterval = 10) async throws -> String {
+        struct Narration: Decodable { let text: String }
+        let body = try JSONSerialization.data(withJSONObject: ["instructions": instructions, "prompt": prompt])
+        let data = try await perform(
+            path: "/v1/codex/narration",
+            method: "POST",
+            body: body,
+            timeout: timeout,
+            allowWake: false
+        )
+        return try decoder.decode(Narration.self, from: data).text
+    }
+
     /// Discover the skills actually installed for one harness on the linked computer.
     /// The endpoint is provider-scoped so a Claude skill can never leak into a Codex run
     /// (or vice versa), and the returned descriptor contains no runner-local paths.
