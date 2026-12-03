@@ -74,7 +74,9 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Relay attaches photos from your library to agent prompts on the linked computer.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Relay uses the microphone to turn spoken Codex prompts into text.</string>
+	<string>Relay uses the microphone to turn what you say into prompts for your agents.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Relay turns what you say into prompts for your agents. Where your iPhone supports it, this happens on the device.</string>
 	<key>POCVaultCodexBaseURL</key>
 	<string>$(POC_VAULT_CODEX_BASE_URL)</string>
 	<key>RelayAuthBaseURL</key>

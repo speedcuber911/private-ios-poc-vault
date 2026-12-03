@@ -168,6 +168,10 @@ struct RelayChatView: View {
     /// Raised by the root when a handoff push is tapped: open the threads list,
     /// which is where handoff cards live.
     var threadsRequest: Binding<Bool> = .constant(false)
+    /// Raised by the header's car button: show this conversation in car mode.
+    var carModeRequest: Binding<Bool> = .constant(false)
+    /// Car mode's folder picker: a new chat there, keeping the chosen agent.
+    var onStartChatInFolder: ((CodexWorkspace) -> Void)? = nil
     /// Continue from a handoff opened in the wrong chat (the root, after a push)
     /// rebinds the cover to that checkout folder, then resumes there.
     var onBindChatToFolder: ((_ folderPath: String, _ workspaceID: String?, _ card: RelayHandoffCard) -> Void)? = nil
@@ -214,6 +218,10 @@ struct RelayChatView: View {
     @State private var backSwipeOffset: CGFloat = 0
     @State private var viewportWidth: CGFloat = 0
     @State private var finishingBackSwipe = false
+    /// The composer's draft, set aside while car mode sends spoken prompts
+    /// through the same field, and put back on exit.
+    @State private var carModeStashedPrompt: String?
+    @State private var carModeStashedAttachments: [RelayDraftAttachment] = []
 
     private var isTurnRunning: Bool {
         viewModel.isStreaming || viewModel.hasActiveConversationJob
@@ -411,6 +419,20 @@ struct RelayChatView: View {
             onContinueHandoff: { card in await continueHandoff(card) },
             onSendPrompt: sendPrompt
         ))
+        .modifier(RelayCarModeCoverModifier(
+            isPresented: carModeRequest,
+            viewModel: viewModel,
+            powerModel: powerModel,
+            machineName: machineName,
+            client: client,
+            theme: theme,
+            onSend: sendFromCarMode,
+            onStop: stopActiveRun,
+            onStartChatInFolder: onStartChatInFolder,
+            onNewChat: startNewConversationInCarMode,
+            onPresent: stashDraftForCarMode,
+            onDismiss: restoreDraftAfterCarMode
+        ))
         .preferredColorScheme(theme.colorScheme)
         .background {
             GeometryReader { geometry in
@@ -512,6 +534,57 @@ struct RelayChatView: View {
         if let activeJob = viewModel.activeConversationJob {
             Task { await viewModel.cancel(job: activeJob) }
         }
+    }
+
+    // MARK: - Car Mode
+
+    /// Car mode's Send: the composer's own path, so a spoken follow-up queues,
+    /// steers or interrupts exactly as a typed one would. Nothing can be
+    /// presented over car mode, so the questions a sheet would ask come back
+    /// as words instead.
+    private func sendFromCarMode(_ spoken: String) -> String? {
+        if viewModel.needsProjectForTask {
+            return "This chat has no folder yet. Exit car mode and choose one."
+        }
+        guard let provider = viewModel.activeConversationJob?.provider ?? viewModel.selectedChoice?.model.provider else {
+            return "No agent is chosen for this chat. Exit car mode and pick one."
+        }
+        guard RelayAIDataConsentStore.hasConsent(for: provider) else {
+            return "Allow Relay to send to \(provider.displayName) first: exit car mode and send one message from the chat."
+        }
+        viewModel.prompt = spoken
+        handlePrimarySendTap()
+        return nil
+    }
+
+    /// Car mode's New chat: a fresh conversation in this folder that keeps
+    /// the agent, unlike the header's, which also resets the model.
+    private func startNewConversationInCarMode() {
+        localQueue.removeAll()
+        viewModel.startNewConversation()
+    }
+
+    private func stashDraftForCarMode() {
+        dismissKeyboard()
+        carModeStashedPrompt = viewModel.prompt
+        carModeStashedAttachments = viewModel.draftAttachments
+        viewModel.prompt = ""
+        viewModel.draftAttachments = []
+    }
+
+    /// A spoken prompt that could not be sent stays in the field, after the
+    /// draft it displaced.
+    private func restoreDraftAfterCarMode() {
+        let stashed = carModeStashedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let leftover = viewModel.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stashed.isEmpty {
+            viewModel.prompt = leftover.isEmpty || leftover == stashed ? stashed : "\(stashed)\n\n\(leftover)"
+        }
+        if viewModel.draftAttachments.isEmpty {
+            viewModel.draftAttachments = carModeStashedAttachments
+        }
+        carModeStashedPrompt = nil
+        carModeStashedAttachments = []
     }
 
     private func enqueueLocalDraft(_ rawText: String) {
@@ -1691,7 +1764,7 @@ private struct RelayComposer: View {
     @State private var showingFileImporter = false
     @State private var showingCamera = false
     @State private var photoPickerItems: [PhotosPickerItem] = []
-    @StateObject private var dictation = RelayStreamingTranscriber()
+    @StateObject private var dictation = RelaySpeechTranscriber()
     @State private var dictationPrefix = ""
     @State private var dictationDiscarded = false
     @State private var sendWhenTranscribed = false
@@ -1979,6 +2052,13 @@ private struct RelayComposer: View {
             }
 
             VStack(spacing: 6) {
+                // Where a new chat runs gets a row of its own: squeezed into the
+                // rail beside the model, the folder's name shrank to "…".
+                if let onChooseProject {
+                    projectRow(action: onChooseProject)
+                        .padding(.horizontal, 6)
+                }
+
                 if let dictationError {
                     Text(dictationError)
                         .font(RelayTheme.uiFont(12.5))
@@ -2054,12 +2134,11 @@ private struct RelayComposer: View {
                 )
             } else {
                 addButton
-                if let onChooseProject {
-                    projectChip(action: onChooseProject)
-                }
                 modelPill
                 Spacer(minLength: 0)
-                if AppConfiguration.supportsDictation {
+                // The one voice control: it adds to whatever is already typed,
+                // and stays while a run is going so a follow-up can be spoken.
+                if RelaySpeechTranscriber.isAvailable {
                     micButton
                 }
             }
@@ -2068,24 +2147,25 @@ private struct RelayComposer: View {
         .frame(height: Layout.controlHeight)
     }
 
-    private func projectChip(action: @escaping () -> Void) -> some View {
-        Button {
+    /// The folder a new chat runs in, named in full: the chip is as wide as
+    /// the name and only a name wider than the card is shortened, in the
+    /// middle so both ends of it stay readable.
+    private func projectRow(action: @escaping () -> Void) -> some View {
+        let name = projectName?.trimmedNonEmpty
+        return Button {
             isFocused = false
             action()
         } label: {
             railChip {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder")
+                HStack(spacing: 6) {
+                    Image(systemName: name == nil ? "folder.badge.plus" : "folder")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(theme.foregroundMuted)
-                    // The folder's name gives way first when the rail is
-                    // short; the model beside it keeps its label.
-                    Text(projectName?.trimmedNonEmpty ?? "Folder")
-                        .font(RelayTheme.uiFont(14, weight: .regular))
-                        .foregroundStyle(theme.foreground)
+                    Text(name ?? "Choose a folder")
+                        .font(RelayTheme.uiFont(14, weight: .medium))
+                        .foregroundStyle(name == nil ? theme.foregroundMuted : theme.foreground)
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 104, alignment: .leading)
+                        .truncationMode(.middle)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(theme.foregroundMuted)
@@ -2093,8 +2173,9 @@ private struct RelayComposer: View {
             }
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("relay-chat-project")
-        .accessibilityLabel("Folder: \(projectName ?? "none"). Change folder")
+        .accessibilityLabel(name.map { "Folder: \($0). Change folder" } ?? "Choose a folder")
     }
 
     private var addButton: some View {
@@ -2215,15 +2296,18 @@ private struct RelayComposer: View {
     /// Trailing 36pt circular disc that morphs smoothly without shifting layout:
     /// - Running & empty draft → Stop disc (`■`)
     /// - Has text/attachments or listening → Send/Steer/Queue filled disc (`↑`) in `theme.accent`
-    /// - Idle & empty draft → Waveform voice-ready disc (`waveform`)
+    /// - Idle & empty draft → the same disc, quiet and disabled
+    ///
+    /// Voice has one entry point, the mic beside it. The disc used to start
+    /// dictation too when the draft was empty, which put two buttons that did
+    /// the same thing side by side.
     private var trailingActionDisc: some View {
         let listening = dictation.phase == .listening
         let showsStop = effectiveRunning && !hasDraftContent && !listening
         let showsSend = hasDraftContent || listening
-        let showsWaveform = !showsStop && !showsSend && AppConfiguration.supportsDictation
 
         let sendLive = listening ? (providerReady && !isSending) : canSend
-        let isEnabled = showsStop || (showsSend && sendLive && !sendWhenTranscribed) || (showsWaveform && !isSending)
+        let isEnabled = showsStop || (showsSend && sendLive && !sendWhenTranscribed)
 
         return Button {
             if showsStop {
@@ -2238,8 +2322,6 @@ private struct RelayComposer: View {
                 } else {
                     onSend()
                 }
-            } else if showsWaveform {
-                startDictation()
             }
         } label: {
             ZStack {
@@ -2257,11 +2339,6 @@ private struct RelayComposer: View {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(sendLive ? theme.accentForeground : theme.foregroundExtraMuted)
-                } else if showsWaveform {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .frame(width: Layout.discSize, height: Layout.discSize)
                 } else {
                     Circle()
                         .fill(theme.surface2)
@@ -2283,7 +2360,6 @@ private struct RelayComposer: View {
             showsStop ? "Stop"
                 : !providerReady ? "Provider connection required"
                 : listening ? "Send what was said"
-                : showsWaveform ? "Voice prompt"
                 : activeRunProvider != nil ? "Send follow-up" : "Send"
         )
         .confirmationDialog("Send follow-up", isPresented: $showingSendOptions, titleVisibility: .visible) {

@@ -310,6 +310,8 @@ struct POCVaultRootView: View {
     /// Raised when a handoff push is tapped: the threads list is where handoff
     /// cards live, so that is where the tap has to land.
     @State private var opensThreadsForHandoff = false
+    /// The header's car button: the chat on screen, drawn for driving.
+    @State private var showingCarMode = false
     @State private var selectedRootTab = RelayRootTab.sessions
     @State private var showingSidebar = false
     @State private var showingWorkspacePicker = false
@@ -502,12 +504,7 @@ struct POCVaultRootView: View {
                     showingWorkspacePicker = false
                 },
                 onChoose: { workspace in
-                    let previous = chatLaunch?.viewModel
-                    let next = chatSessionStore.launchNewSession(
-                        folderPath: workspace.path, workspaceID: workspace.id, preservingDraftFrom: previous
-                    )
-                    next.viewModel.adoptWorkspaceID(workspace.id, name: workspace.name)
-                    registerAndActivateChatLaunch(next, folderPath: workspace.path, workspaceID: workspace.id)
+                    startChat(in: workspace)
                     showingWorkspacePicker = false
                 }
             )
@@ -819,7 +816,8 @@ struct POCVaultRootView: View {
                             activeTab: liveActiveTabItem(for: viewModel),
                             workspaceName: names.workspace,
                             projectName: names.project,
-                            showsExplorer: viewModel.projectLabel?.trimmedNonEmpty != nil
+                            showsExplorer: viewModel.projectLabel?.trimmedNonEmpty != nil,
+                            onOpenCarMode: { showingCarMode = true }
                         )
                     }
                 } else {
@@ -879,7 +877,8 @@ struct POCVaultRootView: View {
         activeTab: RelayWorkspaceTabItem?,
         workspaceName: String? = nil,
         projectName: String? = nil,
-        showsExplorer: Bool = true
+        showsExplorer: Bool = true,
+        onOpenCarMode: (() -> Void)? = nil
     ) -> some View {
         let workspaceID = activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID
         return RelayWorkspaceHeader(
@@ -927,7 +926,8 @@ struct POCVaultRootView: View {
             },
             onOpenMachineStatus: {
                 showingMachineMonitor = true
-            }
+            },
+            onOpenCarMode: onOpenCarMode
         )
     }
 
@@ -950,6 +950,8 @@ struct POCVaultRootView: View {
                 onNewChat: { openNewSession(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID) },
                 onChooseProject: { showingWorkspacePicker = true },
                 threadsRequest: $opensThreadsForHandoff,
+                carModeRequest: $showingCarMode,
+                onStartChatInFolder: { workspace in startChat(in: workspace) },
                 onBindChatToFolder: { path, workspaceID, card in
                     opensThreadsForHandoff = false
                     openChat(folderPath: path, workspaceID: workspaceID)
@@ -1065,6 +1067,17 @@ struct POCVaultRootView: View {
         selectedRootTab = .sessions
         let launch = chatSessionStore.launch(folderPath: folderPath, workspaceID: workspaceID)
         registerAndActivateChatLaunch(launch, folderPath: folderPath, workspaceID: workspaceID)
+    }
+
+    /// A new chat in this folder that keeps the agent, effort and draft of the
+    /// chat on screen. The folder picker and car mode both start chats here.
+    private func startChat(in workspace: CodexWorkspace) {
+        let previous = chatLaunch?.viewModel
+        let next = chatSessionStore.launchNewSession(
+            folderPath: workspace.path, workspaceID: workspace.id, preservingDraftFrom: previous
+        )
+        next.viewModel.adoptWorkspaceID(workspace.id, name: workspace.name)
+        registerAndActivateChatLaunch(next, folderPath: workspace.path, workspaceID: workspace.id)
     }
 
     private func openNewSession(folderPath: String?, workspaceID: String?) {
@@ -2849,24 +2862,23 @@ enum AppConfiguration {
     static let runtimeMode = "Relay Cloud"
 #endif
 
-    /// Live dictation streams to Relay's own STT service, never to the speech
+    /// Watch dictation streams to Relay's own STT service, never to the speech
     /// provider directly: the provider key lives on that server and must not ship
-    /// inside the app. Declared outside the build branches because the simulator
-    /// and a device build both talk to the same hosted endpoint.
+    /// inside the app. iPhone dictation does not use it; it runs on the device
+    /// (`RelaySpeechTranscriber`). Declared outside the build branches because
+    /// the simulator and a device build both talk to the same hosted endpoint.
     static let sttStreamURL = configuredURL(
         supportValue: supportConfig?.sttStreamURL,
         infoKey: "RelaySTTStreamURL",
         fallback: "wss://relay.ai-rocket-experiments.com/v1/stt/stream"
     )
 
-    /// Gates the shared STT service. Empty in a build nobody configured, which
-    /// hides the mic entirely — better than a control that always fails on tap.
+    /// Gates the shared STT service the watch relays through. Empty in a build
+    /// nobody configured, which makes watch dictation report it is unconfigured.
     static let sttSharedSecret = configuredSecret(
         supportValue: supportConfig?.sttSharedSecret,
         infoKey: "RelaySTTSharedSecret"
     )
-
-    static var supportsDictation: Bool { !sttSharedSecret.isEmpty }
 
     /// True only when someone deliberately pointed this install at a personal
     /// machine, via `support/vault-config.json`.

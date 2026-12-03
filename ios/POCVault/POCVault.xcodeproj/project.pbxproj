@@ -125,6 +125,9 @@
 			isa = PBXBuildFile; fileRef = 123224F77D153AA44932EF4D /* RelayWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); };
 		};
 		AACCAACCAACCAACCAACCAACC /* Watch PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000042 /* PrivacyInfo.xcprivacy */; };
+		20000000000000000000010D /* RelaySpeechTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10000000000000000000010D /* RelaySpeechTranscriber.swift */; };
+		20000000000000000000010E /* RelayCarModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10000000000000000000010E /* RelayCarModeView.swift */; };
+		20000000000000000000010F /* RelayCarModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10000000000000000000010F /* RelayCarModeTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -271,6 +274,9 @@
 		123224F77D153AA44932EF4D /* RelayWatch.app */ = {
 			isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RelayWatch.app; sourceTree = BUILT_PRODUCTS_DIR;
 		};
+		10000000000000000000010D /* RelaySpeechTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelaySpeechTranscriber.swift; sourceTree = "<group>"; };
+		10000000000000000000010E /* RelayCarModeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCarModeView.swift; sourceTree = "<group>"; };
+		10000000000000000000010F /* RelayCarModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCarModeTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -340,6 +346,7 @@
 		500000000000000000000003 /* POCVaultTests */ = {
 			isa = PBXGroup;
 			children = (
+				10000000000000000000010F /* RelayCarModeTests.swift */,
 				FA99EAC0E91ECC93EA603EF5 /* RelayWatchTests.swift */,
 				100000000000000000000003 /* ManifestTests.swift */,
 				1000000000000000000000C3 /* ChatsFeedTests.swift */,
@@ -417,6 +424,7 @@
 		500000000000000000000009 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				10000000000000000000010E /* RelayCarModeView.swift */,
 				100000000000000000000013 /* LibraryView.swift */,
 				100000000000000000000014 /* DiagnosticsView.swift */,
 				100000000000000000000023 /* RelayChatViewModel.swift */,
@@ -475,6 +483,7 @@
 		500000000000000000000012 /* Audio */ = {
 			isa = PBXGroup;
 			children = (
+				10000000000000000000010D /* RelaySpeechTranscriber.swift */,
 				100000000000000000000029 /* CodexPromptAudioRecordingConfiguration.swift */,
 				10000000000000000000007B /* RelayStreamingTranscriber.swift */,
 			);
@@ -681,6 +690,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				20000000000000000000010E /* RelayCarModeView.swift in Sources */,
+				20000000000000000000010D /* RelaySpeechTranscriber.swift in Sources */,
 				E5B459F923DD78C0EB248CD5 /* RelayWatchProjection.swift in Sources */,
 				12C458ECB5EF4C394A7BFE23 /* RelayWatchBridge.swift in Sources */,
 				FB1D85A2C5927F20156A22FB /* Watch contract in iOS Sources */,
@@ -755,6 +766,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				20000000000000000000010F /* RelayCarModeTests.swift in Sources */,
 				5B2889DE3B925A6F0095F8F8 /* RelayWatchTests.swift in Sources */,
 				200000000000000000000002 /* ManifestTests.swift in Sources */,
 				2000000000000000000000C3 /* ChatsFeedTests.swift in Sources */,

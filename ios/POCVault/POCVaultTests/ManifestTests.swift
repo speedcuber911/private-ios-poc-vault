@@ -3218,7 +3218,12 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(controlBarSource.contains("trailingActionDisc"))
         XCTAssertTrue(controlBarSource.contains("addSheetStart = .skills"))
         XCTAssertTrue(controlBarSource.contains("showingModelPicker = true"))
-        XCTAssertTrue(controlBarSource.contains("AppConfiguration.supportsDictation"))
+        // One voice control: the mic, shown wherever on-device speech is. The
+        // empty-draft waveform disc that also started dictation is gone.
+        XCTAssertTrue(controlBarSource.contains("RelaySpeechTranscriber.isAvailable"))
+        XCTAssertFalse(controlBarSource.contains("AppConfiguration.supportsDictation"))
+        XCTAssertFalse(controlBarSource.contains("showsWaveform"))
+        XCTAssertFalse(controlBarSource.contains("\"Voice prompt\""))
         XCTAssertTrue(controlBarSource.contains("Dictate prompt"))
         XCTAssertTrue(controlBarSource.contains("relay-add"))
         XCTAssertTrue(controlBarSource.contains("relay-model-chip"))

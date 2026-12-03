@@ -105,6 +105,8 @@ struct RelayWorkspaceHeader: View {
     var onOpenPreviews: (() -> Void)?
     var onOpenHandoffs: (() -> Void)?
     var onOpenMachineStatus: (() -> Void)?
+    /// Set while a chat is on screen: car mode shows that chat.
+    var onOpenCarMode: (() -> Void)?
 
     @Environment(\.relayTheme) private var theme
     @State private var showingTabSwitcher = false
@@ -131,7 +133,8 @@ struct RelayWorkspaceHeader: View {
         onCloseTab: ((RelayWorkspaceTabItem) -> Void)? = nil,
         onOpenPreviews: (() -> Void)? = nil,
         onOpenHandoffs: (() -> Void)? = nil,
-        onOpenMachineStatus: (() -> Void)? = nil
+        onOpenMachineStatus: (() -> Void)? = nil,
+        onOpenCarMode: (() -> Void)? = nil
     ) {
         self.workspaceName = workspaceName
         self.projectName = projectName
@@ -155,6 +158,7 @@ struct RelayWorkspaceHeader: View {
         self.onOpenPreviews = onOpenPreviews
         self.onOpenHandoffs = onOpenHandoffs
         self.onOpenMachineStatus = onOpenMachineStatus
+        self.onOpenCarMode = onOpenCarMode
     }
 
     private var resolvedActiveTab: RelayWorkspaceTabItem? {
@@ -213,6 +217,19 @@ struct RelayWorkspaceHeader: View {
 
                 titleButton
                     .padding(.horizontal, RelaySpace.xs)
+
+                if let onOpenCarMode {
+                    RelayToolbarIconButton(
+                        systemImage: "car",
+                        accessibilityLabel: "Car mode",
+                        iconSize: 18,
+                        weight: .regular,
+                        hitSize: RelayHitTarget.minimum,
+                        action: onOpenCarMode
+                    )
+                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                    .accessibilityIdentifier("relay-header-car-mode")
+                }
 
                 if let onNewAgent {
                     RelayToolbarIconButton(
