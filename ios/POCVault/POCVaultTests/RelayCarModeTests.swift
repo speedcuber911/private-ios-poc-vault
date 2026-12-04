@@ -506,6 +506,37 @@ final class RelayCarModeTests: XCTestCase {
         XCTAssertEqual(RelaySpeechTranscriber.joined("Hello", ""), "Hello")
     }
 
+    func testEmptyFinalRecognitionNeverWipesCapturedSpeech() {
+        // Partial words arrive in stretch 1.
+        let p1 = RelaySpeechTranscriber.mergeRecognition(
+            settled: "", currentStretch: "", incoming: "Check git status", endsStretch: false
+        )
+        XCTAssertEqual(p1.transcript, "Check git status")
+        XCTAssertEqual(p1.currentStretch, "Check git status")
+        XCTAssertEqual(p1.settled, "")
+        XCTAssertTrue(p1.heardNewWords)
+
+        // iOS 18+/26 sends an empty final result on endAudio(): must keep the words!
+        let f1 = RelaySpeechTranscriber.mergeRecognition(
+            settled: p1.settled, currentStretch: p1.currentStretch, incoming: "", endsStretch: true
+        )
+        XCTAssertEqual(f1.transcript, "Check git status")
+        XCTAssertEqual(f1.settled, "Check git status")
+        XCTAssertEqual(f1.currentStretch, "")
+        XCTAssertFalse(f1.heardNewWords)
+
+        // Next stretch after a pause appends cleanly, and a trailing nil error keeps both stretches.
+        let p2 = RelaySpeechTranscriber.mergeRecognition(
+            settled: f1.settled, currentStretch: f1.currentStretch, incoming: "and run tests", endsStretch: false
+        )
+        XCTAssertEqual(p2.transcript, "Check git status and run tests")
+        let f2 = RelaySpeechTranscriber.mergeRecognition(
+            settled: p2.settled, currentStretch: p2.currentStretch, incoming: nil, endsStretch: true
+        )
+        XCTAssertEqual(f2.transcript, "Check git status and run tests")
+        XCTAssertEqual(f2.settled, "Check git status and run tests")
+    }
+
     func testCockpitVoiceShortcutsAndQuestionOptionMatching() {
         let ready = RelayCarBrief(agent: "Claude Code", kind: .ready)
         XCTAssertEqual(RelayCarNarration.plainAction(for: "Switch folder", brief: ready), .switchFolder)

@@ -548,6 +548,8 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
     var isMicrophoneLive: @MainActor () -> Bool = { false }
 
     private let synthesizer = AVSpeechSynthesizer()
+    /// Set when speech is stopped to hand the audio session immediately to the mic.
+    private var suppressSessionDeactivation = false
 
     /// The best voice installed for the phone's language: a premium or
     /// enhanced one when the user has downloaded it, never a novelty voice.
@@ -571,6 +573,7 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
     func speak(_ text: String, interrupting: Bool = false) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
+        suppressSessionDeactivation = false
         if interrupting, synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         try? RelaySpeechTranscriber.activateAudioSession(for: .handsFree)
         let utterance = AVSpeechUtterance(string: RelayCarModeText.speakable(words))
@@ -579,7 +582,8 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         isSpeaking = true
     }
 
-    func stop() {
+    func stop(releaseAudioSession: Bool = true) {
+        suppressSessionDeactivation = !releaseAudioSession
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         } else {
@@ -598,8 +602,9 @@ final class RelayCarVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelega
     private func finished() {
         guard !synthesizer.isSpeaking else { return }
         isSpeaking = false
-        // Ducked music and podcasts come back once Relay stops talking.
-        guard !isMicrophoneLive() else { return }
+        // Ducked music and podcasts come back once Relay stops talking —
+        // unless we are handing the audio session straight to the microphone.
+        guard !suppressSessionDeactivation, !isMicrophoneLive() else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 }
@@ -1620,7 +1625,7 @@ struct RelayCarModeView: View {
             idleTimerWasDisabled = UIApplication.shared.isIdleTimerDisabled
             // A dashboard-mounted phone must not lock mid-drive.
             UIApplication.shared.isIdleTimerDisabled = true
-            voice.isMicrophoneLive = { [weak listener] in listener?.isActive ?? false }
+            voice.isMicrophoneLive = { [weak listener] in listener?.claimsMicrophone ?? false }
             narrator.machine = { [client] instructions, prompt in
                 try await client.narrate(instructions: instructions, prompt: prompt)
             }
@@ -1637,6 +1642,10 @@ struct RelayCarModeView: View {
         }
         .onChange(of: status) { previous, current in
             announce(from: previous, to: current)
+        }
+        .onChange(of: viewModel.errorMessage) { _, message in
+            guard let text = message?.trimmedNonEmpty else { return }
+            show(text, isProblem: true, speak: true)
         }
         .onChange(of: listener.phase) { _, phase in
             if phase != .listening {
@@ -2177,7 +2186,7 @@ struct RelayCarModeView: View {
         dialSize: CGFloat,
         compact: Bool
     ) -> some View {
-        let canTapDial = !routing && status.kind != .needsApproval
+        let canTapDial = !routing && !listener.isStarting && status.kind != .needsApproval
         let size = min(dialSize, compact ? 136 : 156)
         return VStack(spacing: compact ? 10 : 14) {
             Button {
@@ -2989,7 +2998,7 @@ struct RelayCarModeView: View {
                 }
             } label: {
                 HStack(spacing: 9) {
-                    if routing {
+                    if routing || listener.isStarting {
                         ProgressView()
                             .tint(theme.surface0)
                     } else {
@@ -2999,11 +3008,13 @@ struct RelayCarModeView: View {
                     Text(
                         routing
                             ? "Thinking…"
-                            : (promptForFolder
-                                ? "Choose Folder"
-                                : (status.kind == .needsAnswer
-                                    ? "Speak Choice"
-                                    : (isRunning ? "Ask or Steer" : "Talk")))
+                            : (listener.isStarting
+                                ? "Starting…"
+                                : (promptForFolder
+                                    ? "Choose Folder"
+                                    : (status.kind == .needsAnswer
+                                        ? "Speak Choice"
+                                        : (isRunning ? "Ask or Steer" : "Talk"))))
                     )
                     .font(.system(size: 17.5, weight: .semibold))
                     .lineLimit(1)
@@ -3017,8 +3028,8 @@ struct RelayCarModeView: View {
                 )
             }
             .buttonStyle(RelayCarPressStyle())
-            .disabled(routing)
-            .opacity(routing ? 0.72 : 1)
+            .disabled(routing || listener.isStarting)
+            .opacity((routing || listener.isStarting) ? 0.72 : 1)
             .accessibilityLabel(promptForFolder ? "Choose Folder" : (routing ? "Thinking" : "Talk"))
             .accessibilityIdentifier("relay-car-talk")
 
@@ -3307,6 +3318,7 @@ struct RelayCarModeView: View {
     }
 
     private func talkTapped() {
+        guard !listener.isStarting else { return }
         switch listener.phase {
         case .listening:
             autoSendProgress = 0
@@ -3320,9 +3332,14 @@ struct RelayCarModeView: View {
         case .idle, .failed:
             autoSendProgress = 0
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            voice.stop()
+            let wasSpeaking = voice.isSpeaking
+            // Keep the audio session alive as we hand off from speech output to mic input.
+            voice.stop(releaseAudioSession: false)
             notice = nil
             Task {
+                if wasSpeaking {
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
                 do {
                     try await listener.start(route: .handsFree)
                 } catch {
@@ -3341,7 +3358,8 @@ struct RelayCarModeView: View {
     private func send(_ said: String) {
         let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else {
-            show("I didn't catch that. Tap Talk and try again.", isProblem: true, speak: true)
+            let reason = listener.lastRecognitionError ?? "I didn't catch that. Tap Talk and try again."
+            show(reason, isProblem: true, speak: true)
             return
         }
         let current = status

@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import OSLog
 import Speech
 
 /// Turns speech into prompt text on the phone itself, with Apple's speech
@@ -59,6 +60,8 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
+    /// True while permissions and audio hardware are coming up before `.listening`.
+    @Published private(set) var isStarting = false
     /// Everything heard this session. The value the composer mirrors.
     @Published private(set) var transcript = ""
     @Published private(set) var elapsed: TimeInterval = 0
@@ -66,6 +69,8 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     @Published private(set) var level: Double = 0
     /// Rolling loudness history, oldest first, for the waveform.
     @Published private(set) var levels: [Double] = []
+    /// Most recent non-silence recognizer error surfaced during a stretch, if any.
+    private(set) var lastRecognitionError: String?
 
     static let waveformSampleCount = RelayStreamingTranscriber.waveformSampleCount
 
@@ -80,6 +85,13 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
         }
     }
 
+    /// True from the instant `start` begins until `stop`/`cancel` finishes, so
+    /// co-pilot speech never deactivates the audio session underneath the mic.
+    var claimsMicrophone: Bool {
+        isStarting || isActive
+    }
+
+    private let log = Logger(subsystem: "com.parikshit.pocvault", category: "speech")
     private let engine = AVAudioEngine()
     private let feed = RecognitionFeed()
     private var recognizer: SFSpeechRecognizer?
@@ -90,6 +102,13 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     private var taskToken = UUID()
     /// Words from earlier stretches of this session, already settled.
     private var settled = ""
+    /// Best non-empty transcript observed in the current recognition stretch.
+    /// Guards against iOS 18+/26 sending an empty final `formattedString` on `endAudio()`.
+    private var currentStretch = ""
+    /// Once on-device recognition errors out, stay on standard recognition for this session.
+    private var disableOnDeviceForSession = false
+    /// If the device locale fails with zero words, retry once with en-US.
+    private var triedFallbackLocale = false
     /// Stretches that ended in an error without hearing anything new.
     private var consecutiveFailures = 0
     private var tapInstalled = false
@@ -114,7 +133,10 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     // MARK: - Lifecycle
 
     func start(route: AudioRoute = .prompt) async throws {
-        guard !isActive else { return }
+        guard !isActive, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
+
         guard await Self.requestMicrophonePermission() else { throw TranscriberError.microphoneDenied }
         guard await Self.requestSpeechAuthorization() else { throw TranscriberError.speechDenied }
         guard let recognizer = Self.makeRecognizer() else { throw TranscriberError.unavailable }
@@ -134,23 +156,33 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
         // Nothing below suspends: car mode relies on the session being active
         // and the phase reading `.listening` before anything else on the main
         // actor can look at either.
-        cancel()
+        endRecognition()
+        stopAudioInput()
+        stopTicking()
+        resumeFinal(with: transcript)
+
         self.recognizer = recognizer
         settled = ""
+        currentStretch = ""
         transcript = ""
         elapsed = 0
         level = 0
         levels = []
         consecutiveFailures = 0
+        disableOnDeviceForSession = false
+        triedFallbackLocale = false
+        lastRecognitionError = nil
 
         do {
             try Self.activateAudioSession(for: route)
             ownsAudioSession = true
-            beginRecognition()
             try startEngine()
+            beginRecognition()
         } catch {
+            log.error("Speech engine start failed: \(error.localizedDescription, privacy: .public)")
             endRecognition()
-            stopEngine()
+            stopAudioInput()
+            deactivateAudioSessionIfOwned()
             throw TranscriberError.engineFailed
         }
 
@@ -165,13 +197,17 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     func stop() async -> String {
         guard phase == .listening else { return transcript }
 
-        stopEngine()
+        // Keep words already recognized so an empty final callback from iOS
+        // can never wipe out what was just spoken.
+        let snapshot = transcript
+        stopAudioInput()
         stopTicking()
         phase = .finalizing
 
         guard let request, task != nil else {
+            deactivateAudioSessionIfOwned()
             phase = .idle
-            return transcript
+            return transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? snapshot : transcript
         }
 
         let token = taskToken
@@ -188,13 +224,17 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
         }
 
         endRecognition()
+        deactivateAudioSessionIfOwned()
         if phase == .finalizing { phase = .idle }
-        return text
+        let resolved = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? snapshot : text
+        transcript = resolved
+        return resolved
     }
 
     func cancel() {
         endRecognition()
-        stopEngine()
+        stopAudioInput()
+        deactivateAudioSessionIfOwned()
         stopTicking()
         resumeFinal(with: transcript)
         phase = .idle
@@ -209,10 +249,16 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
             let configuration = CodexPromptAudioRecordingConfiguration.devicePromptDefaults
             try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options)
         case .handsFree:
+            let bluetoothInput: AVAudioSession.CategoryOptions
+            if #available(iOS 26.0, *) {
+                bluetoothInput = .allowBluetoothHFP
+            } else {
+                bluetoothInput = .allowBluetooth
+            }
             try session.setCategory(
                 .playAndRecord,
                 mode: .default,
-                options: [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers]
+                options: [.defaultToSpeaker, bluetoothInput, .allowBluetoothA2DP, .duckOthers]
             )
         }
         try session.setActive(true, options: [])
@@ -230,9 +276,11 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
         request.taskHint = .dictation
         request.addsPunctuation = true
         request.contextualStrings = Self.vocabulary
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
+        // Only force strictly on-device recognition when truly offline. While online,
+        // Apple's recognizer automatically uses on-device when healthy and falls back
+        // seamlessly to server recognition when local locale assets are unavailable.
+        let mustRunOnDevice = !disableOnDeviceForSession && !recognizer.isAvailable && recognizer.supportsOnDeviceRecognition
+        request.requiresOnDeviceRecognition = mustRunOnDevice
 
         let token = UUID()
         taskToken = token
@@ -259,14 +307,19 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     private func receive(text: String?, isFinal: Bool, error: NSError?, token: UUID) {
         guard token == taskToken else { return }
 
-        if let text {
-            if !text.isEmpty { consecutiveFailures = 0 }
-            transcript = Self.joined(settled, text)
-        }
+        let merged = Self.mergeRecognition(
+            settled: settled,
+            currentStretch: currentStretch,
+            incoming: text,
+            endsStretch: isFinal || error != nil
+        )
+        if merged.heardNewWords { consecutiveFailures = 0 }
+        settled = merged.settled
+        currentStretch = merged.currentStretch
+        transcript = merged.transcript
+
         guard isFinal || error != nil else { return }
 
-        // This stretch is over; what it heard is kept.
-        settled = transcript
         taskToken = UUID()
         feed.set(nil)
         task = nil
@@ -277,6 +330,21 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
             resumeFinal(with: transcript)
         case .listening:
             if let error, !Self.isSilence(error) {
+                log.warning("Speech stretch ended with error \(error.domain, privacy: .public) (\(error.code)): \(error.localizedDescription, privacy: .public)")
+                lastRecognitionError = Self.failureMessage(for: error)
+                disableOnDeviceForSession = true
+                if transcript.isEmpty,
+                   !triedFallbackLocale,
+                   let currentLocale = recognizer?.locale.identifier,
+                   !currentLocale.lowercased().hasPrefix("en_us"),
+                   !currentLocale.lowercased().hasPrefix("en-us"),
+                   let fallback = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+                   fallback.isAvailable || fallback.supportsOnDeviceRecognition {
+                    triedFallbackLocale = true
+                    recognizer = fallback
+                    beginRecognition()
+                    return
+                }
                 consecutiveFailures += 1
                 if consecutiveFailures >= Self.maximumConsecutiveFailures {
                     fail(Self.failureMessage(for: error))
@@ -287,6 +355,24 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
         case .idle, .failed:
             break
         }
+    }
+
+    /// Pure state transition for recognition callbacks. Never lets an empty
+    /// final result from iOS wipe words already captured in the current stretch.
+    nonisolated static func mergeRecognition(
+        settled: String,
+        currentStretch: String,
+        incoming: String?,
+        endsStretch: Bool
+    ) -> (settled: String, currentStretch: String, transcript: String, heardNewWords: Bool) {
+        let trimmed = incoming?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let heardNewWords = !trimmed.isEmpty
+        let updatedStretch = heardNewWords ? trimmed : currentStretch
+        if endsStretch {
+            let nextSettled = joined(settled, updatedStretch)
+            return (nextSettled, "", nextSettled, heardNewWords)
+        }
+        return (settled, updatedStretch, joined(settled, updatedStretch), heardNewWords)
     }
 
     private func endRecognition() {
@@ -300,7 +386,8 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
 
     private func fail(_ message: String) {
         endRecognition()
-        stopEngine()
+        stopAudioInput()
+        deactivateAudioSessionIfOwned()
         stopTicking()
         resumeFinal(with: transcript)
         phase = .failed(message)
@@ -341,6 +428,11 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
     // MARK: - Audio
 
     private func startEngine() throws {
+        stopAudioInput()
+        // Reset rebuilds the input node against the active AVAudioSession route
+        // (essential after AVSpeechSynthesizer playback or Bluetooth switches).
+        engine.reset()
+
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw TranscriberError.engineFailed }
@@ -352,7 +444,7 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
 
         engine.prepare()
         do { try engine.start() }
-        catch { stopEngine(); throw error }
+        catch { stopAudioInput(); throw error }
     }
 
     /// Built outside the main actor: the engine calls it on the audio thread.
@@ -374,12 +466,15 @@ final class RelaySpeechTranscriber: NSObject, ObservableObject {
         }
     }
 
-    private func stopEngine() {
+    private func stopAudioInput() {
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
         }
         if engine.isRunning { engine.stop() }
+    }
+
+    private func deactivateAudioSessionIfOwned() {
         if ownsAudioSession {
             ownsAudioSession = false
             try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
