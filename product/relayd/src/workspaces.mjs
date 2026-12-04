@@ -200,10 +200,14 @@ function browseWorkspaceForPath(workspacePath, { materialize = false } = {}) {
 
 function findDynamicWorkspaceById(id) {
   if (typeof id !== "string" || !id.startsWith("dir-")) return null;
-  const stack = [workspaceBrowseRoot];
+  // Walk breadth-first and skip dependency/build/system trees so shallow project
+  // folders resolve reliably after a daemon restart instead of burning the
+  // directory budget inside node_modules or DerivedData.
+  const queue = [workspaceBrowseRoot];
+  let head = 0;
   let visited = 0;
-  while (stack.length > 0 && visited < 5000) {
-    const current = stack.pop();
+  while (head < queue.length && visited < 5000) {
+    const current = queue[head++];
     visited += 1;
     let entries = [];
     try {
@@ -212,7 +216,7 @@ function findDynamicWorkspaceById(id) {
       continue;
     }
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
+      if (entry.name.startsWith(".") || PICKER_SKIP_DIRS.has(entry.name)) continue;
       const entryPath = safeRealDirectory(path.join(current, entry.name));
       if (!entryPath || !pathBelongsToRoot(entryPath, workspaceBrowseRoot)) continue;
       const workspace = browseWorkspaceForPath(entryPath);
@@ -220,7 +224,9 @@ function findDynamicWorkspaceById(id) {
         dynamicWorkspaces.set(workspace.id, workspace);
         return workspace;
       }
-      stack.push(entryPath);
+      if (!PICKER_LEAF_ONLY.has(entry.name)) {
+        queue.push(entryPath);
+      }
     }
   }
   return null;

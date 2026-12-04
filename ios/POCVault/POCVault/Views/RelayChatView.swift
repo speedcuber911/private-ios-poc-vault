@@ -987,8 +987,14 @@ struct RelayChatView: View {
                         .padding(.top, Self.turnSpacing)
                     }
                     if let error = viewModel.errorMessage {
-                        RelayStatusBanner(text: error)
-                            .padding(.top, Self.turnSpacing)
+                        VStack(alignment: .leading, spacing: 10) {
+                            RelayStatusBanner(text: error)
+                            if viewModel.workspaceFolderMissing, let onChooseProject {
+                                RelayButton("Choose a folder", variant: .secondary, size: .sm, action: onChooseProject)
+                                    .accessibilityIdentifier("relay-chat-missing-folder-picker")
+                            }
+                        }
+                        .padding(.top, Self.turnSpacing)
                     }
 
                     if viewModel.isLoadingThreadDetail {
@@ -5085,7 +5091,7 @@ private struct RelayFullLogRequest: Identifiable {
     let jobID: String
 }
 
-private enum RelayAIDataConsentPurpose: Equatable {
+enum RelayAIDataConsentPurpose: Equatable {
     case review
     case sendPrompt
 }
@@ -5096,7 +5102,7 @@ private struct RelayAIDataConsentRequest: Identifiable {
     let purpose: RelayAIDataConsentPurpose
 }
 
-private struct RelayAIDataConsentSheet: View {
+struct RelayAIDataConsentSheet: View {
     let provider: CodexProvider
     let purpose: RelayAIDataConsentPurpose
     let isConsentGranted: Bool

@@ -4622,6 +4622,221 @@ final class ManifestTests: XCTestCase {
         XCTAssertEqual(actualBlue, CGFloat(blue) / 255.0, accuracy: 0.003, file: file, line: line)
         XCTAssertEqual(actualAlpha, alpha, accuracy: 0.003, file: file, line: line)
     }
+
+    func testRootDoesNotFabricateHardcodedPocVaultWorkspaceFallback() throws {
+        let root = try AppSourceFixture.load("POCVault/POCVaultApp.swift")
+        XCTAssertFalse(root.contains("/srv/codex-workspaces/poc-vault"))
+        XCTAssertFalse(root.contains("return \"poc-vault\""))
+        XCTAssertTrue(root.contains("chatSessionStore.reset()"))
+        XCTAssertTrue(root.contains("workspaceStore.path(forWorkspaceID:"))
+    }
+
+    @MainActor
+    func testRelayChatSessionStoreResetClearsCachedMachineSessions() {
+        let store = RelayChatSessionStore(
+            client: makeOfflineCodexClient(),
+            capacity: 4,
+            isPinned: { _ in false }
+        )
+        let first = store.session(forFolderPath: "/home/komal/app", workspaceID: "dir-app")
+        XCTAssertEqual(store.cachedSessionCount, 1)
+
+        store.reset()
+        XCTAssertEqual(store.cachedSessionCount, 0)
+        let second = store.session(forFolderPath: "/home/komal/app", workspaceID: "dir-app")
+        XCTAssertFalse(first === second, "Reset must drop previous machine view models so stale thread IDs cannot leak")
+    }
+
+    @MainActor
+    func testRelayWorkspaceStoreResolvesFolderPathByWorkspaceID() {
+        let store = RelayWorkspaceStore()
+        store.adoptWorkspaceID("dir-komal-app", forPath: "/home/komal/app/")
+        XCTAssertEqual(store.path(forWorkspaceID: "dir-komal-app"), "/home/komal/app")
+        XCTAssertNil(store.path(forWorkspaceID: "dir-unknown"))
+    }
+
+    func testSidebarSessionSelectionMatchesRawSessionAndJobIDs() throws {
+        let thread = try decodeCodexThread("""
+        {
+          "id": "019e46a3-aaaa-7000-8000-000000000099",
+          "sessionId": "019e46a3-aaaa-7000-8000-000000000099",
+          "workspaceId": "dir-app",
+          "provider": "claude",
+          "lastJobId": "job-99",
+          "lastPrompt": "Check sidebar highlight"
+        }
+        """)
+        let item = CodexThreadFeedItem(source: .thread(thread))
+        XCTAssertTrue(RelayWorkspacesSidebar.matchesSessionSelection(item, selectedID: "019e46a3-aaaa-7000-8000-000000000099"))
+        XCTAssertTrue(RelayWorkspacesSidebar.matchesSessionSelection(item, selectedID: "job-99"))
+        XCTAssertTrue(RelayWorkspacesSidebar.matchesSessionSelection(item, selectedID: item.id))
+        XCTAssertFalse(RelayWorkspacesSidebar.matchesSessionSelection(item, selectedID: "other-session"))
+        XCTAssertFalse(RelayWorkspacesSidebar.matchesSessionSelection(item, selectedID: nil))
+    }
+
+    @MainActor
+    func testOpenThread404ClearsStaleSessionIDWhilePreservingFolderScope() async throws {
+        let thread = try decodeCodexThread("""
+        {
+          "id": "019e46a3-bbbb-7000-8000-000000000001",
+          "sessionId": "019e46a3-bbbb-7000-8000-000000000001",
+          "workspaceId": "dir-app",
+          "workspaceName": "App",
+          "provider": "claude",
+          "lastPrompt": "Old sidebar chat",
+          "lastResult": "Cached preview"
+        }
+        """)
+        let model = RelayChatViewModel(
+            client: makeOfflineCodexClient(),
+            workspaceID: "dir-app",
+            workspacePath: "/home/komal/app",
+            fetchThreadDetail: { _, _, _ in
+                throw CodexClientError.httpFailure(404, "thread not found")
+            }
+        )
+
+        await model.openThread(thread)
+
+        XCTAssertNil(model.nativeSessionID, "A 404 thread must clear its dead session ID so follow-ups start fresh")
+        XCTAssertNil(model.watchedSessionID, "A 404 thread must not keep polling every 2 seconds")
+        XCTAssertEqual(model.workspaceID, "dir-app")
+        XCTAssertEqual(model.messages.first?.text, "Old sidebar chat")
+        XCTAssertEqual(
+            model.errorMessage,
+            "This conversation is no longer on this machine. Send a message to start a fresh chat in this folder."
+        )
+    }
+
+    @MainActor
+    func testOpenThreadBeforeBootstrapRestoresExactThreadModelWhenModelsArrive() async throws {
+        let descriptors = try decodeCodexModels("""
+        [
+          { "id": "claude-code-default", "label": "Claude Code", "provider": "claude", "modes": ["task"], "effortLevels": ["low", "medium", "high", "xhigh"] },
+          { "id": "claude-code-opus", "label": "Claude Code · Opus", "provider": "claude", "modes": ["task"], "taskModel": "opus", "effortLevels": ["low", "medium", "high", "xhigh"] }
+        ]
+        """)
+        let detail = try CodexClient.makeDecoder().decode(CodexThreadDetail.self, from: Data("""
+        {
+          "thread": {
+            "id": "019e46a3-cccc-7000-8000-000000000001",
+            "sessionId": "019e46a3-cccc-7000-8000-000000000001",
+            "workspaceId": "dir-app",
+            "provider": "claude",
+            "model": "opus",
+            "lastPrompt": "Refactor parser"
+          },
+          "messages": [
+            { "role": "user", "text": "Refactor parser" }
+          ],
+          "jobs": [
+            { "id": "job-opus", "status": "succeeded", "provider": "claude", "model": "opus", "reasoningEffort": "xhigh" }
+          ]
+        }
+        """.utf8))
+        let (suite, defaults) = try reasoningDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let model = RelayChatViewModel(
+            client: makeOfflineCodexClient(),
+            workspaceID: "dir-app",
+            workspacePath: "/home/komal/app",
+            fetchModels: { descriptors },
+            fetchThreadDetail: { _, _, _ in detail },
+            effortDefaults: defaults
+        )
+
+        // Sidebar opens the thread before bootstrap() has populated models.
+        await model.openThread(detail.thread)
+        XCTAssertNil(model.selectedChoice)
+
+        // When bootstrap's model list lands, the thread's exact model & effort restore.
+        await model.refreshModels()
+        XCTAssertEqual(model.selectedChoice?.model.id, "claude-code-opus")
+        XCTAssertEqual(model.effectiveEffort, .xhigh)
+    }
+
+    @MainActor
+    func testSendCurrentPromptRefreshesModelsWhenEmptyBeforeSending() async throws {
+        let descriptors = try decodeCodexModels("""
+        [
+          { "id": "codex-cli", "label": "Codex", "provider": "codex", "modes": ["task"] }
+        ]
+        """)
+        let createdResponse = try CodexClient.makeDecoder().decode(CodexCreateJobResponse.self, from: Data("""
+        {
+          "id": "job-sent-1",
+          "status": "queued",
+          "job": {
+            "id": "job-sent-1",
+            "status": "queued",
+            "workspaceId": "dir-app",
+            "provider": "codex",
+            "prompt": "Run tests"
+          }
+        }
+        """.utf8))
+        var submittedRequests: [CodexCreateJobRequest] = []
+        let emptyPage = try CodexClient.makeDecoder().decode(
+            RelayTimelinePage.self,
+            from: Data(#"{"events":[],"next":0,"complete":true}"#.utf8)
+        )
+        let offlineLive = RelayChatLiveSource(
+            jobEvents: { _, _, _, _ in AsyncThrowingStream { $0.finish() } },
+            timelinePage: { _, _ in emptyPage },
+            chatEvents: { _ in AsyncThrowingStream { $0.finish() } },
+            history: { _ in ([], []) },
+            pendingApprovals: { [] },
+            pause: { _ in }
+        )
+        let model = RelayChatViewModel(
+            client: makeOfflineCodexClient(),
+            workspaceID: "dir-app",
+            workspacePath: "/home/komal/app",
+            fetchModels: { descriptors },
+            submitJob: { request in
+                submittedRequests.append(request)
+                return createdResponse
+            },
+            live: offlineLive
+        )
+        model.prompt = "Run tests"
+        await model.sendCurrentPrompt()
+
+        XCTAssertEqual(submittedRequests.count, 1)
+        XCTAssertEqual(submittedRequests.first?.workspaceId, "dir-app")
+        XCTAssertEqual(model.selectedChoice?.model.id, "codex-cli")
+        XCTAssertTrue(model.prompt.isEmpty)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testEnsureWorkspaceRegistered404FlagsMissingFolderWithCleanMessage() async throws {
+        let descriptors = try decodeCodexModels("""
+        [
+          { "id": "codex-cli", "label": "Codex", "provider": "codex", "modes": ["task"] }
+        ]
+        """)
+        let model = RelayChatViewModel(
+            client: makeOfflineCodexClient(),
+            workspaceID: nil,
+            workspacePath: "/home/komal/deleted-worktree",
+            fetchModels: { descriptors },
+            selectWorkspace: { _ in
+                throw CodexClientError.httpFailure(404, "workspace directory was not found")
+            }
+        )
+        await model.refreshModels()
+        model.prompt = "Check status"
+        await model.sendCurrentPrompt()
+
+        XCTAssertTrue(model.workspaceFolderMissing)
+        XCTAssertEqual(
+            model.errorMessage,
+            "That folder no longer exists on this machine. Choose another folder to run this."
+        )
+        XCTAssertEqual(model.prompt, "Check status", "A missing-folder failure must keep the user's draft intact")
+    }
 }
 
 /// Loads app sources for design-rule tests that grep Swift files on disk.

@@ -659,6 +659,7 @@ enum RelayCarNarration {
         /// A question about the work, answered without bothering the agent.
         case answer
         case approve, deny, stop, newChat, sayAgain, nevermind
+        case switchFolder, switchChat, retry
     }
 
     struct Reply: Equatable {
@@ -786,6 +787,70 @@ enum RelayCarNarration {
         }
         if ["never mind", "nevermind", "forget it", "cancel", "cancel that", "nothing"].contains(words) {
             return .nevermind
+        }
+        if ["switch folder", "change folder", "pick a folder", "choose a folder", "open folders"].contains(words) {
+            return .switchFolder
+        }
+        if ["switch chat", "switch session", "recent chats", "show chats", "open chats"].contains(words) {
+            return .switchChat
+        }
+        if (brief.kind == .failed || brief.kind == .stopped),
+           ["retry", "try again", "run it again", "redo that"].contains(words) {
+            return .retry
+        }
+        return nil
+    }
+
+    /// Matches a spoken reply against a single-choice question's options, by label or ordinal ("first", "option 2").
+    static func matchedOption(
+        for said: String,
+        options: [CodexApprovalQuestion.Option]
+    ) -> CodexApprovalQuestion.Option? {
+        guard !options.isEmpty else { return nil }
+        let words = normalized(said)
+        guard !words.isEmpty else { return nil }
+
+        // 1. Exact label match
+        if let exact = options.first(where: { normalized($0.label) == words }) {
+            return exact
+        }
+        // 2. Spoken phrase contains an option label (prefer longest label so "Postgres 16" beats "Postgres")
+        let byLength = options.sorted { $0.label.count > $1.label.count }
+        for option in byLength {
+            let label = normalized(option.label)
+            guard label.count >= 2 else { continue }
+            if words == label
+                || words.hasPrefix(label + " ")
+                || words.hasSuffix(" " + label)
+                || words.contains(" " + label + " ") {
+                return option
+            }
+        }
+        // 3. Explicit ordinal ("option 1", "first one", "second", "last one")
+        if ["last", "last one", "the last", "the last one"].contains(words) {
+            return options.last
+        }
+        let multiWordOrdinals: [(Int, [String])] = [
+            (0, ["first one", "option 1", "option one", "number 1", "number one", "choice 1", "choice one"]),
+            (1, ["second one", "option 2", "option two", "number 2", "number two", "choice 2", "choice two"]),
+            (2, ["third one", "option 3", "option three", "number 3", "number three", "choice 3", "choice three"]),
+            (3, ["fourth one", "option 4", "option four", "number 4", "number four", "choice 4", "choice four"]),
+        ]
+        for (index, cues) in multiWordOrdinals where index < options.count {
+            if cues.contains(where: { words == $0 || words.hasSuffix(" " + $0) || words.hasPrefix($0 + " ") }) {
+                return options[index]
+            }
+        }
+        let exactSingleOrdinals: [(Int, [String])] = [
+            (0, ["1", "one", "first", "the first"]),
+            (1, ["2", "two", "second", "the second"]),
+            (2, ["3", "three", "third", "the third"]),
+            (3, ["4", "four", "fourth", "the fourth"]),
+        ]
+        for (index, cues) in exactSingleOrdinals where index < options.count {
+            if cues.contains(words) {
+                return options[index]
+            }
         }
         return nil
     }
@@ -1208,6 +1273,9 @@ struct RelayCarModeCoverModifier: ViewModifier {
     /// Before the cover appears: car mode sends through the composer's field.
     let onPresent: () -> Void
     let onDismiss: () -> Void
+    var sessions: [CodexThreadFeedItem] = []
+    var onSelectSession: ((CodexThreadFeedItem) -> Void)? = nil
+    var onRefreshSessions: (() -> Void)? = nil
 
     private struct Session: Identifiable {
         let id = "car-mode"
@@ -1232,7 +1300,10 @@ struct RelayCarModeCoverModifier: ViewModifier {
                     onStop: onStop,
                     onStartChatInFolder: onStartChatInFolder,
                     onNewChat: onNewChat,
-                    onExit: { isPresented.wrappedValue = false }
+                    onExit: { isPresented.wrappedValue = false },
+                    sessions: sessions,
+                    onSelectSession: onSelectSession,
+                    onRefreshSessions: onRefreshSessions
                 )
                 .environment(\.relayTheme, theme)
             }
@@ -1244,16 +1315,16 @@ struct RelayCarModeCoverModifier: ViewModifier {
 
 // MARK: - Screen
 
-/// Car mode, built on the grammar of the system's Now Playing and call
-/// screens, which a driver already reads without thinking.
+/// Car mode: a layered automotive voice cockpit built for a dashboard-mounted phone.
 ///
-/// A large tile is the state at a glance. Its glyph is what the agent is doing
-/// (a terminal, a pencil, a check), and it takes a colour only when the state
-/// needs the driver: amber to approve, green when it is done, red when it
-/// failed. Under it, one line says what is happening and a quieter line says
-/// more. A thin bar keeps time while it works. Three round controls sit where
-/// the thumb lands and keep their places: a second action on the left, the
-/// main one in the middle, Repeat on the right.
+/// Four distinct spatial layers eliminate box-on-box clutter and maximize peripheral legibility:
+/// 0. Atmospheric telemetry canvas with dual state-reactive radial blooms.
+/// 1. Minimal top chrome with zero-truncation workspace/model identity and unified switcher.
+/// 2. Interactive 60-tick chrono-acoustic center dial paired with an open editorial stage
+///    (when idle/listening) or an elevated glass telemetry/decision card (when active/reviewing).
+/// 3. Anchored frosted cockpit console with oversized ergonomic thumb targets, hands-free
+///    silence auto-send, in-car quick actions, interactive question choices, and seamless
+///    in-place session/folder/agent switching.
 struct RelayCarModeView: View {
     @ObservedObject var viewModel: RelayChatViewModel
     @ObservedObject var powerModel: RelayMachinePowerModel
@@ -1268,6 +1339,10 @@ struct RelayCarModeView: View {
     /// A fresh conversation in this folder with the same agent.
     let onNewChat: () -> Void
     let onExit: () -> Void
+    /// Recent chats and active runs across the machine for seamless in-car switching.
+    var sessions: [CodexThreadFeedItem] = []
+    var onSelectSession: ((CodexThreadFeedItem) -> Void)? = nil
+    var onRefreshSessions: (() -> Void)? = nil
 
     @Environment(\.relayTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
@@ -1276,14 +1351,20 @@ struct RelayCarModeView: View {
     @StateObject private var voice = RelayCarVoice()
     @StateObject private var narrator = RelayCarNarrator()
     @AppStorage("relay.carMode.speaksUpdates") private var speaksUpdates = true
+    @AppStorage("relay.carMode.autoSend") private var autoSendEnabled = true
     @State private var notice: Notice?
+    /// The sentence currently being spoken so the driver can glance over road noise.
+    @State private var activeSpokenLine: String?
     /// News that arrived while the user was talking; said once they finish.
     @State private var heldAnnouncement: String?
     @State private var idleTimerWasDisabled = false
-    @State private var picker: Picker?
-    /// Applied once the folder list has gone, so the chat underneath is not
-    /// swapped while a sheet is still on its way down.
+    @State private var activeSheet: CockpitSheet?
+    /// Applied once the switcher sheet dismisses cleanly.
     @State private var pendingFolder: CodexWorkspace?
+    @State private var pendingSession: CodexThreadFeedItem?
+    @State private var pendingConsentPrompt: (provider: CodexProvider, text: String)?
+    /// Smooth 0...1 countdown sweep for hands-free silence auto-send.
+    @State private var autoSendProgress: Double = 0
     /// When the narrator last gave progress, and how many steps it covered.
     @State private var progressSpokenAt = Date.distantPast
     @State private var progressSpokenSteps = 0
@@ -1294,69 +1375,89 @@ struct RelayCarModeView: View {
         let id = UUID()
         let text: String
         let isProblem: Bool
-        /// Overrides the usual tick or warning.
         var symbol: String? = nil
     }
 
-    private enum Picker: String, Identifiable {
-        case agent
-        case folder
+    enum SwitcherTab: String, CaseIterable, Identifiable {
+        case chats = "Chats"
+        case folders = "Folders"
+        case agent = "Agent"
 
         var id: String { rawValue }
     }
 
+    private enum CockpitSheet: Identifiable {
+        case switcher(SwitcherTab)
+        case activity
+        case fullReply(title: String, body: String)
+        case consent(CodexProvider)
+
+        var id: String {
+            switch self {
+            case .switcher(let tab): return "switcher-\(tab.rawValue)"
+            case .activity: return "activity"
+            case .fullReply: return "full-reply"
+            case .consent(let provider): return "consent-\(provider.rawValue)"
+            }
+        }
+    }
+
     private enum Metric {
-        static let margin: CGFloat = 24
+        static let margin: CGFloat = 20
         static let bar: CGFloat = 44
     }
 
-    /// What the screen shows for one state, worked out once per render.
+    private struct QuickAction: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        var emphasized = false
+        let action: () -> Void
+    }
+
+    /// What the cockpit displays for one state, derived once per render.
     private struct Face {
-        enum Tone { case neutral, warning, success, danger }
+        enum Tone: Equatable { case neutral, active, listening, warning, success, danger }
 
         enum Glyph: Equatable {
-            /// The agent's own mark, while nothing is happening.
-            case mark
-            /// The microphone's levels, while the driver talks.
+            case readyAcoustic
             case levels
             case symbol(String)
-            /// A step's symbol inside a turning ring.
             case busy(String)
         }
 
+        enum Presentation: Equatable {
+            /// Open, breathable typography directly on the atmospheric stage (idle/listening).
+            case editorial
+            /// Elevated layered glass telemetry or decision card (working/approval/question/done/failed).
+            case elevatedCard
+        }
+
         struct Progress {
-            /// Nil when there is no plan to measure against.
             var fraction: Double?
             var startedAt: Date?
             var trailing: String?
+            var taskCount: (done: Int, total: Int)?
+            var activeSubagents: Int = 0
         }
 
         var tone: Tone = .neutral
+        var presentation: Presentation = .editorial
+        var badge: String
         var glyph: Glyph
         var title: String
         var titleMuted = false
-        var titleIsCode = false
         var subtitle: String?
         var subtitleTinted = false
-        var progress: Progress?
-    }
-
-    /// One of the three round controls.
-    private struct Control {
-        enum Style { case plain, danger, primary, approve }
-
-        let id: String
-        let label: String
-        let symbol: String
-        var style: Style = .plain
-        var enabled = true
-        var hidden = false
-        var busy = false
-        /// The microphone's level, for a ring that breathes with the voice.
-        var level: Double = 0
-        /// Drawn instead of the symbol when set.
-        var mark: CodexProvider? = nil
-        let action: () -> Void
+        var commandPreview: String? = nil
+        var recentSteps: [RelayCarModeStatus.Step] = []
+        var progress: Progress? = nil
+        var questionPrompt: (approval: CodexApproval, question: CodexApprovalQuestion)? = nil
+        var fullReplyText: String? = nil
+        var canInspectActivity = false
+        var canRetry = false
+        var needsFolderAction = false
+        var needsExitToAnswer = false
     }
 
     private var status: RelayCarModeStatus {
@@ -1370,6 +1471,29 @@ struct RelayCarModeView: View {
 
     private var isRunning: Bool {
         viewModel.isStreaming || viewModel.hasActiveConversationJob
+    }
+
+    private var hasBoundFolder: Bool {
+        viewModel.workspacePath?.trimmedNonEmpty != nil || viewModel.workspaceID?.trimmedNonEmpty != nil
+    }
+
+    private var isChatOnlyMode: Bool {
+        viewModel.selectedChoice?.mode == .chat && !hasBoundFolder
+    }
+
+    private var needsFolderSelection: Bool {
+        (viewModel.needsProjectForTask || viewModel.workspaceFolderMissing)
+            && onStartChatInFolder != nil
+            && !isRunning
+    }
+
+    private var backgroundNeedsAttention: Bool {
+        let currentSession = viewModel.nativeSessionID
+        return sessions.contains { item in
+            guard item.status == .waitingForApproval else { return false }
+            if let currentSession, item.sessionID == currentSession { return false }
+            return true
+        }
     }
 
     /// The harness by name, for sentences: "Claude Code is done."
@@ -1386,6 +1510,10 @@ struct RelayCarModeView: View {
         viewModel.pickerSections.restricted(to: viewModel.currentSessionProvider)
     }
 
+    private var lastUserPrompt: String? {
+        viewModel.messages.last(where: { $0.role == .user })?.text.trimmedNonEmpty
+    }
+
     var body: some View {
         let current = status
         let face = face(for: current)
@@ -1393,64 +1521,97 @@ struct RelayCarModeView: View {
         GeometryReader { geometry in
             let size = geometry.size
             let landscape = size.width > size.height
-            let compact = !landscape && size.height < 700
-            VStack(spacing: 0) {
-                topBar(provider: provider)
-                if landscape {
-                    let side = max(120, min(size.height - Metric.bar - 24, size.width * 0.4))
-                    HStack(alignment: .center, spacing: 32) {
-                        tile(face, provider: provider)
-                            .frame(width: side, height: side)
-                        VStack(alignment: .leading, spacing: 0) {
-                            // Short but wide: two lines of its words fit beside the tile.
-                            textBlock(face, compact: true, subtitleLines: 2)
-                            progressRow(face)
-                                .padding(.top, 12)
-                            controlsRow(current, compact: true)
-                                .padding(.top, 14)
-                        }
+            let compact = !landscape && size.height < 740
+
+            ZStack {
+                // Layer 0: Atmospheric dual-bloom telemetry backdrop
+                cockpitBackdrop(tone: face.tone, provider: provider, landscape: landscape)
+
+                VStack(spacing: 0) {
+                    // Layer 1: Minimal zero-truncation top bar
+                    topBar(provider: provider, tone: face.tone)
+                        .padding(.bottom, landscape ? 8 : (compact ? 6 : 10))
+
+                    // Layer 2 & 3: Stage + Anchored Frosted Cockpit Console
+                    if landscape {
+                        landscapeStage(face: face, status: current, provider: provider, size: size)
+                    } else {
+                        portraitStage(face: face, status: current, provider: provider, size: size, compact: compact)
                     }
-                    .frame(maxHeight: .infinity)
-                } else {
-                    tile(face, provider: provider)
-                        .padding(.top, compact ? 4 : 12)
-                    textBlock(face, compact: compact)
-                        .padding(.top, compact ? 18 : 28)
-                    progressRow(face)
-                        .padding(.top, compact ? 12 : 18)
-                    controlsRow(current, compact: compact)
-                        .padding(.top, compact ? 16 : 26)
                 }
+                .padding(.horizontal, Metric.margin)
+                .padding(.top, landscape ? 4 : 6)
+                .padding(.bottom, landscape ? 8 : (compact ? 6 : 12))
+                .frame(width: size.width, height: size.height)
             }
-            .padding(.horizontal, Metric.margin)
-            .padding(.bottom, compact ? 6 : 12)
-            .frame(width: size.width, height: size.height)
             .overlay(alignment: .top) {
                 banners
-                    .padding(.top, Metric.bar + 6)
+                    .padding(.top, Metric.bar + (landscape ? 10 : 12))
                     .padding(.horizontal, Metric.margin)
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: current.kind)
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: listener.isActive)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: voice.isSpeaking)
         }
-        .background(theme.surface0.ignoresSafeArea())
         .preferredColorScheme(theme.colorScheme)
-        .sheet(item: $picker, onDismiss: applyPendingFolder) { picker in
-            switch picker {
-            case .agent:
-                RelayCarAgentPicker(
+        .sheet(item: $activeSheet, onDismiss: applyPendingSwitch) { sheet in
+            switch sheet {
+            case .switcher(let initialTab):
+                RelayCarCockpitSwitcher(
+                    initialTab: initialTab,
+                    client: client,
+                    currentFolderPath: viewModel.workspacePath,
+                    currentSessionID: viewModel.nativeSessionID,
+                    currentJobID: viewModel.activeConversationJob?.id,
+                    startsNewChatOnFolderChange: !viewModel.messages.isEmpty,
+                    sessions: sessions,
                     sections: sections,
-                    selected: viewModel.selectedChoice,
-                    lockedTo: viewModel.currentSessionProvider,
-                    onPick: { viewModel.selectChoice($0) }
+                    selectedChoice: viewModel.selectedChoice,
+                    lockedProvider: viewModel.currentSessionProvider,
+                    canSwitchFolder: onStartChatInFolder != nil,
+                    canSwitchSession: onSelectSession != nil,
+                    autoSendEnabled: $autoSendEnabled,
+                    speaksUpdates: $speaksUpdates,
+                    onNewChat: { startNewChat() },
+                    onPickSession: { pendingSession = $0 },
+                    onPickFolder: { pendingFolder = $0 },
+                    onPickChoice: { viewModel.selectChoice($0) },
+                    onRefreshSessions: onRefreshSessions
                 )
                 .environment(\.relayTheme, theme)
-            case .folder:
-                RelayCarFolderPicker(
-                    client: client,
-                    currentPath: viewModel.workspacePath,
-                    startsNewChat: !viewModel.messages.isEmpty,
-                    onPick: { pendingFolder = $0 }
+            case .activity:
+                RelayCarActivitySheet(
+                    agentName: agentName,
+                    folderName: headerTitle,
+                    status: current,
+                    timeline: activeRunTimeline
+                )
+                .environment(\.relayTheme, theme)
+            case .fullReply(let title, let body):
+                RelayCarReplySheet(
+                    title: title,
+                    bodyText: body,
+                    onReadAloud: { say(body) }
+                )
+                .environment(\.relayTheme, theme)
+            case .consent(let provider):
+                RelayAIDataConsentSheet(
+                    provider: provider,
+                    purpose: .sendPrompt,
+                    isConsentGranted: RelayAIDataConsentStore.hasConsent(for: provider),
+                    onAllow: {
+                        RelayAIDataConsentStore.grantConsent(for: provider)
+                        let pending = pendingConsentPrompt
+                        pendingConsentPrompt = nil
+                        activeSheet = nil
+                        if let pending {
+                            forward(pending.text, confirmation: nil)
+                        }
+                    },
+                    onCancel: {
+                        pendingConsentPrompt = nil
+                        activeSheet = nil
+                    }
                 )
                 .environment(\.relayTheme, theme)
             }
@@ -1463,22 +1624,35 @@ struct RelayCarModeView: View {
             narrator.machine = { [client] instructions, prompt in
                 try await client.narrate(instructions: instructions, prompt: prompt)
             }
+            if viewModel.models.isEmpty, !powerModel.isDown {
+                Task { await viewModel.refreshModels() }
+            }
+            onRefreshSessions?()
         }
         .onDisappear {
             listener.cancel()
             voice.stop()
+            autoSendProgress = 0
             UIApplication.shared.isIdleTimerDisabled = idleTimerWasDisabled
         }
         .onChange(of: status) { previous, current in
             announce(from: previous, to: current)
         }
         .onChange(of: listener.phase) { _, phase in
+            if phase != .listening {
+                autoSendProgress = 0
+            }
             if case .failed(let message) = phase {
                 show(message, isProblem: true)
             }
             if !listener.isActive, let held = heldAnnouncement {
                 heldAnnouncement = nil
-                if speaksUpdates { voice.speak(held) }
+                if speaksUpdates { speakLine(held) }
+            }
+        }
+        .onChange(of: voice.isSpeaking) { _, speaking in
+            if !speaking {
+                activeSpokenLine = nil
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -1486,6 +1660,109 @@ struct RelayCarModeView: View {
             if phase != .active {
                 listener.cancel()
                 voice.stop()
+                autoSendProgress = 0
+            }
+        }
+        // Hands-free silence auto-send: resets cleanly on every new spoken word.
+        .task(id: "\(listener.phase == .listening)|\(autoSendEnabled)|\(listener.transcript)") {
+            await runAutoSendCountdownIfNeeded()
+        }
+        // When switching folders or sessions in-place, ensure the new chat loads models immediately.
+        .task(id: ObjectIdentifier(viewModel)) {
+            if viewModel.models.isEmpty, !powerModel.isDown {
+                await viewModel.refreshModels()
+            }
+        }
+    }
+
+    private var activeRunTimeline: RelayTimeline? {
+        if let jobID = viewModel.activeConversationJob?.id {
+            return viewModel.timeline(forJobID: jobID)
+        }
+        if let lastJob = viewModel.messages.last(where: { $0.job != nil })?.job {
+            return viewModel.timeline(forJobID: lastJob.id) ?? viewModel.messages.last(where: { $0.job?.id == lastJob.id })?.historyTimeline
+        }
+        return nil
+    }
+
+    // MARK: Cockpit Layouts
+
+    private func portraitStage(
+        face: Face,
+        status: RelayCarModeStatus,
+        provider: CodexProvider?,
+        size: CGSize,
+        compact: Bool
+    ) -> some View {
+        let isCard = face.presentation == .elevatedCard
+        let dialSize: CGFloat = {
+            if isCard {
+                return min(max(compact ? 128 : 148, size.height * (compact ? 0.17 : 0.19)), 176)
+            }
+            return min(max(compact ? 156 : 182, size.height * (compact ? 0.21 : 0.23)), 214)
+        }()
+        return VStack(spacing: 0) {
+            Spacer(minLength: compact ? 4 : 8)
+
+            instrumentCluster(face: face, status: status, dialSize: dialSize, compact: compact)
+
+            Spacer(minLength: compact ? 12 : 18)
+
+            midStageContent(face: face, status: status, compact: compact)
+
+            Spacer(minLength: compact ? 14 : 20)
+
+            cockpitConsole(status: status, compact: compact)
+        }
+    }
+
+    private func landscapeStage(
+        face: Face,
+        status: RelayCarModeStatus,
+        provider: CodexProvider?,
+        size: CGSize
+    ) -> some View {
+        let dialSize = min(max(124, size.height - Metric.bar - 102), 180)
+        return HStack(alignment: .center, spacing: 22) {
+            VStack(spacing: 10) {
+                instrumentCluster(face: face, status: status, dialSize: dialSize, compact: true)
+            }
+            .frame(width: min(max(size.width * 0.36, 210), 290))
+            .frame(maxHeight: .infinity)
+
+            VStack(spacing: 12) {
+                midStageContent(face: face, status: status, compact: true)
+                    .frame(maxHeight: .infinity)
+
+                cockpitConsole(status: status, compact: true)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    // MARK: Backdrop
+
+    private func cockpitBackdrop(tone: Face.Tone, provider: CodexProvider?, landscape: Bool) -> some View {
+        let subtleTint: Color? = switch tone {
+        case .listening: listeningAccent
+        case .warning: theme.statusWarning
+        case .danger: theme.statusDanger
+        case .neutral, .active, .success: nil
+        }
+        return ZStack {
+            theme.surface0.ignoresSafeArea()
+            if let subtleTint {
+                LinearGradient(
+                    colors: [
+                        subtleTint.opacity(theme.isDark ? 0.08 : 0.05),
+                        Color.clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             }
         }
     }
@@ -1494,120 +1771,232 @@ struct RelayCarModeView: View {
 
     private func face(for status: RelayCarModeStatus) -> Face {
         let agent = agentName(for: status)
+
         if listener.isActive {
             let heard = listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sub: String = {
+                if listener.phase == .finalizing { return "Catching your last words…" }
+                if autoSendProgress > 0.05 { return "Sending in a moment. Keep speaking to add more." }
+                if status.kind == .needsApproval { return "Say “Yes” to approve, “No” to deny, or ask a question" }
+                if status.kind == .needsAnswer { return "Say your choice or “option 1”" }
+                if isRunning { return "Ask “How’s it going?”, say “Stop”, or steer the run" }
+                return autoSendEnabled ? "Pause when done to send automatically" : "Tap Send when you finish speaking"
+            }()
             return Face(
+                tone: .listening,
+                presentation: .editorial,
+                badge: listener.phase == .finalizing ? "FINISHING" : (autoSendProgress > 0.05 ? "AUTO-SENDING" : "LISTENING"),
                 glyph: .levels,
                 title: heard.isEmpty ? "Listening…" : heard,
                 titleMuted: heard.isEmpty,
-                subtitle: listener.phase == .finalizing ? "Catching your last words…" : "Tap Send when you're done"
+                subtitle: sub
             )
         }
+
+        if needsFolderSelection && viewModel.messages.isEmpty {
+            return Face(
+                tone: .warning,
+                presentation: .editorial,
+                badge: "FOLDER NEEDED",
+                glyph: .symbol("folder.badge.plus"),
+                title: viewModel.workspaceFolderMissing ? "That folder wasn’t found" : "Pick a folder to code",
+                subtitle: "Choose a workspace so \(agent) can read files, run tests, and ship changes.",
+                needsFolderAction: true
+            )
+        }
+
         switch status.kind {
         case .ready:
-            return Face(glyph: .mark, title: "What should \(agent) do?", subtitle: "Tap Talk and say it")
+            if isChatOnlyMode {
+                return Face(
+                    tone: .neutral,
+                    presentation: .editorial,
+                    badge: "READY",
+                    glyph: .readyAcoustic,
+                    title: "Ask anything, hands-free",
+                    subtitle: "Tap to speak, or pick a folder to code with an agent."
+                )
+            }
+            return Face(
+                tone: .neutral,
+                presentation: .editorial,
+                badge: "READY",
+                glyph: .readyAcoustic,
+                title: "What should \(agent) do?",
+                subtitle: "Tap to speak, or run a quick check below."
+            )
         case .sending:
             return Face(
-                glyph: .symbol("arrow.up"),
+                tone: .active,
+                presentation: .elevatedCard,
+                badge: "SENDING",
+                glyph: .busy("arrow.up"),
                 title: status.prompt.map { "“\($0)”" } ?? "Sending…",
-                subtitle: "Sending to \(agent)"
+                subtitle: "Handing off to \(agent)"
             )
         case .working:
             return workingFace(status, agent: agent)
         case .needsApproval:
-            guard status.approval != nil else {
+            guard let approval = status.approval else {
                 return Face(
                     tone: .warning,
-                    glyph: .symbol("hand.raised"),
-                    title: "Loading the request…",
+                    presentation: .elevatedCard,
+                    badge: "APPROVAL",
+                    glyph: .busy("hand.raised.fill"),
+                    title: "Loading permission request…",
                     titleMuted: true,
-                    subtitle: "\(agent) needs your OK",
+                    subtitle: "\(agent) paused and wants your OK",
                     subtitleTinted: true
                 )
             }
-            // The command itself is the thing to approve; its reason comes
-            // from what the agent said just before asking.
-            let command = status.approval?.command == nil ? nil : status.progress
+            let command = approval.command?.trimmedNonEmpty
             return Face(
                 tone: .warning,
-                glyph: .symbol("hand.raised"),
-                title: command ?? status.detail ?? "Approve this?",
-                titleIsCode: command != nil,
-                subtitle: status.message ?? "\(agent) needs your OK",
-                subtitleTinted: status.message == nil
+                presentation: .elevatedCard,
+                badge: "APPROVAL NEEDED",
+                glyph: .symbol("hand.raised.fill"),
+                title: command != nil ? (status.detail ?? "Approve command?") : (status.detail ?? "Approve this action?"),
+                subtitle: status.message ?? "\(agent) paused before continuing. Tap below or speak “Yes” / “No”.",
+                subtitleTinted: status.message == nil,
+                commandPreview: command ?? (approval.command != nil ? status.progress : nil)
             )
         case .needsAnswer:
+            let interactiveQuestion: (CodexApproval, CodexApprovalQuestion)? = {
+                guard let approval = status.approval,
+                      let questions = approval.questions,
+                      questions.count == 1,
+                      let first = questions.first,
+                      !first.isOpenEnded,
+                      !first.allowsMultiple,
+                      !first.options.isEmpty,
+                      first.options.count <= 4 else { return nil }
+                return (approval, first)
+            }()
             return Face(
                 tone: .warning,
-                glyph: .symbol("questionmark"),
-                title: status.detail ?? "It has a question.",
-                subtitle: "Answer it on the chat screen",
-                subtitleTinted: true
+                presentation: .elevatedCard,
+                badge: "QUESTION",
+                glyph: .symbol("questionmark.bubble.fill"),
+                title: status.detail ?? "\(agent) has a question.",
+                subtitle: interactiveQuestion != nil
+                    ? "Tap a choice below, or tap Talk and say it."
+                    : "This needs a detailed answer on the chat screen.",
+                subtitleTinted: interactiveQuestion == nil,
+                questionPrompt: interactiveQuestion,
+                needsExitToAnswer: interactiveQuestion == nil
             )
         case .done:
-            let lead = RelayCarModeText.lead(status.detail ?? "", minimum: 24, limit: 90).lead
+            let parts = RelayCarModeText.lead(status.detail ?? "", minimum: 24, limit: 110)
+            let badgeText = took(status).map { "DONE · \($0.uppercased())" } ?? "DONE"
+            let secondary = parts.rest.flatMap { RelayCarModeText.excerpt($0, limit: 130).trimmedNonEmpty }
+                ?? (status.steps > 0 ? "\(status.steps) step\(status.steps == 1 ? "" : "s") completed" : nil)
             return Face(
                 tone: .success,
+                presentation: .elevatedCard,
+                badge: badgeText,
                 glyph: .symbol("checkmark"),
-                title: lead ?? "Done.",
-                subtitle: took(status).map { "Done in \($0)" } ?? "Done",
-                subtitleTinted: true
+                title: parts.lead ?? "All done.",
+                subtitle: secondary,
+                recentSteps: Array(status.recent.suffix(2)),
+                fullReplyText: status.reply
             )
         case .failed:
-            let lead = RelayCarModeText.lead(status.detail ?? "", minimum: 24, limit: 90).lead
+            let parts = RelayCarModeText.lead(status.detail ?? "", minimum: 24, limit: 110)
+            let badgeText = took(status).map { "\(status.headline.uppercased()) · \($0.uppercased())" } ?? status.headline.uppercased()
             return Face(
                 tone: .danger,
-                glyph: .symbol("exclamationmark"),
-                title: lead ?? "It stopped with an error.",
-                subtitle: took(status).map { "\(status.headline) after \($0)" } ?? status.headline,
-                subtitleTinted: true
+                presentation: .elevatedCard,
+                badge: badgeText,
+                glyph: .symbol("exclamationmark.triangle.fill"),
+                title: parts.lead ?? "Stopped with an error.",
+                subtitle: parts.rest.flatMap { RelayCarModeText.excerpt($0, limit: 110).trimmedNonEmpty }
+                    ?? "Tap Retry or Talk to try a different approach.",
+                subtitleTinted: parts.rest == nil,
+                fullReplyText: status.reply,
+                canRetry: lastUserPrompt != nil
             )
         case .stopped:
-            return Face(glyph: .symbol("stop.fill"), title: "You stopped this run.", subtitle: "Tap Talk to start something new")
+            return Face(
+                tone: .neutral,
+                presentation: .elevatedCard,
+                badge: "STOPPED",
+                glyph: .symbol("stop.fill"),
+                title: "Run stopped",
+                subtitle: "Tap Retry, give \(agent) a new instruction, or start fresh.",
+                canRetry: lastUserPrompt != nil
+            )
         }
     }
 
     private func workingFace(_ status: RelayCarModeStatus, agent: String) -> Face {
+        let activeSubagents = viewModel.subagents.filter(\.isWorking).count
         var face: Face
         if let step = status.current {
             let title: String
             if let detail = step.detail {
-                // "Editing pricing.ts"; a step already in words stands alone.
                 title = step.describes ? detail : "\(step.verb) \(detail)"
             } else {
                 title = "\(step.verb)…"
             }
-            face = Face(glyph: .busy(step.symbol), title: title)
+            face = Face(
+                tone: .active,
+                presentation: .elevatedCard,
+                badge: step.verb.uppercased(),
+                glyph: .busy(step.symbol),
+                title: title
+            )
         } else if status.headline.hasPrefix("Stopping") {
-            return Face(glyph: .symbol("stop.fill"), title: "Stopping…", titleMuted: true, subtitle: "\(agent) is wrapping up")
+            return Face(
+                tone: .neutral,
+                presentation: .elevatedCard,
+                badge: "STOPPING",
+                glyph: .symbol("stop.fill"),
+                title: "Wrapping up…",
+                titleMuted: true,
+                subtitle: "\(agent) is stopping"
+            )
         } else if status.headline == "Queued" {
-            face = Face(glyph: .busy("hourglass"), title: status.detail ?? "Waiting to start", subtitle: "Queued")
+            face = Face(
+                tone: .active,
+                presentation: .elevatedCard,
+                badge: "QUEUED",
+                glyph: .busy("hourglass"),
+                title: status.detail ?? "Waiting to start",
+                subtitle: "\(agent) is queued on \(machineName)"
+            )
         } else {
-            face = Face(glyph: .busy("ellipsis"), title: status.detail ?? "Thinking…")
+            face = Face(
+                tone: .active,
+                presentation: .elevatedCard,
+                badge: "THINKING",
+                glyph: .busy("ellipsis"),
+                title: status.detail ?? "Thinking…"
+            )
         }
         if face.subtitle == nil, let line = narrator.progressLine, narrator.progressSteps == status.steps {
-            // The narrator's own sentence, rather than the agent's raw words,
-            // for as long as the run is where the sentence says it is.
             face.subtitle = line
         }
         if face.subtitle == nil {
-            let busy = viewModel.subagents.filter(\.isWorking).count
-            if busy > 0 {
-                face.subtitle = "\(busy) subagent\(busy == 1 ? "" : "s") working"
+            if activeSubagents > 0 {
+                face.subtitle = "\(activeSubagents) subagent\(activeSubagents == 1 ? "" : "s") working in parallel"
             } else if let message = status.message {
                 face.subtitle = message
             } else if let task = status.tasks?.current {
                 face.subtitle = task
             } else {
-                face.subtitle = "\(agent) is working"
+                face.subtitle = "\(agent) is working in \(headerTitle)"
             }
         }
+        face.recentSteps = Array(status.recent.suffix(2))
+        face.canInspectActivity = activeRunTimeline != nil && (!status.recent.isEmpty || status.tasks != nil || status.current != nil)
         let steps = status.steps
         face.progress = Face.Progress(
             fraction: status.tasks.map(\.fraction),
             startedAt: status.startedAt,
-            trailing: status.tasks.map { "\($0.done) of \($0.total) tasks" }
-                ?? (steps > 0 ? "\(steps) step\(steps == 1 ? "" : "s")" : nil)
+            trailing: status.tasks.map { "\($0.done) / \($0.total) tasks" }
+                ?? (steps > 0 ? "\(steps) step\(steps == 1 ? "" : "s")" : nil),
+            taskCount: status.tasks.map { ($0.done, $0.total) },
+            activeSubagents: activeSubagents
         )
         return face
     }
@@ -1627,512 +2016,1159 @@ struct RelayCarModeView: View {
         status.agent.map { RelayModelChoice.harnessTitle(for: $0) } ?? agentName
     }
 
-    // MARK: Top bar
+    // MARK: Layer 1 — Minimal Precision Top Chrome
 
-    private func topBar(provider: CodexProvider?) -> some View {
-        HStack(spacing: 8) {
-            barButton("chevron.down", tint: theme.foreground, action: exit)
-                .accessibilityLabel("Exit car mode")
-                .accessibilityIdentifier("relay-car-exit")
+    private func topBar(provider: CodexProvider?, tone: Face.Tone) -> some View {
+        HStack(spacing: 12) {
+            cockpitCircleBarButton(
+                systemImage: "chevron.down",
+                tint: theme.foreground,
+                highlighted: false,
+                action: exit
+            )
+            .accessibilityLabel("Exit car mode")
+            .accessibilityIdentifier("relay-car-exit")
 
-            sessionMenu(provider: provider)
+            contextHeaderButton(provider: provider)
                 .frame(maxWidth: .infinity)
 
-            barButton(
-                speaksUpdates ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                tint: speaksUpdates ? theme.foreground : theme.foregroundMuted
-            ) {
-                speaksUpdates.toggle()
-                if !speaksUpdates { voice.stop() }
-                show(speaksUpdates ? "Updates will be read aloud." : "Updates won't be read aloud.", isProblem: false)
-            }
-            .accessibilityLabel("Read updates aloud")
-            .accessibilityValue(speaksUpdates ? "On" : "Off")
-            .accessibilityIdentifier("relay-car-voice")
+            cockpitVoiceButton
         }
         .frame(height: Metric.bar)
     }
 
-    /// The agent and folder are the screen's title; tapping it changes either.
-    private func sessionMenu(provider: CodexProvider?) -> some View {
-        Menu {
-            Button {
-                picker = .agent
-            } label: {
-                Text("Agent")
-                Text(agentLine)
-                Image(systemName: "cpu")
-            }
-            .disabled(sections.isEmpty)
-
-            Button {
-                picker = .folder
-            } label: {
-                Text("Folder")
-                Text(folderTitle)
-                Image(systemName: "folder")
-            }
-            .disabled(onStartChatInFolder == nil)
+    private func contextHeaderButton(provider: CodexProvider?) -> some View {
+        let warnFolder = needsFolderSelection && viewModel.messages.isEmpty
+        return Button {
+            let tab: SwitcherTab = warnFolder ? .folders : (hasBoundFolder ? .chats : .folders)
+            activeSheet = .switcher(tab)
+            onRefreshSessions?()
         } label: {
             VStack(spacing: 2) {
-                HStack(spacing: 6) {
-                    if let provider {
-                        RelayProviderMark(provider: provider, size: 14, tint: theme.foreground)
+                HStack(spacing: 5) {
+                    if warnFolder {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(theme.statusWarning)
                     }
-                    Text(agentTitle)
+                    Text(headerTitle)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.foreground)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(theme.foregroundMuted)
+                        .foregroundStyle(warnFolder ? theme.statusWarning : theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                Text(sessionSubtitle)
-                    .font(.system(size: 13))
-                    .foregroundStyle(theme.foregroundMuted)
+
+                HStack(spacing: 5) {
+                    if let provider {
+                        RelayProviderMark(provider: provider, size: 11, tint: theme.foregroundMuted)
+                    }
+                    Text(headerSubtitle)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                }
             }
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity, minHeight: Metric.bar)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
+        .buttonStyle(RelayCarPressStyle())
         .disabled(listener.isActive)
-        .accessibilityLabel("\(agentLine), in \(folderTitle). Change agent or folder")
+        .accessibilityLabel("\(headerTitle), \(headerSubtitle). Switch chat, folder, or agent")
         .accessibilityIdentifier("relay-car-session")
     }
 
-    private var agentTitle: String {
-        guard let choice = viewModel.selectedChoice else { return "Car mode" }
-        return choice.mode == .chat ? choice.model.provider.displayName : choice.harnessTitle
+    private var cockpitVoiceButton: some View {
+        Button {
+            if voice.isSpeaking {
+                voice.stop()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } else {
+                speaksUpdates.toggle()
+                if !speaksUpdates { voice.stop() }
+                show(speaksUpdates ? "Co-pilot voice on." : "Co-pilot voice muted.", isProblem: false)
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(
+                        voice.isSpeaking
+                            ? listeningAccent.opacity(theme.isDark ? 0.25 : 0.16)
+                            : theme.surface1.opacity(theme.isDark ? 0.72 : 0.92)
+                    )
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                voice.isSpeaking ? listeningAccent.opacity(0.6) : theme.border.opacity(0.8),
+                                lineWidth: 1
+                            )
+                    }
+                Image(systemName: voice.isSpeaking ? "waveform" : (speaksUpdates ? "speaker.wave.2.fill" : "speaker.slash.fill"))
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(
+                        voice.isSpeaking
+                            ? listeningAccent
+                            : (speaksUpdates ? theme.foreground : theme.foregroundMuted)
+                    )
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: voice.isSpeaking && !reduceMotion)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .frame(width: Metric.bar, height: Metric.bar)
+            .contentShape(Circle())
+        }
+        .buttonStyle(RelayCarPressStyle())
+        .accessibilityLabel(voice.isSpeaking ? "Stop speaking" : "Read updates aloud")
+        .accessibilityValue(voice.isSpeaking ? "Speaking" : (speaksUpdates ? "On" : "Off"))
+        .accessibilityIdentifier("relay-car-voice")
     }
 
-    private var agentLine: String {
-        viewModel.selectedChoice?.chipLabel ?? (sections.isEmpty ? "Loading agents…" : "Choose an agent")
-    }
-
-    private var folderTitle: String {
-        viewModel.projectLabel?.trimmedNonEmpty ?? "No folder"
-    }
-
-    private var sessionSubtitle: String {
-        guard let choice = viewModel.selectedChoice else { return folderTitle }
-        let model = choice.mode == .chat
-            ? "Chat · \(choice.shortModelLabel)"
-            : (choice.isProviderDefault ? "Default model" : choice.shortModelLabel)
-        return "\(model) · \(folderTitle)"
-    }
-
-    private func barButton(_ systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func cockpitCircleBarButton(
+        systemImage: String,
+        tint: Color,
+        highlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(tint)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: Metric.bar, height: Metric.bar)
-                .contentShape(Rectangle())
+            ZStack {
+                Circle()
+                    .fill(highlighted ? theme.surface2 : theme.surface1.opacity(theme.isDark ? 0.72 : 0.92))
+                    .overlay {
+                        Circle().strokeBorder(theme.border.opacity(0.8), lineWidth: 1)
+                    }
+                Image(systemName: systemImage)
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .frame(width: Metric.bar, height: Metric.bar)
+            .contentShape(Circle())
         }
         .buttonStyle(RelayCarPressStyle())
     }
 
-    // MARK: Tile
+    private var headerTitle: String {
+        if let label = viewModel.projectLabel?.trimmedNonEmpty { return label }
+        if needsFolderSelection { return "Choose a folder" }
+        return "Quick Chat"
+    }
 
-    private func tile(_ face: Face, provider: CodexProvider?) -> some View {
-        GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height)
-            ZStack {
-                RoundedRectangle(cornerRadius: side * 0.1, style: .continuous)
-                    .fill(tileFill(face.tone))
-                glyph(face, side: side, provider: provider)
-            }
-            .frame(width: side, height: side)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var headerSubtitle: String {
+        guard let choice = viewModel.selectedChoice else {
+            return sections.isEmpty ? "Loading…" : "Select agent"
         }
-        .accessibilityHidden(true)
+        if choice.mode == .chat {
+            return choice.shortModelLabel
+        }
+        if choice.isProviderDefault {
+            return choice.harnessTitle
+        }
+        return "\(choice.harnessTitle) · \(choice.shortModelLabel)"
+    }
+
+    // MARK: Center Stage Indicator
+
+    private func instrumentCluster(
+        face: Face,
+        status: RelayCarModeStatus,
+        dialSize: CGFloat,
+        compact: Bool
+    ) -> some View {
+        let canTapDial = !routing && status.kind != .needsApproval
+        let size = min(dialSize, compact ? 136 : 156)
+        return VStack(spacing: compact ? 10 : 14) {
+            Button {
+                dialTapped(status: status)
+            } label: {
+                dialSurface(face: face, dialSize: size)
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .disabled(!canTapDial)
+            .accessibilityLabel(dialAccessibilityLabel(status: status))
+            .accessibilityIdentifier("relay-car-dial")
+
+            telemetryStrip(face: face, status: status, compact: compact)
+        }
+    }
+
+    private func dialTapped(status: RelayCarModeStatus) {
+        if listener.isActive {
+            talkTapped()
+        } else if needsFolderSelection && viewModel.messages.isEmpty {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            activeSheet = .switcher(.folders)
+        } else {
+            talkTapped()
+        }
+    }
+
+    private func dialAccessibilityLabel(status: RelayCarModeStatus) -> String {
+        if listener.isActive { return "Send voice message" }
+        if needsFolderSelection && viewModel.messages.isEmpty { return "Choose a folder" }
+        return "Tap to talk"
+    }
+
+    private func dialSurface(face: Face, dialSize: CGFloat) -> some View {
+        let accent = toneAccentColor(face.tone)
+        let ringWidth: CGFloat = 3
+        let borderColor: Color = switch face.tone {
+        case .neutral: theme.border
+        case .listening: listeningAccent.opacity(0.45)
+        case .active: theme.border
+        case .warning: theme.statusWarning.opacity(0.55)
+        case .success: theme.statusSuccess.opacity(0.50)
+        case .danger: theme.statusDanger.opacity(0.55)
+        }
+
+        return ZStack {
+            Circle()
+                .fill(theme.surface1)
+                .overlay {
+                    Circle().strokeBorder(borderColor, lineWidth: face.tone == .neutral ? 1 : 1.5)
+                }
+
+            if face.glyph == .levels && autoSendProgress > 0.01 {
+                Circle()
+                    .trim(from: 0, to: min(1, autoSendProgress))
+                    .stroke(listeningAccent, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(6)
+                    .animation(.linear(duration: 0.08), value: autoSendProgress)
+            } else if case .busy = face.glyph {
+                orbitalRing(progress: face.progress, accent: accent, width: ringWidth)
+                    .padding(6)
+            }
+
+            instrumentGlyph(face: face, dialSize: dialSize, accent: accent)
+        }
+        .frame(width: dialSize, height: dialSize)
+        .contentShape(Circle())
     }
 
     @ViewBuilder
-    private func glyph(_ face: Face, side: CGFloat, provider: CodexProvider?) -> some View {
-        let color = toneColor(face.tone)
+    private func instrumentGlyph(
+        face: Face,
+        dialSize: CGFloat,
+        accent: Color
+    ) -> some View {
         switch face.glyph {
-        case .mark:
-            if let provider {
-                RelayProviderMark(provider: provider, size: side * 0.3, tint: color)
-            } else {
-                symbol("mic", side: side, color: color)
-            }
+        case .readyAcoustic:
+            Image(systemName: "waveform")
+                .font(.system(size: dialSize * 0.30, weight: .medium))
+                .foregroundStyle(theme.foreground)
         case .levels:
-            levels(side: side, color: color)
+            voiceWaveform(orbSize: dialSize, color: listeningAccent)
         case .symbol(let name):
-            symbol(name, side: side, color: color)
+            Image(systemName: name)
+                .font(.system(size: dialSize * 0.28, weight: .medium))
+                .foregroundStyle(face.tone == .neutral ? theme.foreground : accent)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(reduceMotion ? nil : .smooth, value: name)
         case .busy(let name):
-            ZStack {
-                spinner(side: side, color: color)
-                if name == "ellipsis" {
-                    // Thinking: the dots take turns, like someone typing.
-                    Image(systemName: name)
-                        .font(.system(size: side * 0.15, weight: .medium))
-                        .foregroundStyle(color)
-                        .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
-                } else {
-                    Image(systemName: name)
-                        .font(.system(size: side * 0.15, weight: .medium))
-                        .foregroundStyle(color)
-                        .contentTransition(.symbolEffect(.replace))
-                        .animation(reduceMotion ? nil : .smooth, value: name)
+            if name == "ellipsis" {
+                Image(systemName: name)
+                    .font(.system(size: dialSize * 0.24, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+            } else {
+                Image(systemName: name)
+                    .font(.system(size: dialSize * 0.24, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(reduceMotion ? nil : .smooth, value: name)
+            }
+        }
+    }
+
+    private func orbitalRing(progress: Face.Progress?, accent: Color, width: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .stroke(theme.foreground.opacity(theme.isDark ? 0.08 : 0.07), lineWidth: width)
+            if let fraction = progress?.fraction, fraction > 0 {
+                Circle()
+                    .trim(from: 0, to: max(0.06, min(1, fraction)))
+                    .stroke(accent, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: fraction)
+            } else {
+                TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+                    let period = 1.65
+                    let turn = context.date.timeIntervalSinceReferenceDate
+                        .truncatingRemainder(dividingBy: period) / period
+                    Circle()
+                        .trim(from: 0, to: 0.26)
+                        .stroke(accent, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                        .rotationEffect(.degrees(turn * 360 - 90))
                 }
             }
         }
     }
 
-    private func symbol(_ name: String, side: CGFloat, color: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: side * 0.27, weight: .medium))
-            .foregroundStyle(color)
-            .contentTransition(.symbolEffect(.replace))
-            .animation(reduceMotion ? nil : .smooth, value: name)
-    }
-
-    /// A short arc turning around a faint track: busy, at any distance.
-    private func spinner(side: CGFloat, color: Color) -> some View {
-        let width = max(3, side * 0.011)
-        return ZStack {
-            Circle()
-                .stroke(color.opacity(0.12), lineWidth: width)
-            TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
-                let period = 1.4
-                let turn = context.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: period) / period
-                Circle()
-                    .trim(from: 0, to: 0.22)
-                    .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                    .rotationEffect(.degrees(turn * 360 - 90))
-            }
-        }
-        .frame(width: side * 0.5, height: side * 0.5)
-    }
-
-    /// The last few seconds of loudness, newest on the right: proof the
-    /// microphone is hearing the driver.
-    private func levels(side: CGFloat, color: Color) -> some View {
-        let samples = RelayComposerLogic.paddedLevels(listener.levels, count: 24)
-        let bar = side * 0.02
-        return HStack(alignment: .center, spacing: side * 0.014) {
+    /// Mirrored acoustic equalizer inside the voice dial: unmistakably live.
+    private func voiceWaveform(orbSize: CGFloat, color: Color) -> some View {
+        let samples = RelayComposerLogic.paddedLevels(listener.levels, count: 13)
+        let barWidth = max(3.5, orbSize * 0.028)
+        let spacing = max(2.5, orbSize * 0.020)
+        return HStack(alignment: .center, spacing: spacing) {
             ForEach(samples.indices, id: \.self) { index in
+                let centerDistance = abs(Double(index) - 6.0) / 6.0
+                let taper = max(0.32, 1.0 - centerDistance * 0.52)
+                let height = max(barWidth * 1.4, orbSize * 0.42 * max(0.14, samples[index]) * taper)
                 Capsule(style: .continuous)
                     .fill(color)
-                    .frame(width: bar, height: max(bar, side * 0.44 * samples[index]))
+                    .frame(width: barWidth, height: height)
             }
         }
-        .frame(height: side * 0.44)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: samples)
+        .frame(height: orbSize * 0.44)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: samples)
     }
 
-    private func tileFill(_ tone: Face.Tone) -> Color {
-        switch tone {
-        case .neutral: return theme.foreground.opacity(theme.isDark ? 0.07 : 0.045)
-        case .warning: return theme.statusWarning.opacity(theme.isDark ? 0.18 : 0.14)
-        case .success: return theme.statusSuccess.opacity(theme.isDark ? 0.18 : 0.14)
-        case .danger: return theme.statusDanger.opacity(theme.isDark ? 0.18 : 0.12)
+    /// Quiet, plain status typography below the indicator — zero status-dot pills.
+    @ViewBuilder
+    private func telemetryStrip(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
+        if listener.isActive {
+            HStack(spacing: 12) {
+                Text(listener.phase == .finalizing ? "Finishing…" : (autoSendProgress > 0.05 ? "Sending…" : "Listening"))
+                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .foregroundStyle(listeningAccent)
+
+                Button {
+                    autoSendEnabled.toggle()
+                    autoSendProgress = 0
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Text(autoSendEnabled ? "Auto-send on" : "Auto-send off")
+                        .font(.system(size: compact ? 12.5 : 13, weight: .medium))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(theme.surface1, in: Capsule(style: .continuous))
+                        .overlay { Capsule().strokeBorder(theme.border, lineWidth: 1) }
+                }
+                .buttonStyle(RelayCarPressStyle())
+            }
+        } else if face.progress != nil {
+            HStack(spacing: 10) {
+                Text(face.badge.capitalized)
+                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+
+                if let start = face.progress?.startedAt {
+                    TimelineView(.periodic(from: start, by: 1)) { context in
+                        Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
+                            .font(.system(size: compact ? 13 : 14, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.foregroundMuted)
+                            .contentTransition(.numericText())
+                    }
+                }
+
+                if let trailing = face.progress?.trailing {
+                    Text(trailing)
+                        .font(.system(size: compact ? 13 : 14, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.foregroundMuted)
+                }
+            }
+            .lineLimit(1)
+        } else if status.kind != .ready && !face.needsFolderAction {
+            Text(plainStateLabel(for: status, face: face))
+                .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                .foregroundStyle(face.tone == .neutral ? theme.foregroundMuted : toneAccentColor(face.tone))
+                .lineLimit(1)
         }
     }
 
-    private func toneColor(_ tone: Face.Tone) -> Color {
+    private func plainStateLabel(for status: RelayCarModeStatus, face: Face) -> String {
+        switch status.kind {
+        case .needsApproval: return "Approval needed"
+        case .needsAnswer: return "Question"
+        case .done:
+            if let elapsed = took(status) { return "Completed in \(elapsed)" }
+            return "Completed"
+        case .failed:
+            if let elapsed = took(status) { return "\(status.headline) after \(elapsed)" }
+            return status.headline
+        case .stopped: return "Stopped"
+        case .sending: return "Sending"
+        default: return face.badge.capitalized
+        }
+    }
+
+    // MARK: Layer 2B — Mid-Stage Editorial Canvas vs. Elevated Glass Card
+
+    @ViewBuilder
+    private func midStageContent(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
+        switch face.presentation {
+        case .editorial:
+            editorialStage(face: face, status: status, compact: compact)
+        case .elevatedCard:
+            elevatedTelemetryCard(face: face, status: status, compact: compact)
+        }
+    }
+
+    /// Open, breathable editorial stage for Ready, Folder Needed, and Listening states.
+    /// Zero heavy box borders — high-contrast display typography and real one-tap action chips.
+    private func editorialStage(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
+        let isListening = face.glyph == .levels
+        let titleSize: CGFloat = isListening ? (compact ? 24 : 28) : (compact ? 24 : 27)
+        let actions = readyQuickActions(face: face)
+
+        return VStack(spacing: compact ? 10 : 14) {
+            Text(face.title)
+                .font(.system(size: titleSize, weight: .semibold))
+                .tracking(-0.45)
+                .foregroundStyle(face.titleMuted ? theme.foregroundMuted : theme.foreground)
+                .multilineTextAlignment(.center)
+                .lineLimit(isListening ? 4 : 2)
+                .minimumScaleFactor(0.78)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
+
+            if let subtitle = face.subtitle {
+                Text(subtitle)
+                    .font(.system(size: compact ? 14.5 : 15.5, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+            }
+
+            if !isListening && !actions.isEmpty {
+                quickActionsRow(actions, compact: compact)
+                    .padding(.top, compact ? 4 : 8)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(isListening ? "relay-car-transcript" : "relay-car-status")
+    }
+
+    /// Context-aware, REAL tappable quick actions (never fake static quote badges).
+    private func readyQuickActions(face: Face) -> [QuickAction] {
+        if face.needsFolderAction {
+            // The primary amber console button and dial already choose a folder; only surface
+            // recent chats here when available so there is zero duplicated CTA clutter.
+            if onSelectSession != nil && !sessions.isEmpty {
+                return [
+                    QuickAction(id: "open-chats", title: "Open a recent chat", symbol: "tray.full.fill") {
+                        activeSheet = .switcher(.chats)
+                        onRefreshSessions?()
+                    }
+                ]
+            }
+            return []
+        }
+
+        if isChatOnlyMode {
+            var list: [QuickAction] = []
+            if onStartChatInFolder != nil {
+                list.append(
+                    QuickAction(id: "pick-folder-code", title: "Pick folder to code", symbol: "folder.badge.plus") {
+                        activeSheet = .switcher(.folders)
+                    }
+                )
+            }
+            if onSelectSession != nil && !sessions.isEmpty {
+                list.append(
+                    QuickAction(id: "recent-chats", title: "Recent chats", symbol: "tray.full.fill") {
+                        activeSheet = .switcher(.chats)
+                        onRefreshSessions?()
+                    }
+                )
+            }
+            return list
+        }
+
+        return [
+            QuickAction(id: "run-tests", title: "Run tests", symbol: "play.fill") {
+                dispatchQuickAction("Run the test suite and give me a short summary of what passes or fails.")
+            },
+            QuickAction(id: "git-status", title: "Git status", symbol: "arrow.triangle.branch") {
+                dispatchQuickAction("Check git status and summarize any uncommitted changes.")
+            },
+            QuickAction(id: "recent-changes", title: "Summary", symbol: "clock.arrow.circlepath") {
+                dispatchQuickAction("Summarize the most recent commits and where we left off.")
+            }
+        ]
+    }
+
+    private func quickActionsRow(_ actions: [QuickAction], compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            ForEach(actions) { item in
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    item.action()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.foreground)
+                        Text(item.title)
+                            .font(.system(size: compact ? 13.5 : 14, weight: .semibold))
+                            .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.foreground)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 13)
+                    .frame(height: compact ? 40 : 44)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(item.emphasized ? theme.statusWarning : theme.surface1.opacity(theme.isDark ? 0.85 : 0.96))
+                    )
+                    .overlay {
+                        if !item.emphasized {
+                            Capsule(style: .continuous)
+                                .strokeBorder(theme.border.opacity(0.9), lineWidth: 1)
+                        }
+                    }
+                }
+                .buttonStyle(RelayCarPressStyle())
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Elevated layered glass telemetry & decision card for active work, approvals, questions, and results.
+    private func elevatedTelemetryCard(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
+        let accent = toneAccentColor(face.tone)
+        let titleSize: CGFloat = compact ? 19.5 : 22
+        let titleLines = compact ? 2 : 3
+        let subtitleLines = compact ? 2 : 3
+
+        return VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(face.title)
+                    .font(.system(size: titleSize, weight: .semibold))
+                    .tracking(-0.35)
+                    .foregroundStyle(face.titleMuted ? theme.foregroundMuted : theme.foreground)
+                    .lineLimit(titleLines)
+                    .minimumScaleFactor(0.84)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if face.canInspectActivity {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        activeSheet = .activity
+                    } label: {
+                        Image(systemName: "list.bullet.rectangle.portrait")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .frame(width: 34, height: 34)
+                            .background(theme.surface2.opacity(0.85), in: Circle())
+                    }
+                    .buttonStyle(RelayCarPressStyle())
+                    .accessibilityLabel("View live activity log")
+                }
+            }
+
+            if let command = face.commandPreview {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("$")
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        .foregroundStyle(theme.statusWarning)
+                    Text(command)
+                        .font(.system(size: 14.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(compact ? 2 : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    (theme.isDark ? Color(red: 0.03, green: 0.035, blue: 0.05) : theme.surface0).opacity(0.92),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(theme.statusWarning.opacity(0.32), lineWidth: 1)
+                }
+            }
+
+            if let subtitle = face.subtitle {
+                Text(subtitle)
+                    .font(.system(size: compact ? 14.5 : 15.5, weight: face.subtitleTinted ? .medium : .regular))
+                    .foregroundStyle(face.subtitleTinted ? accent : theme.foregroundMuted)
+                    .lineLimit(subtitleLines)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let fraction = face.progress?.fraction {
+                taskProgressTrack(fraction: fraction, accent: accent)
+            }
+
+            if !face.recentSteps.isEmpty {
+                recentStepsStrip(face.recentSteps)
+            }
+
+            // Interactive single-choice question options right inside Car Mode!
+            if let prompt = face.questionPrompt {
+                VStack(spacing: 8) {
+                    ForEach(Array(prompt.question.options.enumerated()), id: \.offset) { index, option in
+                        Button {
+                            answerQuestion(prompt.approval, question: prompt.question, option: option)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text("\(index + 1)")
+                                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(theme.statusWarning)
+                                    .frame(width: 26, height: 26)
+                                    .background(theme.statusWarning.opacity(0.16), in: Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.label)
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(theme.foreground)
+                                        .lineLimit(1)
+                                    if let desc = option.description?.trimmedNonEmpty {
+                                        Text(desc)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(theme.foregroundMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(theme.foregroundExtraMuted)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(maxWidth: .infinity, minHeight: compact ? 46 : 52)
+                            .background(theme.surface2.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            }
+                        }
+                        .buttonStyle(RelayCarPressStyle())
+                    }
+                }
+                .padding(.top, 2)
+            } else if face.needsExitToAnswer {
+                Button(action: exit) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bubble.left.and.text.bubble.right.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("Open chat to answer")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.isDark ? theme.surface0 : .white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(theme.statusWarning, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(RelayCarPressStyle())
+            }
+
+            // Actionable footer strip on Done / Failed / Stopped cards
+            if status.kind == .done || status.kind == .failed || status.kind == .stopped {
+                cardFooterActions(face: face, status: status)
+            }
+        }
+        .padding(.horizontal, compact ? 16 : 20)
+        .padding(.vertical, compact ? 14 : 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.surface1)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    face.tone == .warning ? theme.statusWarning.opacity(0.55) : theme.border,
+                    lineWidth: face.tone == .warning ? 1.5 : 1
+                )
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("relay-car-status")
+    }
+
+    @ViewBuilder
+    private func cardFooterActions(face: Face, status: RelayCarModeStatus) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if face.canRetry {
+                    cardInlineButton(title: "Retry", symbol: "arrow.clockwise", tint: theme.foreground) {
+                        retryLastPrompt()
+                    }
+                }
+                if status.kind == .done {
+                    cardInlineButton(title: "Speak", symbol: "speaker.wave.2.fill", tint: theme.foreground) {
+                        repeatStatus(for: status)
+                    }
+                }
+                if let full = face.fullReplyText?.trimmedNonEmpty, full.count > 90 {
+                    cardInlineButton(title: "Full reply", symbol: "doc.plaintext", tint: theme.foreground) {
+                        activeSheet = .fullReply(title: status.headline, body: full)
+                    }
+                }
+                if status.kind == .done && hasBoundFolder && !isChatOnlyMode {
+                    cardInlineButton(title: "Run tests", symbol: "play.fill", tint: theme.statusSuccess) {
+                        dispatchQuickAction("Run the test suite and tell me if everything passes.")
+                    }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .padding(.top, 2)
+    }
+
+    private func cardInlineButton(
+        title: String,
+        symbol: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(theme.surface2.opacity(0.92), in: Capsule(style: .continuous))
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(theme.border.opacity(0.85), lineWidth: 1)
+            }
+        }
+        .buttonStyle(RelayCarPressStyle())
+    }
+
+    private func taskProgressTrack(fraction: Double, accent: Color) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(theme.foreground.opacity(theme.isDark ? 0.12 : 0.08))
+                Capsule(style: .continuous)
+                    .fill(accent)
+                    .frame(width: max(6, proxy.size.width * min(1, max(0, fraction))))
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: fraction)
+            }
+        }
+        .frame(height: 6)
+        .padding(.top, 2)
+    }
+
+    private func recentStepsStrip(_ steps: [RelayCarModeStatus.Step]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(steps) { step in
+                HStack(spacing: 7) {
+                    Image(systemName: step.failed ? "xmark" : "checkmark")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(step.failed ? theme.statusDanger : theme.foregroundExtraMuted)
+                    Text(step.detail.map { step.describes ? $0 : "\(step.verb) \($0)" } ?? step.verb)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    // MARK: Bottom Controls
+
+    @ViewBuilder
+    private func cockpitConsole(status: RelayCarModeStatus, compact: Bool) -> some View {
+        if listener.isActive {
+            listeningConsole(compact: compact)
+        } else if status.kind == .needsApproval, let approval = status.approval {
+            approvalConsole(approval: approval, status: status, compact: compact)
+        } else {
+            standardConsole(status: status, compact: compact)
+        }
+    }
+
+    /// Listening controls: Cancel + wide Send button with subtle auto-send progress fill.
+    private func listeningConsole(compact: Bool) -> some View {
+        let finishing = listener.phase == .finalizing
+        let height: CGFloat = compact ? 58 : 64
+        let sendLabel: String = {
+            if finishing { return "Finishing…" }
+            if autoSendProgress > 0.05 { return "Send now" }
+            return "Send"
+        }()
+
+        return HStack(spacing: 10) {
+            Button {
+                autoSendProgress = 0
+                listener.cancel()
+                show("Cancelled. Nothing was sent.", isProblem: false)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                    Text("Cancel")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(theme.foreground)
+                .frame(width: compact ? 96 : 106, height: height)
+                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(theme.border, lineWidth: 1)
+                }
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .accessibilityLabel("Cancel")
+            .accessibilityIdentifier("relay-car-cancel")
+
+            Button(action: talkTapped) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(theme.foreground)
+
+                        if autoSendProgress > 0.01 && !finishing {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(listeningAccent.opacity(0.24))
+                                .frame(width: proxy.size.width * min(1, autoSendProgress))
+                                .animation(.linear(duration: 0.08), value: autoSendProgress)
+                        }
+
+                        HStack(spacing: 9) {
+                            if finishing {
+                                ProgressView()
+                                    .tint(theme.surface0)
+                            } else {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 18, weight: .bold))
+                            }
+                            Text(sendLabel)
+                                .font(.system(size: 18, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.surface0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .disabled(finishing)
+            .opacity(finishing ? 0.72 : 1)
+            .accessibilityLabel("Send")
+            .accessibilityIdentifier("relay-car-talk")
+        }
+    }
+
+    /// Approval controls: Deny + Approve + Voice button.
+    private func approvalConsole(approval: CodexApproval, status: RelayCarModeStatus, compact: Bool) -> some View {
+        let canDeny = approval.availableDecisions.contains(CodexApprovalDecision.decline.rawValue)
+        let canApprove = approval.availableDecisions.contains(CodexApprovalDecision.accept.rawValue)
+        let height: CGFloat = compact ? 58 : 64
+        return HStack(spacing: 10) {
+            Button {
+                decide(approval, .decline)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .bold))
+                    Text("Deny")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+                .foregroundStyle(theme.statusDanger)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background(theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(theme.statusDanger.opacity(0.40), lineWidth: 1)
+                }
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .disabled(!canDeny)
+            .opacity(canDeny ? 1 : 0.35)
+            .accessibilityLabel("Deny")
+            .accessibilityIdentifier("relay-car-deny")
+
+            Button {
+                decide(approval, .accept)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .bold))
+                    Text("Approve")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+                .foregroundStyle(theme.isDark ? theme.surface0 : .white)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background(theme.statusSuccess, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .disabled(!canApprove)
+            .opacity(canApprove ? 1 : 0.35)
+            .accessibilityLabel("Approve")
+            .accessibilityIdentifier("relay-car-approve")
+
+            Button(action: talkTapped) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                    .frame(width: compact ? 54 : 58, height: height)
+                    .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(theme.border, lineWidth: 1)
+                    }
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .accessibilityLabel("Speak yes, no, or ask a question")
+            .accessibilityIdentifier("relay-car-talk")
+        }
+    }
+
+    /// Standard bottom controls: left utility button, primary Talk button, right utility button.
+    private func standardConsole(status: RelayCarModeStatus, compact: Bool) -> some View {
+        let height: CGFloat = compact ? 56 : 62
+        let sideWidth: CGFloat = compact ? 56 : 62
+        let promptForFolder = needsFolderSelection && viewModel.messages.isEmpty
+
+        return HStack(spacing: 10) {
+            // Left functional slot
+            if isRunning {
+                consoleSideButton(
+                    id: "relay-car-stop",
+                    symbol: "stop.fill",
+                    accessibilityLabel: "Stop",
+                    tint: theme.statusDanger,
+                    fill: theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10),
+                    border: theme.statusDanger.opacity(0.38),
+                    width: sideWidth,
+                    height: height,
+                    action: stopRun
+                )
+            } else if !viewModel.messages.isEmpty {
+                consoleSideButton(
+                    id: "relay-car-new-chat",
+                    symbol: "square.and.pencil",
+                    accessibilityLabel: "New chat",
+                    tint: theme.foreground,
+                    fill: theme.surface1,
+                    border: theme.border,
+                    width: sideWidth,
+                    height: height,
+                    action: startNewChat
+                )
+            } else {
+                consoleSideButton(
+                    id: "relay-car-chats",
+                    symbol: "tray.full.fill",
+                    accessibilityLabel: "Switch chat",
+                    tint: backgroundNeedsAttention ? theme.statusWarning : theme.foreground,
+                    fill: theme.surface1,
+                    border: backgroundNeedsAttention ? theme.statusWarning.opacity(0.45) : theme.border,
+                    width: sideWidth,
+                    height: height
+                ) {
+                    activeSheet = .switcher(.chats)
+                    onRefreshSessions?()
+                }
+            }
+
+            // Center primary action
+            Button {
+                if promptForFolder {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeSheet = .switcher(.folders)
+                } else {
+                    talkTapped()
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    if routing {
+                        ProgressView()
+                            .tint(theme.surface0)
+                    } else {
+                        Image(systemName: promptForFolder ? "folder.fill" : "mic.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                    }
+                    Text(
+                        routing
+                            ? "Thinking…"
+                            : (promptForFolder
+                                ? "Choose Folder"
+                                : (status.kind == .needsAnswer
+                                    ? "Speak Choice"
+                                    : (isRunning ? "Ask or Steer" : "Talk")))
+                    )
+                    .font(.system(size: 17.5, weight: .semibold))
+                    .lineLimit(1)
+                }
+                .foregroundStyle(promptForFolder ? (theme.isDark ? theme.surface0 : .white) : theme.surface0)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(promptForFolder ? theme.statusWarning : theme.foreground)
+                )
+            }
+            .buttonStyle(RelayCarPressStyle())
+            .disabled(routing)
+            .opacity(routing ? 0.72 : 1)
+            .accessibilityLabel(promptForFolder ? "Choose Folder" : (routing ? "Thinking" : "Talk"))
+            .accessibilityIdentifier("relay-car-talk")
+
+            // Right functional slot
+            if isRunning {
+                consoleSideButton(
+                    id: "relay-car-repeat",
+                    symbol: "waveform",
+                    accessibilityLabel: "Spoken status update",
+                    tint: theme.foreground,
+                    fill: theme.surface1,
+                    border: theme.border,
+                    width: sideWidth,
+                    height: height
+                ) {
+                    repeatStatus(for: status)
+                }
+            } else if !viewModel.messages.isEmpty {
+                consoleSideButton(
+                    id: "relay-car-repeat",
+                    symbol: "arrow.counterclockwise",
+                    accessibilityLabel: "Repeat status",
+                    tint: theme.foreground,
+                    fill: theme.surface1,
+                    border: theme.border,
+                    width: sideWidth,
+                    height: height
+                ) {
+                    repeatStatus(for: status)
+                }
+            } else {
+                consoleSideButton(
+                    id: "relay-car-folder",
+                    symbol: "folder.fill",
+                    accessibilityLabel: "Choose folder",
+                    tint: needsFolderSelection ? theme.statusWarning : theme.foreground,
+                    fill: theme.surface1,
+                    border: needsFolderSelection ? theme.statusWarning.opacity(0.45) : theme.border,
+                    width: sideWidth,
+                    height: height
+                ) {
+                    activeSheet = .switcher(.folders)
+                }
+                .disabled(onStartChatInFolder == nil)
+                .opacity(onStartChatInFolder == nil ? 0.35 : 1)
+            }
+        }
+    }
+
+    private func consoleSideButton(
+        id: String,
+        symbol: String,
+        accessibilityLabel: String,
+        tint: Color,
+        fill: Color,
+        border: Color,
+        width: CGFloat,
+        height: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: width, height: height)
+                .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(border, lineWidth: 1)
+                }
+        }
+        .buttonStyle(RelayCarPressStyle())
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(id)
+    }
+
+    private var listeningAccent: Color {
+        Color(red: 0.26, green: 0.58, blue: 1.0)
+    }
+
+    private func toneAccentColor(_ tone: Face.Tone) -> Color {
         switch tone {
-        case .neutral: return theme.foreground
+        case .neutral: return theme.foregroundMuted
+        case .active: return theme.statusDotRunning
+        case .listening: return listeningAccent
         case .warning: return theme.statusWarning
         case .success: return theme.statusSuccess
         case .danger: return theme.statusDanger
         }
     }
 
-    // MARK: Words
+    // MARK: Banners & Live Spoken Captions
 
-    /// A title and one quieter line, in boxes of fixed height so the tile
-    /// above them never shifts while the agent's words come in.
-    private func textBlock(_ face: Face, compact: Bool, subtitleLines: Int? = nil) -> some View {
-        let titleSize: CGFloat = compact ? 21 : 24
-        let titleLines = compact ? 2 : 3
-        let subtitleLines = subtitleLines ?? (compact ? 1 : 2)
-        return ZStack(alignment: .topLeading) {
-            // The most the words can take, so the space never changes.
-            VStack(alignment: .leading, spacing: 6) {
-                reserve(lines: titleLines, font: .system(size: titleSize, weight: .semibold))
-                reserve(lines: subtitleLines, font: .system(size: 17))
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(face.title)
-                    .font(face.titleIsCode
-                          ? .system(size: titleSize - 2, weight: .semibold, design: .monospaced)
-                          : .system(size: titleSize, weight: .semibold))
-                    .tracking(face.titleIsCode ? 0 : -0.3)
-                    .foregroundStyle(face.titleMuted ? theme.foregroundMuted : theme.foreground)
-                    .lineLimit(titleLines)
-                    .minimumScaleFactor(0.85)
-                if let subtitle = face.subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 17, weight: face.subtitleTinted ? .semibold : .regular))
-                        .foregroundStyle(face.subtitleTinted ? toneColor(face.tone) : theme.foregroundMuted)
-                        .lineLimit(subtitleLines)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(listener.isActive ? "relay-car-transcript" : "relay-car-status")
-    }
-
-    /// Room for a number of lines of a font, held whatever the text is.
-    private func reserve(lines: Int, font: Font) -> some View {
-        Text(Array(repeating: "A", count: lines).joined(separator: "\n"))
-            .font(font)
-            .hidden()
-            .accessibilityHidden(true)
-    }
-
-    // MARK: Progress
-
-    private func progressRow(_ face: Face) -> some View {
-        let progress = face.progress
-        return VStack(spacing: 8) {
-            progressTrack(progress)
-            HStack(spacing: 8) {
-                if let start = progress?.startedAt {
-                    TimelineView(.periodic(from: start, by: 1)) { context in
-                        Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
-                            .contentTransition(.numericText())
-                    }
-                }
-                Spacer(minLength: 0)
-                Text(progress?.trailing ?? " ")
-            }
-            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-            .foregroundStyle(theme.foregroundMuted)
-            .frame(height: 16)
-        }
-        .opacity(progress == nil ? 0 : 1)
-        .accessibilityHidden(progress == nil)
-    }
-
-    /// The plan's share done when there is a plan; otherwise a short sweep,
-    /// which says "still going" without inventing a percentage.
-    private func progressTrack(_ progress: Face.Progress?) -> some View {
-        let track = theme.foreground.opacity(theme.isDark ? 0.14 : 0.1)
-        return GeometryReader { proxy in
-            let width = proxy.size.width
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(track)
-                if let fraction = progress?.fraction {
-                    Capsule(style: .continuous)
-                        .fill(theme.foreground)
-                        .frame(width: max(5, width * fraction))
-                } else if progress != nil {
-                    TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
-                        let period = 1.8
-                        let phase = context.date.timeIntervalSinceReferenceDate
-                            .truncatingRemainder(dividingBy: period) / period
-                        let segment = width * 0.28
-                        Capsule(style: .continuous)
-                            .fill(theme.foreground.opacity(0.75))
-                            .frame(width: segment)
-                            .offset(x: (width + segment) * phase - segment)
-                    }
-                    .clipShape(Capsule(style: .continuous))
-                }
-            }
-        }
-        .frame(height: 5)
-    }
-
-    // MARK: Controls
-
-    private func controlsRow(_ status: RelayCarModeStatus, compact: Bool) -> some View {
-        let set = controls(for: status)
-        let side: CGFloat = compact ? 58 : 66
-        let main: CGFloat = compact ? 72 : 82
-        return HStack(alignment: .top, spacing: 0) {
-            controlView(set.left, size: side, slot: main)
-            controlView(set.center, size: main, slot: main)
-            controlView(set.right, size: side, slot: main)
-        }
-    }
-
-    /// Left, middle, right. The middle one is the thing to do now.
-    private func controls(for status: RelayCarModeStatus) -> (left: Control, center: Control, right: Control) {
-        let repeatControl = Control(
-            id: "relay-car-repeat",
-            label: "Repeat",
-            symbol: "arrow.counterclockwise",
-            enabled: status.kind != .ready
-        ) {
-            let brief = brief(for: status)
-            Task {
-                let line = await narrator.line(for: .status, brief: brief)
-                voice.speak(line, interrupting: true)
-            }
-        }
-
-        if listener.isActive {
-            let finishing = listener.phase == .finalizing
-            return (
-                Control(id: "relay-car-cancel", label: "Cancel", symbol: "xmark") {
-                    listener.cancel()
-                    show("Cancelled. Nothing was sent.", isProblem: false)
-                },
-                Control(
-                    id: "relay-car-talk",
-                    label: "Send",
-                    symbol: "arrow.up",
-                    style: .primary,
-                    enabled: !finishing,
-                    busy: finishing,
-                    level: listener.levels.last ?? 0,
-                    action: talkTapped
-                ),
-                Control(id: "relay-car-repeat", label: "Repeat", symbol: "arrow.counterclockwise", hidden: true) {}
-            )
-        }
-
-        let talk = Control(
-            id: "relay-car-talk",
-            label: routing ? "One moment" : "Talk",
-            symbol: "mic.fill",
-            style: .primary,
-            enabled: !routing,
-            busy: routing,
-            action: talkTapped
-        )
-
-        if status.kind == .needsApproval, let approval = status.approval {
-            let canDeny = approval.availableDecisions.contains(CodexApprovalDecision.decline.rawValue)
-            let canApprove = approval.availableDecisions.contains(CodexApprovalDecision.accept.rawValue)
-            return (
-                Control(id: "relay-car-deny", label: "Deny", symbol: "xmark", style: .danger, enabled: canDeny) {
-                    decide(approval, .decline)
-                },
-                Control(id: "relay-car-approve", label: "Approve", symbol: "checkmark", style: .approve, enabled: canApprove) {
-                    decide(approval, .accept)
-                },
-                repeatControl
-            )
-        }
-
-        if isRunning {
-            return (
-                Control(id: "relay-car-stop", label: "Stop", symbol: "stop.fill", style: .danger, action: stopRun),
-                talk,
-                repeatControl
-            )
-        }
-
-        if viewModel.messages.isEmpty {
-            // Nothing has happened yet: the choices worth making first.
-            return (
-                Control(
-                    id: "relay-car-agent",
-                    label: "Agent",
-                    symbol: "cpu",
-                    enabled: !sections.isEmpty,
-                    mark: markProvider(for: status)
-                ) {
-                    picker = .agent
-                },
-                talk,
-                Control(id: "relay-car-folder", label: "Folder", symbol: "folder", enabled: onStartChatInFolder != nil) {
-                    picker = .folder
-                }
-            )
-        }
-
-        return (
-            Control(id: "relay-car-new-chat", label: "New chat", symbol: "square.and.pencil", action: startNewChat),
-            talk,
-            repeatControl
-        )
-    }
-
-    private func controlView(_ control: Control, size: CGFloat, slot: CGFloat) -> some View {
-        Button(action: control.action) {
-            VStack(spacing: 10) {
-                ZStack {
-                    if control.style == .primary, control.level > 0.02 {
-                        // The ring breathes with the voice while it listens.
-                        Circle()
-                            .stroke(theme.foreground.opacity(0.3), lineWidth: 2)
-                            .frame(width: size, height: size)
-                            .scaleEffect(1 + 0.3 * min(1, control.level))
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: control.level)
-                    }
-                    Circle()
-                        .fill(circleFill(control.style))
-                        .frame(width: size, height: size)
-                    if control.busy {
-                        ProgressView()
-                            .tint(glyphColor(control.style))
-                    } else if let mark = control.mark {
-                        RelayProviderMark(provider: mark, size: size * 0.38, tint: glyphColor(control.style))
-                    } else {
-                        Image(systemName: control.symbol)
-                            .font(.system(size: size * 0.33, weight: .semibold))
-                            .foregroundStyle(glyphColor(control.style))
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                }
-                .frame(height: slot)
-                Text(control.label)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RelayCarPressStyle())
-        .disabled(!control.enabled || control.hidden)
-        .opacity(control.hidden ? 0 : (control.enabled ? 1 : 0.35))
-        .accessibilityHidden(control.hidden)
-        .accessibilityLabel(control.label)
-        .accessibilityIdentifier(control.id)
-    }
-
-    private func circleFill(_ style: Control.Style) -> Color {
-        switch style {
-        case .plain: return theme.foreground.opacity(theme.isDark ? 0.1 : 0.06)
-        case .danger: return theme.statusDanger.opacity(theme.isDark ? 0.18 : 0.12)
-        case .primary: return theme.foreground
-        case .approve: return theme.statusSuccess
-        }
-    }
-
-    private func glyphColor(_ style: Control.Style) -> Color {
-        switch style {
-        case .plain: return theme.foreground
-        case .danger: return theme.statusDanger
-        case .primary: return theme.surface0
-        case .approve: return theme.isDark ? theme.surface0 : .white
-        }
-    }
-
-    // MARK: Banners
-
-    /// Short news below the top bar: a machine that is off, or what just
-    /// happened. Problems stay longer than confirmations.
+    /// Machine-off alert, live co-pilot spoken caption, or brief status notice.
     private var banners: some View {
         VStack(spacing: 8) {
             if powerModel.isDown, !listener.isActive {
                 machineBanner
             }
-            if let notice {
+            if voice.isSpeaking, let spoken = activeSpokenLine?.trimmedNonEmpty, !listener.isActive {
+                speakingCaptionBanner(spoken)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let notice {
                 noticeBanner(notice)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: notice)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: notice)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: voice.isSpeaking)
         .task(id: notice?.id) {
             guard let shown = notice else { return }
-            // An answer stays while it is being read out.
-            try? await Task.sleep(for: .seconds(shown.isProblem ? 6 : (shown.symbol == nil ? 3 : 8)))
+            try? await Task.sleep(for: .seconds(shown.isProblem ? 6 : (shown.symbol == nil ? 3.5 : 8)))
             if notice?.id == shown.id { notice = nil }
         }
+    }
+
+    private func speakingCaptionBanner(_ text: String) -> some View {
+        Button {
+            voice.stop()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(listeningAccent)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                Text(text)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(theme.foregroundExtraMuted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(theme.surface2.opacity(0.96), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(listeningAccent.opacity(0.45), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(theme.isDark ? 0.42 : 0.12), radius: 18, y: 8)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Co-pilot speaking: \(text). Tap to hush.")
+        .accessibilityIdentifier("relay-car-speaking")
     }
 
     private var machineBanner: some View {
@@ -2144,15 +3180,16 @@ struct RelayCarModeView: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.foreground)
                 .lineLimit(2)
+            Spacer(minLength: 4)
             if powerModel.status == .off {
                 Button("Start") {
                     Task { await powerModel.start() }
                 }
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(theme.foreground)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 34)
-                .background(theme.foreground.opacity(theme.isDark ? 0.12 : 0.08), in: Capsule(style: .continuous))
+                .foregroundStyle(theme.isDark ? theme.surface0 : .white)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .background(theme.statusWarning, in: Capsule(style: .continuous))
                 .accessibilityIdentifier("relay-car-start-machine")
             }
         }
@@ -2160,14 +3197,18 @@ struct RelayCarModeView: View {
         .padding(.trailing, powerModel.status == .off ? 8 : 16)
         .padding(.vertical, 8)
         .frame(minHeight: 48)
-        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(theme.surface2.opacity(0.96), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(theme.statusWarning.opacity(0.45), lineWidth: 1)
+        }
     }
 
     private func noticeBanner(_ notice: Notice) -> some View {
         HStack(spacing: 8) {
             Image(systemName: notice.symbol ?? (notice.isProblem ? "exclamationmark.circle.fill" : "checkmark.circle.fill"))
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(notice.isProblem ? theme.statusWarning : theme.foregroundMuted)
+                .foregroundStyle(notice.isProblem ? theme.statusWarning : listeningAccent)
             Text(notice.text)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.foreground)
@@ -2175,17 +3216,100 @@ struct RelayCarModeView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(theme.surface2.opacity(0.96), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(notice.isProblem ? theme.statusWarning.opacity(0.4) : theme.border, lineWidth: 1)
+        }
         .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.1), radius: 18, y: 8)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("relay-car-notice")
     }
 
-    // MARK: Actions
+    // MARK: Actions & Hands-Free Voice Loop
+
+    /// Hands-free silence countdown: after the user pauses speaking for ~0.75s,
+    /// smoothly sweeps a 1.35s progress indicator and sends automatically unless
+    /// more words arrive or the user taps Cancel / Send first.
+    private func runAutoSendCountdownIfNeeded() async {
+        autoSendProgress = 0
+        guard listener.phase == .listening,
+              autoSendEnabled,
+              !listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(750))
+            let steps = 18
+            for step in 1...steps {
+                try Task.checkCancellation()
+                guard listener.phase == .listening, autoSendEnabled else {
+                    autoSendProgress = 0
+                    return
+                }
+                autoSendProgress = Double(step) / Double(steps)
+                try await Task.sleep(for: .milliseconds(75))
+            }
+            guard listener.phase == .listening, autoSendEnabled else {
+                autoSendProgress = 0
+                return
+            }
+            autoSendProgress = 0
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            let said = await listener.stop()
+            send(said)
+        } catch {
+            autoSendProgress = 0
+        }
+    }
+
+    private func dispatchQuickAction(_ prompt: String) {
+        voice.stop()
+        notice = nil
+        if viewModel.messages.isEmpty,
+           hasBoundFolder,
+           viewModel.selectedChoice?.mode == .chat,
+           let codingAgent = sections.agents.first?.choices.first {
+            viewModel.selectChoice(codingAgent)
+        }
+        forward(prompt, confirmation: "On it.")
+    }
+
+    private func retryLastPrompt() {
+        guard let prompt = lastUserPrompt else {
+            show("Nothing to retry yet.", isProblem: true)
+            return
+        }
+        voice.stop()
+        forward(prompt, confirmation: "Retrying that now.")
+    }
+
+    private func answerQuestion(
+        _ approval: CodexApproval,
+        question: CodexApprovalQuestion,
+        option: CodexApprovalQuestion.Option
+    ) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        voice.stop()
+        show("Answered: \(option.label)", isProblem: false)
+        say("Got it, \(option.label).")
+        Task {
+            await viewModel.decideApproval(approval, .accept, answers: [question.question: option.label])
+        }
+    }
+
+    private func repeatStatus(for status: RelayCarModeStatus) {
+        let brief = brief(for: status)
+        Task {
+            let line = await narrator.line(for: .status, brief: brief)
+            say(line)
+        }
+    }
 
     private func talkTapped() {
         switch listener.phase {
         case .listening:
+            autoSendProgress = 0
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             Task {
                 let said = await listener.stop()
@@ -2194,6 +3318,7 @@ struct RelayCarModeView: View {
         case .finalizing:
             break
         case .idle, .failed:
+            autoSendProgress = 0
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             voice.stop()
             notice = nil
@@ -2211,15 +3336,28 @@ struct RelayCarModeView: View {
     }
 
     /// What the driver said goes to the narrator first: it answers
-    /// questions itself, takes yes, no and stop as commands, and passes the
-    /// rest to the agent.
+    /// questions itself, takes yes, no, choice answers and stop as commands,
+    /// and passes the rest to the agent.
     private func send(_ said: String) {
         let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else {
             show("I didn't catch that. Tap Talk and try again.", isProblem: true, speak: true)
             return
         }
-        let brief = brief(for: status)
+        let current = status
+        // If the agent asked a single-choice question, match spoken options hands-free first!
+        if current.kind == .needsAnswer,
+           let approval = current.approval,
+           let questions = approval.questions,
+           questions.count == 1,
+           let first = questions.first,
+           !first.isOpenEnded,
+           !first.allowsMultiple,
+           let matched = RelayCarNarration.matchedOption(for: words, options: first.options) {
+            answerQuestion(approval, question: first, option: matched)
+            return
+        }
+        let brief = brief(for: current)
         routing = true
         Task {
             let reply = await narrator.reply(to: words, brief: brief)
@@ -2246,6 +3384,23 @@ struct RelayCarModeView: View {
             }
         case .newChat:
             startNewChat()
+        case .switchFolder:
+            if onStartChatInFolder != nil {
+                activeSheet = .switcher(.folders)
+                say("Pick a folder.")
+            } else {
+                say("Folders aren't available here.")
+            }
+        case .switchChat:
+            if onSelectSession != nil {
+                activeSheet = .switcher(.chats)
+                onRefreshSessions?()
+                say("Opening your chats.")
+            } else {
+                say("Chat switching isn't available here.")
+            }
+        case .retry:
+            retryLastPrompt()
         case .sayAgain:
             say(narrator.lastLine ?? RelayCarNarration.plainStatus(brief(for: current)))
         case .nevermind:
@@ -2260,6 +3415,18 @@ struct RelayCarModeView: View {
     }
 
     private func forward(_ said: String, confirmation: String?) {
+        if (viewModel.needsProjectForTask || viewModel.workspaceFolderMissing), onStartChatInFolder != nil {
+            activeSheet = .switcher(.folders)
+            show("Pick a folder first, then tap Talk.", isProblem: true, speak: true)
+            return
+        }
+        if let provider = viewModel.activeConversationJob?.provider ?? viewModel.selectedChoice?.model.provider,
+           !RelayAIDataConsentStore.hasConsent(for: provider) {
+            pendingConsentPrompt = (provider: provider, text: said)
+            activeSheet = .consent(provider)
+            show("Allow \(provider.displayName) data sharing to continue.", isProblem: false)
+            return
+        }
         if let problem = onSend(said) {
             show(problem, isProblem: true, speak: true)
             return
@@ -2270,7 +3437,13 @@ struct RelayCarModeView: View {
     /// Talking back to the driver. Replies are spoken even with updates
     /// muted: the driver asked.
     private func say(_ words: String) {
+        activeSpokenLine = words
         voice.speak(words, interrupting: true)
+    }
+
+    private func speakLine(_ words: String) {
+        activeSpokenLine = words
+        voice.speak(words)
     }
 
     private func stopRun() {
@@ -2293,20 +3466,26 @@ struct RelayCarModeView: View {
         Task { await viewModel.decideApproval(approval, decision) }
     }
 
-    private func applyPendingFolder() {
-        guard let folder = pendingFolder else { return }
-        pendingFolder = nil
-        onStartChatInFolder?(folder)
+    private func applyPendingSwitch() {
+        if let session = pendingSession {
+            pendingSession = nil
+            voice.stop()
+            onSelectSession?(session)
+            return
+        }
+        if let folder = pendingFolder {
+            pendingFolder = nil
+            voice.stop()
+            onStartChatInFolder?(folder)
+        }
     }
 
     private func announce(from previous: RelayCarModeStatus, to current: RelayCarModeStatus) {
-        // A new state makes an old "Sent" or "Approved" stale; problems stay.
         if previous.kind != current.kind, notice?.isProblem == false {
             notice = nil
         }
         let resumed = previous.kind == .working || previous.kind == .needsApproval || previous.kind == .needsAnswer
         if current.kind == .sending || (current.kind == .working && !resumed) {
-            // A new run: its updates start from nothing.
             narrator.startRun()
             progressSpokenAt = Date()
             progressSpokenSteps = 0
@@ -2317,8 +3496,6 @@ struct RelayCarModeView: View {
         } else if current.kind == .working,
                   current.steps > progressSpokenSteps,
                   Date().timeIntervalSince(progressSpokenAt) >= 40 {
-            // A long run gets a sentence of news now and then, never a
-            // running commentary.
             progressSpokenAt = Date()
             progressSpokenSteps = current.steps
             narrate(.progress, status: current)
@@ -2344,7 +3521,7 @@ struct RelayCarModeView: View {
             if listener.isActive {
                 heldAnnouncement = line
             } else {
-                voice.speak(line)
+                speakLine(line)
             }
         }
     }
@@ -2381,10 +3558,11 @@ struct RelayCarModeView: View {
 
     private func show(_ text: String, isProblem: Bool, speak: Bool = false) {
         notice = Notice(text: text, isProblem: isProblem)
-        if speak, speaksUpdates, !listener.isActive { voice.speak(text) }
+        if speak, speaksUpdates, !listener.isActive { speakLine(text) }
     }
 
     private func exit() {
+        autoSendProgress = 0
         listener.cancel()
         voice.stop()
         onExit()
@@ -2395,9 +3573,672 @@ struct RelayCarModeView: View {
 private struct RelayCarPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Unified Cockpit Switcher (Chats · Folders · Agent & Voice)
+
+private struct RelayCarCockpitSwitcher: View {
+    let initialTab: RelayCarModeView.SwitcherTab
+    let client: CodexClient
+    let currentFolderPath: String?
+    let currentSessionID: String?
+    let currentJobID: String?
+    let startsNewChatOnFolderChange: Bool
+    let sessions: [CodexThreadFeedItem]
+    let sections: RelayModelPickerSections
+    let selectedChoice: RelayModelChoice?
+    let lockedProvider: CodexProvider?
+    let canSwitchFolder: Bool
+    let canSwitchSession: Bool
+    @Binding var autoSendEnabled: Bool
+    @Binding var speaksUpdates: Bool
+    let onNewChat: () -> Void
+    let onPickSession: (CodexThreadFeedItem) -> Void
+    let onPickFolder: (CodexWorkspace) -> Void
+    let onPickChoice: (RelayModelChoice) -> Void
+    let onRefreshSessions: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
+    @State private var selectedTab: RelayCarModeView.SwitcherTab
+    @State private var folders: [CodexWorkspace] = []
+    @State private var loadingFolders = true
+    @State private var folderError: String?
+
+    init(
+        initialTab: RelayCarModeView.SwitcherTab,
+        client: CodexClient,
+        currentFolderPath: String?,
+        currentSessionID: String?,
+        currentJobID: String?,
+        startsNewChatOnFolderChange: Bool,
+        sessions: [CodexThreadFeedItem],
+        sections: RelayModelPickerSections,
+        selectedChoice: RelayModelChoice?,
+        lockedProvider: CodexProvider?,
+        canSwitchFolder: Bool,
+        canSwitchSession: Bool,
+        autoSendEnabled: Binding<Bool>,
+        speaksUpdates: Binding<Bool>,
+        onNewChat: @escaping () -> Void,
+        onPickSession: @escaping (CodexThreadFeedItem) -> Void,
+        onPickFolder: @escaping (CodexWorkspace) -> Void,
+        onPickChoice: @escaping (RelayModelChoice) -> Void,
+        onRefreshSessions: (() -> Void)?
+    ) {
+        self.initialTab = initialTab
+        self.client = client
+        self.currentFolderPath = currentFolderPath
+        self.currentSessionID = currentSessionID
+        self.currentJobID = currentJobID
+        self.startsNewChatOnFolderChange = startsNewChatOnFolderChange
+        self.sessions = sessions
+        self.sections = sections
+        self.selectedChoice = selectedChoice
+        self.lockedProvider = lockedProvider
+        self.canSwitchFolder = canSwitchFolder
+        self.canSwitchSession = canSwitchSession
+        self._autoSendEnabled = autoSendEnabled
+        self._speaksUpdates = speaksUpdates
+        self.onNewChat = onNewChat
+        self.onPickSession = onPickSession
+        self.onPickFolder = onPickFolder
+        self.onPickChoice = onPickChoice
+        self.onRefreshSessions = onRefreshSessions
+        let startTab: RelayCarModeView.SwitcherTab = {
+            if initialTab == .chats && !canSwitchSession { return canSwitchFolder ? .folders : .agent }
+            if initialTab == .folders && !canSwitchFolder { return .agent }
+            return initialTab
+        }()
+        self._selectedTab = State(initialValue: startTab)
+    }
+
+    private var availableTabs: [RelayCarModeView.SwitcherTab] {
+        var tabs: [RelayCarModeView.SwitcherTab] = []
+        if canSwitchSession { tabs.append(.chats) }
+        if canSwitchFolder { tabs.append(.folders) }
+        tabs.append(.agent)
+        return tabs
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if availableTabs.count > 1 {
+                    Picker("Section", selection: $selectedTab) {
+                        ForEach(availableTabs) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, RelaySpace.lg)
+                    .padding(.vertical, 10)
+                }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: RelaySpace.lg) {
+                        switch selectedTab {
+                        case .chats:
+                            chatsContent
+                        case .folders:
+                            foldersContent
+                        case .agent:
+                            agentAndVoiceContent
+                        }
+                    }
+                    .padding(RelaySpace.lg)
+                }
+            }
+            .background(theme.surface0.ignoresSafeArea())
+            .navigationTitle("Switch")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                }
+            }
+            .task {
+                onRefreshSessions?()
+                guard canSwitchFolder else { loadingFolders = false; return }
+                do {
+                    folders = try await client.fetchCodexWorkspaces()
+                } catch {
+                    folderError = error.localizedDescription
+                }
+                loadingFolders = false
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(theme.colorScheme)
+    }
+
+    @ViewBuilder
+    private var chatsContent: some View {
+        Button {
+            onNewChat()
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(theme.surface0)
+                    .frame(width: 38, height: 38)
+                    .background(theme.foreground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Start a new chat")
+                        .font(RelayTheme.uiFont(18, weight: .semibold))
+                        .foregroundStyle(theme.foreground)
+                    Text("Fresh conversation in the current folder")
+                        .font(RelayTheme.uiFont(13.5))
+                        .foregroundStyle(theme.foregroundMuted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 66)
+            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+
+        let activeItems = sessions.filter(\.isActive)
+        let recentItems = Array(sessions.filter { !$0.isActive }.prefix(20))
+
+        if !activeItems.isEmpty {
+            sessionSection(title: "ACTIVE & NEEDS ATTENTION", items: activeItems)
+        }
+        if !recentItems.isEmpty {
+            sessionSection(title: "RECENT CHATS", items: recentItems)
+        }
+        if activeItems.isEmpty && recentItems.isEmpty {
+            Text("No recent chats yet. Start one by tapping Talk.")
+                .font(RelayTheme.uiFont(16))
+                .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func sessionSection(title: String, items: [CodexThreadFeedItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(RelayTheme.uiFont(12.5, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    sessionRow(item)
+                    if index < items.count - 1 {
+                        Rectangle()
+                            .fill(theme.border)
+                            .frame(height: 1)
+                            .padding(.leading, 16)
+                    }
+                }
+            }
+            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+        }
+    }
+
+    private func sessionRow(_ item: CodexThreadFeedItem) -> some View {
+        let isCurrent = (currentSessionID != nil && item.sessionID == currentSessionID)
+            || (currentJobID != nil && item.jobID == currentJobID)
+        let provider: CodexProvider = {
+            switch item.source {
+            case .thread(let thread): return thread.provider
+            case .pendingJob(let job): return job.provider
+            }
+        }()
+        let statusColor: Color? = {
+            if item.status == .waitingForApproval { return theme.statusWarning }
+            if item.isActive { return theme.statusDotRunning }
+            if item.status == .failed || item.status == .timeout { return theme.statusDanger }
+            return nil
+        }()
+
+        return Button {
+            onPickSession(item)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(theme.surface2)
+                        .frame(width: 38, height: 38)
+                    RelayProviderMark(provider: provider, size: 18, tint: theme.foreground)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(CodexInlineMarkdown.title(item.title))
+                        .font(RelayTheme.uiFont(17, weight: isCurrent ? .bold : .semibold))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        if let statusColor, let label = item.activityLabel {
+                            Text(label)
+                                .font(RelayTheme.uiFont(12.5, weight: .semibold))
+                                .foregroundStyle(statusColor)
+                            Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                        }
+                        Text(item.workspaceLabel)
+                            .font(RelayTheme.uiFont(13))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(theme.accentBright)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var foldersContent: some View {
+        Text(startsNewChatOnFolderChange
+             ? "Picking a folder opens a fresh chat there while keeping Car Mode open."
+             : "The agent works directly inside the folder you choose.")
+            .font(RelayTheme.uiFont(14.5))
+            .foregroundStyle(theme.foregroundMuted)
+            .padding(.horizontal, 4)
+
+        if loadingFolders {
+            ProgressView()
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, minHeight: 120)
+        } else if let folderError {
+            Text(folderError)
+                .font(RelayTheme.uiFont(16, weight: .medium))
+                .foregroundStyle(theme.statusDanger)
+                .padding(.horizontal, 4)
+        } else if folders.isEmpty {
+            Text("No folders yet. Add one from Relay's Workspaces tab first.")
+                .font(RelayTheme.uiFont(16))
+                .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, 4)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
+                    let isCurrent = folder.path != nil && folder.path == currentFolderPath
+                    Button {
+                        onPickFolder(folder)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 14) {
+                            RelayProjectIcon(name: folder.name, seed: folder.path ?? folder.name, size: 38)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(folder.name)
+                                    .font(RelayTheme.uiFont(19, weight: .semibold))
+                                    .foregroundStyle(theme.foreground)
+                                    .lineLimit(1)
+                                if let path = folder.path?.trimmedNonEmpty {
+                                    Text(path)
+                                        .font(RelayTheme.monoFont(12))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                        .lineLimit(1)
+                                        .truncationMode(.head)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            if isCurrent {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundStyle(theme.accentBright)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if index < folders.count - 1 {
+                        Rectangle()
+                            .fill(theme.border)
+                            .frame(height: 1)
+                            .padding(.leading, 68)
+                    }
+                }
+            }
+            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var agentAndVoiceContent: some View {
+        // Drive voice preferences card
+        VStack(alignment: .leading, spacing: 8) {
+            Text("DRIVE VOICE")
+                .font(RelayTheme.uiFont(12.5, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                Toggle(isOn: $autoSendEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hands-free auto-send")
+                            .font(RelayTheme.uiFont(17, weight: .semibold))
+                            .foregroundStyle(theme.foreground)
+                        Text("Send automatically when you pause speaking")
+                            .font(RelayTheme.uiFont(13))
+                            .foregroundStyle(theme.foregroundMuted)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+
+                Rectangle()
+                    .fill(theme.border)
+                    .frame(height: 1)
+                    .padding(.leading, 16)
+
+                Toggle(isOn: $speaksUpdates) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Co-pilot voice updates")
+                            .font(RelayTheme.uiFont(17, weight: .semibold))
+                            .foregroundStyle(theme.foreground)
+                        Text("Read approvals, summaries, and status aloud")
+                            .font(RelayTheme.uiFont(13))
+                            .foregroundStyle(theme.foregroundMuted)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+            }
+            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+        }
+
+        ForEach(sections.agents) { group in
+            agentSection(title: group.title, provider: group.provider, choices: group.choices) {
+                $0.shortModelLabel
+            }
+        }
+        if !sections.chatModels.isEmpty {
+            agentSection(title: "Chat", provider: nil, choices: sections.chatModels) { $0.chipLabel }
+        }
+        if let lockedProvider {
+            Text("This chat stays with \(RelayModelChoice.harnessTitle(for: lockedProvider)). Start a new chat to switch harnesses.")
+                .font(RelayTheme.uiFont(14.5))
+                .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func agentSection(
+        title: String,
+        provider: CodexProvider?,
+        choices: [RelayModelChoice],
+        rowTitle: @escaping (RelayModelChoice) -> String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if let provider {
+                    RelayComposerProviderMark(provider: provider, size: 15, color: theme.foregroundMuted)
+                }
+                Text(title.uppercased())
+                    .font(RelayTheme.uiFont(12.5, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(theme.foregroundMuted)
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                    Button {
+                        onPickChoice(choice)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(rowTitle(choice))
+                                .font(RelayTheme.uiFont(19, weight: choice == selectedChoice ? .semibold : .regular))
+                                .foregroundStyle(theme.foreground)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
+                            if choice == selectedChoice {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundStyle(theme.accentBright)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if index < choices.count - 1 {
+                        Rectangle()
+                            .fill(theme.border)
+                            .frame(height: 1)
+                            .padding(.leading, 16)
+                    }
+                }
+            }
+            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            }
+        }
+    }
+}
+
+// MARK: - Live Activity Inspector Sheet
+
+private struct RelayCarActivitySheet: View {
+    let agentName: String
+    let folderName: String
+    let status: RelayCarModeStatus
+    let timeline: RelayTimeline?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
+
+    private var steps: [RelayStep] {
+        guard let timeline else { return [] }
+        return timeline.blocks
+            .flatMap { timeline.steps(in: $0) }
+            .filter { $0.kind != .reasoning && $0.kind != .todo }
+    }
+
+    private var todoItems: [RelayTodoItem] {
+        (timeline?.latestTodoItems ?? []).filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if !todoItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("PLAN")
+                                .font(RelayTheme.uiFont(12.5, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(theme.foregroundMuted)
+                                .padding(.horizontal, 4)
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(todoItems.enumerated()), id: \.offset) { index, item in
+                                    let state = (item.status ?? "").lowercased()
+                                    let done = ["completed", "done"].contains(state)
+                                    let active = ["in_progress", "doing", "running"].contains(state)
+                                    HStack(spacing: 12) {
+                                        Image(systemName: done ? "checkmark.circle.fill" : (active ? "record.circle.fill" : "circle"))
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(done ? theme.statusSuccess : (active ? theme.statusDotRunning : theme.foregroundExtraMuted))
+                                        Text(item.text)
+                                            .font(RelayTheme.uiFont(16.5, weight: active ? .semibold : .regular))
+                                            .foregroundStyle(done ? theme.foregroundMuted : theme.foreground)
+                                            .strikethrough(done)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 13)
+
+                                    if index < todoItems.count - 1 {
+                                        Rectangle().fill(theme.border).frame(height: 1).padding(.leading, 44)
+                                    }
+                                }
+                            }
+                            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("STEPS (\(steps.count))")
+                            .font(RelayTheme.uiFont(12.5, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(theme.foregroundMuted)
+                            .padding(.horizontal, 4)
+
+                        if steps.isEmpty {
+                            Text("\(agentName) hasn’t recorded any tool steps yet.")
+                                .font(RelayTheme.uiFont(16))
+                                .foregroundStyle(theme.foregroundMuted)
+                                .padding(.horizontal, 4)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(steps.reversed().enumerated()), id: \.element.id) { index, step in
+                                    HStack(spacing: 12) {
+                                        Image(systemName: step.status.isRunning ? "clock.fill" : (step.status == .failed ? "xmark.circle.fill" : "checkmark.circle.fill"))
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(step.status.isRunning ? theme.statusDotRunning : (step.status == .failed ? theme.statusDanger : theme.statusSuccess))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(step.liveDetail?.trimmedNonEmpty ?? step.statusWord)
+                                                .font(RelayTheme.uiFont(16, weight: .medium))
+                                                .foregroundStyle(theme.foreground)
+                                                .lineLimit(2)
+                                            Text(step.statusWord)
+                                                .font(RelayTheme.uiFont(12.5))
+                                                .foregroundStyle(theme.foregroundMuted)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+
+                                    if index < steps.count - 1 {
+                                        Rectangle().fill(theme.border).frame(height: 1).padding(.leading, 44)
+                                    }
+                                }
+                            }
+                            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            }
+                        }
+                    }
+                }
+                .padding(RelaySpace.lg)
+            }
+            .background(theme.surface0.ignoresSafeArea())
+            .navigationTitle("\(agentName) · \(folderName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(theme.colorScheme)
+    }
+}
+
+// MARK: - Large-Type Full Reply Reader Sheet
+
+private struct RelayCarReplySheet: View {
+    let title: String
+    let bodyText: String
+    let onReadAloud: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    Text(bodyText)
+                        .font(.system(size: 19, weight: .regular))
+                        .lineSpacing(6)
+                        .foregroundStyle(theme.foreground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(22)
+                }
+
+                Button {
+                    onReadAloud()
+                    dismiss()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text("Read aloud")
+                            .font(.system(size: 18, weight: .bold))
+                    }
+                    .foregroundStyle(theme.surface0)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .background(theme.foreground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(RelayCarPressStyle())
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+            }
+            .background(theme.surface0.ignoresSafeArea())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(theme.colorScheme)
     }
 }
 

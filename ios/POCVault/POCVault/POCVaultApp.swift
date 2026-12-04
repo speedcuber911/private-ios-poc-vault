@@ -136,6 +136,7 @@ struct POCVaultApp: App {
                 statusFeedViewModel.switchMachine(to: newBaseURL)
                 if previousURL != newBaseURL {
                     workspaceStore.reset()
+                    chatSessionStore.reset()
                 }
             }
             // A machine unpaired from this phone takes its saved Chats list with it,
@@ -335,6 +336,8 @@ struct POCVaultRootView: View {
     @State private var opensThreadsForHandoff = false
     /// The header's car button: the chat on screen, drawn for driving.
     @State private var showingCarMode = false
+    @State private var carModeStashedPrompt: String?
+    @State private var carModeStashedAttachments: [RelayDraftAttachment] = []
     @State private var selectedRootTab = RelayRootTab.sessions
     @State private var showingSidebar = false
     @State private var showingWorkspacePicker = false
@@ -350,26 +353,52 @@ struct POCVaultRootView: View {
 
     private var theme: RelayThemePalette { themeStore.palette }
 
-    private var activeWorkspacePath: String {
+    /// The real folder path currently in focus, or nil when no folder has been chosen yet.
+    /// Never fabricates a hardcoded default workspace path that may not exist on the machine.
+    private var activeWorkspacePath: String? {
+        if let path = chatLaunch?.viewModel.workspacePath?.trimmedNonEmpty { return path }
         if let path = lastChatFolderPath?.trimmedNonEmpty { return path }
         if let selected = workspaceStore.selectedWorkspacePath?.trimmedNonEmpty { return selected }
         if let first = workspaceStore.projects.first?.workspaces.first?.path { return first }
-        return "/srv/codex-workspaces/poc-vault"
+        return nil
+    }
+
+    /// The real folder bound to the chat currently on screen (never falling back to an
+    /// unrelated first project so a root chat stays cleanly unbound until the user picks one).
+    private var activeChatFolderPath: String? {
+        chatLaunch?.viewModel.workspacePath?.trimmedNonEmpty
+            ?? lastChatFolderPath?.trimmedNonEmpty
+    }
+
+    /// Key used strictly for in-memory per-workspace tab lists; never sent to the server.
+    private var activeWorkspaceTabKey: String {
+        if let path = activeWorkspacePath { return path }
+        if let id = activeWorkspaceID { return "workspace:\(id)" }
+        return RelayChatSessionStore.rootKey
     }
 
     private var activeWorkspaceRecord: RelayWorkspaceRecord? {
-        workspaceStore.workspace(forPath: activeWorkspacePath)
+        if let path = activeWorkspacePath, let byPath = workspaceStore.workspace(forPath: path) {
+            return byPath
+        }
+        if let id = lastChatWorkspaceID?.trimmedNonEmpty ?? chatLaunch?.viewModel.workspaceID?.trimmedNonEmpty {
+            return workspaceStore.workspace(forID: id)
+        }
+        return nil
     }
 
     /// The workspace the sidebar marks: the folder the chat on screen runs in,
     /// or one the user picked. Never the first-workspace fallback, so a chat
     /// with no folder leaves the list unmarked instead of pointing elsewhere.
     private var sidebarSelectedWorkspacePath: String? {
-        lastChatFolderPath?.trimmedNonEmpty ?? workspaceStore.selectedWorkspacePath?.trimmedNonEmpty
+        chatLaunch?.viewModel.workspacePath?.trimmedNonEmpty
+            ?? lastChatFolderPath?.trimmedNonEmpty
+            ?? workspaceStore.selectedWorkspacePath?.trimmedNonEmpty
     }
 
     private var sidebarSelectedWorkspaceID: String? {
         sidebarSelectedWorkspacePath.flatMap { workspaceStore.workspace(forPath: $0)?.workspaceID }
+            ?? chatLaunch?.viewModel.workspaceID?.trimmedNonEmpty
             ?? lastChatWorkspaceID
     }
 
@@ -377,9 +406,11 @@ struct POCVaultRootView: View {
         if let record = activeWorkspaceRecord {
             return record.displayBranch.trimmedNonEmpty ?? record.name
         }
-        let trimmed = activeWorkspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if let last = trimmed.split(separator: "/").last { return String(last) }
-        return "Workspace"
+        if let path = activeWorkspacePath {
+            let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if let last = trimmed.split(separator: "/").last { return String(last) }
+        }
+        return "No folder"
     }
 
     private var activeProjectDisplayName: String? {
@@ -389,18 +420,19 @@ struct POCVaultRootView: View {
         return nil
     }
 
-    private var activeWorkspaceID: String {
+    private var activeWorkspaceID: String? {
         if let id = activeWorkspaceRecord?.workspaceID?.trimmedNonEmpty { return id }
+        if let id = chatLaunch?.viewModel.workspaceID?.trimmedNonEmpty { return id }
         if let id = lastChatWorkspaceID?.trimmedNonEmpty { return id }
-        return "poc-vault"
+        return nil
     }
 
     private var activeWorkspaceTabs: [RelayWorkspaceTab] {
-        workspaceStore.tabs(for: activeWorkspacePath)
+        workspaceStore.tabs(for: activeWorkspaceTabKey)
     }
 
     private var activeWorkspaceTab: RelayWorkspaceTab? {
-        workspaceStore.activeTab(for: activeWorkspacePath)
+        workspaceStore.activeTab(for: activeWorkspaceTabKey)
     }
 
     private var headerTabItems: [RelayWorkspaceTabItem] {
@@ -440,7 +472,7 @@ struct POCVaultRootView: View {
     }
 
     private var activeWorkspaceHasGitChanges: Bool {
-        if let status = workspaceStore.gitStatus(for: activeWorkspacePath) {
+        if let path = activeWorkspacePath, let status = workspaceStore.gitStatus(for: path) {
             return status.dirty || status.added > 0 || status.deleted > 0
         }
         return activeWorkspaceRecord?.hasChanges ?? false
@@ -493,7 +525,7 @@ struct POCVaultRootView: View {
                 onOpenChat: { path, workspaceID in
                     openNewSession(folderPath: path, workspaceID: workspaceID)
                 },
-                onOpenConversation: openSession,
+                onOpenConversation: { openSession($0) },
                 onOpenTerminal: { workspaceID, workspaceName in
                     pendingTerminalLaunch = RelayTerminalLaunch(workspaceID: workspaceID, workspaceName: workspaceName)
                     selectedRootTab = .sessions
@@ -594,6 +626,34 @@ struct POCVaultRootView: View {
             .environment(\.relayTheme, theme)
             .preferredColorScheme(themeStore.colorScheme)
         }
+        .fullScreenCover(isPresented: $showingCarMode, onDismiss: restoreDraftAfterCarModeRoot) {
+            if let launch = chatLaunch {
+                RelayCarModeView(
+                    viewModel: launch.viewModel,
+                    powerModel: powerModel,
+                    machineName: machineName,
+                    client: codexClient,
+                    onSend: { sendFromCarModeRoot($0, in: launch.viewModel) },
+                    onStop: { stopActiveRunFromCarMode(in: launch.viewModel) },
+                    onStartChatInFolder: { workspace in startChat(in: workspace) },
+                    onNewChat: { launch.viewModel.startNewConversation() },
+                    onExit: { showingCarMode = false },
+                    sessions: statusFeedViewModel.feedItems,
+                    onSelectSession: { item in openSession(item) },
+                    onRefreshSessions: {
+                        guard !powerModel.isDown else { return }
+                        Task { await statusFeedViewModel.refresh() }
+                    }
+                )
+                .environment(\.relayTheme, theme)
+            } else {
+                theme.surface0.ignoresSafeArea()
+                    .onAppear { showingCarMode = false }
+            }
+        }
+        .onChange(of: showingCarMode) { _, presenting in
+            if presenting { stashDraftForCarModeRoot() }
+        }
         .alert("Worktree", isPresented: Binding(
             get: { worktreeAlertMessage != nil },
             set: { if !$0 { worktreeAlertMessage = nil } }
@@ -617,6 +677,7 @@ struct POCVaultRootView: View {
             if !powerModel.isDown {
                 await statusFeedViewModel.refresh()
                 await workspaceStore.refreshProjects(client: codexClient, feedItems: statusFeedViewModel.feedItems)
+                adoptLoadedWorkspaceMetadataForActiveChat()
                 await refreshWorkspaceContext(for: activeWorkspacePath)
             }
         }
@@ -633,7 +694,7 @@ struct POCVaultRootView: View {
             workspaceStore.updateFeedItems(items)
         }
         .onChange(of: activeWorkspacePath) { _, path in
-            guard !powerModel.isDown else { return }
+            guard !powerModel.isDown, let path else { return }
             Task { await refreshWorkspaceContext(for: path) }
         }
         .onChange(of: nodeStore.pendingVerificationCode) { _, code in
@@ -692,6 +753,7 @@ struct POCVaultRootView: View {
                         feedItems: statusFeedViewModel.feedItems
                     )
                     guard nodeStore.effectiveBaseURL == newURL else { return }
+                    adoptLoadedWorkspaceMetadataForActiveChat()
                     await refreshWorkspaceContext(for: activeWorkspacePath)
                 }
             }
@@ -810,7 +872,8 @@ struct POCVaultRootView: View {
                     openEmbeddedTerminal(folderPath: item.path, workspaceID: item.workspaceID)
                 },
                 onViewChanges: { item in
-                    selectWorkspaceContext(folderPath: item.path, workspaceID: item.workspaceID)
+                    let resolvedPath = item.path?.trimmedNonEmpty ?? workspaceStore.path(forWorkspaceID: item.workspaceID)
+                    selectWorkspaceContext(folderPath: resolvedPath, workspaceID: item.workspaceID)
                     explorerInitialTab = .changes
                     panelController.openExplorer()
                 },
@@ -821,7 +884,7 @@ struct POCVaultRootView: View {
                     Task { await handleCreateWorkspace(request) }
                 },
                 onNewChat: {
-                    openNewSession(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID)
+                    openNewSession(folderPath: activeChatFolderPath, workspaceID: activeWorkspaceID)
                 },
                 onBrowseFolders: {
                     openDestination(.workspaces)
@@ -883,9 +946,9 @@ struct POCVaultRootView: View {
             RelayExplorerDrawerView(
                 client: codexClient,
                 identityStore: identityStore,
-                workspacePath: activeWorkspacePath,
+                workspacePath: activeWorkspacePath ?? "",
                 workspaceName: activeWorkspaceDisplayName,
-                workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID,
+                workspaceID: activeWorkspaceID,
                 workspaceAccessIsAvailable: !foldersAreHiddenAfterComputerDisconnect && !powerModel.isDown,
                 initialTab: explorerInitialTab,
                 onClose: { panelController.showCenter() },
@@ -905,7 +968,7 @@ struct POCVaultRootView: View {
                     panelController.horizontalScrollBlocked = active
                 }
             )
-            .id("\(activeWorkspacePath)|\(explorerInitialTab.rawValue)")
+            .id("\(activeWorkspacePath ?? "")|\(explorerInitialTab.rawValue)")
         }
     }
 
@@ -932,7 +995,7 @@ struct POCVaultRootView: View {
         showsExplorer: Bool = true,
         onOpenCarMode: (() -> Void)? = nil
     ) -> some View {
-        let workspaceID = activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID
+        let workspaceID = activeWorkspaceID
         return RelayWorkspaceHeader(
             workspaceName: workspaceName ?? activeWorkspaceDisplayName,
             projectName: workspaceName == nil ? activeProjectDisplayName : projectName,
@@ -954,14 +1017,14 @@ struct POCVaultRootView: View {
                 selectWorkspaceTab(tabItem)
             },
             onNewAgent: {
-                openNewSession(folderPath: activeWorkspacePath, workspaceID: workspaceID)
+                openNewSession(folderPath: activeChatFolderPath, workspaceID: workspaceID)
             },
             onNewTerminal: {
                 openEmbeddedTerminal(folderPath: activeWorkspacePath, workspaceID: workspaceID)
             },
             onRenameTab: { tabItem, newTitle in
                 if let tabUUID = UUID(uuidString: tabItem.id) {
-                    workspaceStore.renameTab(tabUUID, title: newTitle, in: activeWorkspacePath)
+                    workspaceStore.renameTab(tabUUID, title: newTitle, in: activeWorkspaceTabKey)
                 }
             },
             onReloadTab: { tabItem in
@@ -1004,10 +1067,10 @@ struct POCVaultRootView: View {
                 client: codexClient,
                 identityStore: identityStore,
                 onOpenSidebar: { panelController.openSidebar() },
-                onNewChat: { openNewSession(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID) },
+                onNewChat: { openNewSession(folderPath: activeChatFolderPath, workspaceID: activeWorkspaceID) },
                 onChooseProject: { showingWorkspacePicker = true },
                 threadsRequest: $opensThreadsForHandoff,
-                carModeRequest: $showingCarMode,
+                carModeRequest: .constant(false),
                 onStartChatInFolder: { workspace in startChat(in: workspace) },
                 onBindChatToFolder: { path, workspaceID, card in
                     opensThreadsForHandoff = false
@@ -1022,7 +1085,7 @@ struct POCVaultRootView: View {
                     explorerInitialTab = .changes
                     panelController.openExplorer()
                 },
-                workspaceFiles: workspaceFilesByPath[activeWorkspacePath] ?? [],
+                workspaceFiles: activeWorkspacePath.flatMap { workspaceFilesByPath[$0] } ?? [],
                 onForkConversation: { seed in
                     forkCurrentConversation(seed: seed)
                 }
@@ -1148,6 +1211,70 @@ struct POCVaultRootView: View {
         registerAndActivateChatLaunch(next, folderPath: workspace.path, workspaceID: workspace.id)
     }
 
+    private func sendFromCarModeRoot(_ spoken: String, in viewModel: RelayChatViewModel) -> String? {
+        if viewModel.needsProjectForTask {
+            return "Pick a folder first, then tap Talk."
+        }
+        guard let provider = viewModel.activeConversationJob?.provider ?? viewModel.selectedChoice?.model.provider else {
+            return "No agent is chosen yet. Open the header to pick one."
+        }
+        guard RelayAIDataConsentStore.hasConsent(for: provider) else {
+            return "Allow Relay to send to \(provider.displayName) first."
+        }
+        let isRunning = viewModel.isStreaming || viewModel.hasActiveConversationJob
+        viewModel.prompt = spoken
+        if isRunning {
+            switch themeStore.sendWhileRunning {
+            case .interrupt:
+                stopActiveRunFromCarMode(in: viewModel)
+                Task { await viewModel.sendCurrentPrompt() }
+            case .steer, .queue:
+                if viewModel.canSteerConversation && viewModel.draftAttachments.isEmpty {
+                    Task { await viewModel.sendActivePrompt(now: themeStore.sendWhileRunning == .steer) }
+                } else {
+                    Task { await viewModel.sendCurrentPrompt() }
+                }
+            }
+        } else {
+            Task { await viewModel.sendCurrentPrompt() }
+        }
+        return nil
+    }
+
+    private func stopActiveRunFromCarMode(in viewModel: RelayChatViewModel) {
+        if viewModel.isStreaming {
+            viewModel.stopStreaming()
+        }
+        if let activeJob = viewModel.activeConversationJob {
+            Task { await viewModel.cancel(job: activeJob) }
+        }
+    }
+
+    private func stashDraftForCarModeRoot() {
+        guard let viewModel = chatLaunch?.viewModel else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        carModeStashedPrompt = viewModel.prompt
+        carModeStashedAttachments = viewModel.draftAttachments
+        viewModel.prompt = ""
+        viewModel.draftAttachments = []
+    }
+
+    private func restoreDraftAfterCarModeRoot() {
+        defer {
+            carModeStashedPrompt = nil
+            carModeStashedAttachments = []
+        }
+        guard let viewModel = chatLaunch?.viewModel else { return }
+        let stashed = carModeStashedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let leftover = viewModel.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stashed.isEmpty {
+            viewModel.prompt = leftover.isEmpty || leftover == stashed ? stashed : "\(stashed)\n\n\(leftover)"
+        }
+        if viewModel.draftAttachments.isEmpty {
+            viewModel.draftAttachments = carModeStashedAttachments
+        }
+    }
+
     private func openNewSession(folderPath: String?, workspaceID: String?) {
         panelController.showCenter()
         selectedRootTab = .sessions
@@ -1155,17 +1282,53 @@ struct POCVaultRootView: View {
         registerAndActivateChatLaunch(launch, folderPath: folderPath, workspaceID: workspaceID)
     }
 
-    private func openSession(_ item: CodexThreadFeedItem) {
+    /// Resolves a feed item's real folder path using the loaded workspace registry
+    /// whenever the feed item carries a `workspaceID` but omitted `cwd` (such as
+    /// Antigravity, Kimi, or job-only threads). Legacy global chats (`workspaceID == nil`)
+    /// stay unbound (`nil`) so they keep their workspace-root scope.
+    private func resolvedFolderPath(
+        folderPath: String?,
+        workspaceID: String?,
+        fallbackPath: String? = nil
+    ) -> String? {
+        guard let wsID = workspaceID?.trimmedNonEmpty else { return nil }
+        return folderPath?.trimmedNonEmpty
+            ?? workspaceStore.path(forWorkspaceID: wsID)
+            ?? fallbackPath?.trimmedNonEmpty
+    }
+
+    private func adoptLoadedWorkspaceMetadataForActiveChat() {
+        guard let vm = chatLaunch?.viewModel,
+              let path = vm.workspacePath?.trimmedNonEmpty,
+              let record = workspaceStore.workspace(forPath: path),
+              let wsID = record.workspaceID?.trimmedNonEmpty else { return }
+        vm.adoptWorkspaceID(wsID, name: record.projectName)
+        if lastChatWorkspaceID == nil {
+            rememberChatContext(folderPath: path, workspaceID: wsID)
+        }
+    }
+
+    private func openSession(
+        _ item: CodexThreadFeedItem,
+        preferredFolderPath: String? = nil,
+        preferredWorkspaceID: String? = nil
+    ) {
         panelController.showCenter()
         selectedRootTab = .sessions
-        let launch = chatSessionStore.launch(
+        let resolvedWorkspaceID = item.workspaceID?.trimmedNonEmpty ?? preferredWorkspaceID?.trimmedNonEmpty
+        let resolvedPath = resolvedFolderPath(
             folderPath: item.folderPath,
-            workspaceID: item.workspaceID
+            workspaceID: resolvedWorkspaceID,
+            fallbackPath: preferredFolderPath
+        )
+        let launch = chatSessionStore.launch(
+            folderPath: resolvedPath,
+            workspaceID: resolvedWorkspaceID
         )
         registerAndActivateChatLaunch(
             launch,
-            folderPath: item.folderPath,
-            workspaceID: item.workspaceID,
+            folderPath: resolvedPath,
+            workspaceID: resolvedWorkspaceID,
             tabTitle: item.title,
             provider: item.provider,
             threadID: item.sessionID ?? item.id
@@ -1177,14 +1340,18 @@ struct POCVaultRootView: View {
         panelController.showCenter()
         selectedRootTab = .sessions
         let item = CodexThreadFeedItem(source: .pendingJob(job))
-        let launch = chatSessionStore.launch(
+        let resolvedPath = resolvedFolderPath(
             folderPath: item.folderPath,
+            workspaceID: item.workspaceID
+        )
+        let launch = chatSessionStore.launch(
+            folderPath: resolvedPath,
             workspaceID: item.workspaceID,
             automaticallyOpensPreviews: false
         )
         registerAndActivateChatLaunch(
             launch,
-            folderPath: item.folderPath,
+            folderPath: resolvedPath,
             workspaceID: item.workspaceID,
             tabTitle: item.title,
             provider: item.provider,
@@ -1210,12 +1377,14 @@ struct POCVaultRootView: View {
     ) {
         selectWorkspaceContext(folderPath: folderPath, workspaceID: workspaceID)
         chatLaunch = launch
-        let targetPath = folderPath?.trimmedNonEmpty ?? activeWorkspacePath
+        let targetKey = folderPath?.trimmedNonEmpty
+            ?? workspaceID?.trimmedNonEmpty.map { "workspace:\($0)" }
+            ?? RelayChatSessionStore.rootKey
         let resolvedTitle = tabTitle?.trimmedNonEmpty ?? launch.viewModel.tabTitle
         let launchUUID = chatLaunchesByID.first(where: { $0.value.id == launch.id })?.key ?? UUID()
         chatLaunchesByID[launchUUID] = launch
         _ = workspaceStore.openAgentTab(
-            in: targetPath,
+            in: targetKey,
             launchID: launchUUID,
             title: resolvedTitle,
             provider: provider ?? launch.viewModel.currentSessionProvider ?? launch.viewModel.selectedTaskProvider,
@@ -1224,18 +1393,25 @@ struct POCVaultRootView: View {
     }
 
     private func openWorkspaceItem(_ item: RelaySidebarWorkspaceItem) {
-        let itemPath = item.path?.trimmedNonEmpty ?? activeWorkspacePath
-        selectWorkspaceContext(folderPath: itemPath, workspaceID: item.workspaceID)
+        let resolvedPath = item.path?.trimmedNonEmpty
+            ?? workspaceStore.path(forWorkspaceID: item.workspaceID)
+        let resolvedWorkspaceID = item.workspaceID?.trimmedNonEmpty
+            ?? resolvedPath.flatMap { workspaceStore.workspace(forPath: $0)?.workspaceID }
+        selectWorkspaceContext(folderPath: resolvedPath, workspaceID: resolvedWorkspaceID)
         selectedRootTab = .sessions
         panelController.showCenter()
-        if let activeTab = workspaceStore.activeTab(for: itemPath), tab(activeTab, runsIn: itemPath) {
-            selectWorkspaceTab(RelayWorkspaceTabItem.from(activeTab, activeTabID: activeTab.id), in: itemPath)
+        let tabKey = resolvedPath
+            ?? resolvedWorkspaceID.map { "workspace:\($0)" }
+            ?? RelayChatSessionStore.rootKey
+        if let activeTab = workspaceStore.activeTab(for: tabKey),
+           resolvedPath.map({ tab(activeTab, runsIn: $0) }) ?? true {
+            selectWorkspaceTab(RelayWorkspaceTabItem.from(activeTab, activeTabID: activeTab.id), in: tabKey)
             return
         }
         if let recent = item.recentThread {
-            openSession(recent)
+            openSession(recent, preferredFolderPath: resolvedPath, preferredWorkspaceID: resolvedWorkspaceID)
         } else {
-            openChat(folderPath: itemPath, workspaceID: item.workspaceID)
+            openChat(folderPath: resolvedPath, workspaceID: resolvedWorkspaceID)
         }
     }
 
@@ -1250,23 +1426,53 @@ struct POCVaultRootView: View {
     }
 
     private func openEmbeddedTerminal(folderPath: String?, workspaceID: String?) {
-        let path = folderPath?.trimmedNonEmpty ?? activeWorkspacePath
-        let wsID = workspaceID?.trimmedNonEmpty ?? workspaceStore.workspace(forPath: path)?.workspaceID ?? activeWorkspaceID
-        selectWorkspaceContext(folderPath: path, workspaceID: wsID)
-        selectedRootTab = .sessions
-        panelController.showCenter()
-        let tab = workspaceStore.openTerminalTab(in: path, workspaceID: wsID)
-        _ = retainedTerminalSession(for: tab.id, workspaceID: wsID, title: tab.title)
+        let resolvedPath = folderPath?.trimmedNonEmpty ?? activeWorkspacePath
+        let resolvedWorkspaceID = workspaceID?.trimmedNonEmpty
+            ?? resolvedPath.flatMap { workspaceStore.workspace(forPath: $0)?.workspaceID }
+            ?? activeWorkspaceID
+
+        if let wsID = resolvedWorkspaceID {
+            let tabKey = resolvedPath ?? "workspace:\(wsID)"
+            selectWorkspaceContext(folderPath: resolvedPath, workspaceID: wsID)
+            selectedRootTab = .sessions
+            panelController.showCenter()
+            let tab = workspaceStore.openTerminalTab(in: tabKey, workspaceID: wsID)
+            _ = retainedTerminalSession(for: tab.id, workspaceID: wsID, title: tab.title, tabKey: tabKey)
+            return
+        }
+
+        guard let path = resolvedPath else {
+            showingWorkspacePicker = true
+            return
+        }
+
+        // Folder is known on disk but not yet registered as a workspace ID:
+        // register it lazily before opening the PTY session so relayd never sees a bogus ID.
+        Task { @MainActor in
+            do {
+                let workspace = try await codexClient.selectWorkspace(path: path)
+                workspaceStore.adoptWorkspaceID(workspace.id, forPath: path)
+                selectWorkspaceContext(folderPath: path, workspaceID: workspace.id)
+                selectedRootTab = .sessions
+                panelController.showCenter()
+                let tab = workspaceStore.openTerminalTab(in: path, workspaceID: workspace.id)
+                _ = retainedTerminalSession(for: tab.id, workspaceID: workspace.id, title: tab.title, tabKey: path)
+            } catch {
+                worktreeAlertMessage = error.localizedDescription
+            }
+        }
     }
 
     private func retainedTerminalSession(
         for tabID: UUID,
         workspaceID: String,
-        title: String
+        title: String,
+        tabKey: String? = nil
     ) -> RelayTerminalSessionModel {
         if let existing = terminalSessionsByTabID[tabID] {
             return existing
         }
+        let resolvedKey = tabKey ?? activeWorkspaceTabKey
         let session = RelayTerminalSessionModel(
             client: codexClient,
             workspaceID: workspaceID,
@@ -1274,7 +1480,7 @@ struct POCVaultRootView: View {
             onTitleChange: { newTitle in
                 let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
-                workspaceStore.renameTab(tabID, title: trimmed, in: activeWorkspacePath)
+                workspaceStore.renameTab(tabID, title: trimmed, in: resolvedKey)
             },
             onResizeTerminal: { [codexClient] id, cols, rows in
                 try? await codexClient.resizeTerminal(id: id, cols: cols, rows: rows)
@@ -1286,26 +1492,31 @@ struct POCVaultRootView: View {
 
     private func selectWorkspaceTab(_ tabItem: RelayWorkspaceTabItem, in workspacePath: String? = nil) {
         guard let tabUUID = UUID(uuidString: tabItem.id) else { return }
-        let path = workspacePath ?? activeWorkspacePath
-        workspaceStore.selectTab(tabUUID, in: path)
-        guard let tab = workspaceStore.tabs(for: path).first(where: { $0.id == tabUUID }) else { return }
+        let key = workspacePath ?? activeWorkspaceTabKey
+        workspaceStore.selectTab(tabUUID, in: key)
+        guard let tab = workspaceStore.tabs(for: key).first(where: { $0.id == tabUUID }) else { return }
         switch tab.kind {
         case .agent(let launchID, _, _, _):
             if let launch = chatLaunchesByID[launchID] {
                 chatLaunch = launch
+                selectWorkspaceContext(folderPath: launch.viewModel.workspacePath, workspaceID: launch.viewModel.workspaceID)
             } else {
-                let launch = chatSessionStore.launch(folderPath: path, workspaceID: workspaceStore.workspace(forPath: path)?.workspaceID)
+                let folderPath = RelayChatSessionStore.workspacePath(forKey: key)
+                let wsID = folderPath.flatMap { workspaceStore.workspace(forPath: $0)?.workspaceID }
+                    ?? (key.hasPrefix("workspace:") ? String(key.dropFirst("workspace:".count)) : nil)
+                let launch = chatSessionStore.launch(folderPath: folderPath, workspaceID: wsID)
                 chatLaunch = launch
                 chatLaunchesByID[launchID] = launch
+                selectWorkspaceContext(folderPath: folderPath, workspaceID: wsID)
             }
         case .terminal(let termID, let wsID, let title):
-            _ = retainedTerminalSession(for: termID, workspaceID: wsID, title: title)
+            _ = retainedTerminalSession(for: termID, workspaceID: wsID, title: title, tabKey: key)
         }
     }
 
     private func reloadWorkspaceTab(_ tabItem: RelayWorkspaceTabItem) {
         guard let tabUUID = UUID(uuidString: tabItem.id),
-              let tab = workspaceStore.tabs(for: activeWorkspacePath).first(where: { $0.id == tabUUID }) else { return }
+              let tab = workspaceStore.tabs(for: activeWorkspaceTabKey).first(where: { $0.id == tabUUID }) else { return }
         switch tab.kind {
         case .agent(let launchID, _, _, _):
             if let launch = chatLaunchesByID[launchID] ?? chatLaunch {
@@ -1321,11 +1532,12 @@ struct POCVaultRootView: View {
         if let session = terminalSessionsByTabID.removeValue(forKey: tabUUID) {
             session.close()
         }
-        workspaceStore.closeTab(tabUUID, in: activeWorkspacePath)
-        if let next = workspaceStore.activeTab(for: activeWorkspacePath) {
-            selectWorkspaceTab(RelayWorkspaceTabItem.from(next, activeTabID: next.id))
+        let key = activeWorkspaceTabKey
+        workspaceStore.closeTab(tabUUID, in: key)
+        if let next = workspaceStore.activeTab(for: key) {
+            selectWorkspaceTab(RelayWorkspaceTabItem.from(next, activeTabID: next.id), in: key)
         } else {
-            openNewSession(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID)
+            openNewSession(folderPath: activeChatFolderPath, workspaceID: activeWorkspaceID)
         }
     }
 
@@ -1334,7 +1546,7 @@ struct POCVaultRootView: View {
             if let agentTab = activeWorkspaceTabs.first(where: { $0.kind.isAgent }) {
                 selectWorkspaceTab(RelayWorkspaceTabItem.from(agentTab, activeTabID: agentTab.id))
             } else {
-                openChat(folderPath: activeWorkspacePath, workspaceID: activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID)
+                openChat(folderPath: activeChatFolderPath, workspaceID: activeWorkspaceID)
             }
         }
         guard let vm = chatLaunch?.viewModel else { return }
@@ -1347,8 +1559,8 @@ struct POCVaultRootView: View {
     }
 
     private func forkCurrentConversation(seed: String) {
-        let path = activeWorkspacePath
-        let wsID = activeWorkspaceRecord?.workspaceID ?? lastChatWorkspaceID
+        let path = activeChatFolderPath
+        let wsID = activeWorkspaceID
         let next = chatSessionStore.launchNewSession(folderPath: path, workspaceID: wsID)
         next.viewModel.prompt = seed
         registerAndActivateChatLaunch(next, folderPath: path, workspaceID: wsID, tabTitle: "Forked agent")
@@ -1358,6 +1570,26 @@ struct POCVaultRootView: View {
         let projectRoot = request.projectRootPath?.trimmedNonEmpty ?? activeWorkspacePath
         switch request.isolation {
         case .projectDirectory:
+            guard let projectRoot else {
+                if let customName = request.projectName.trimmedNonEmpty {
+                    do {
+                        let created = try await codexClient.createWorkspace(parentPath: "", name: customName)
+                        if let path = created.path?.trimmedNonEmpty {
+                            workspaceStore.adoptWorkspaceID(created.id, forPath: path)
+                        }
+                        if request.launchMode == .terminal {
+                            openEmbeddedTerminal(folderPath: created.path, workspaceID: created.id)
+                        } else {
+                            openNewSession(folderPath: created.path, workspaceID: created.id)
+                        }
+                    } catch {
+                        worktreeAlertMessage = error.localizedDescription
+                    }
+                } else {
+                    showingWorkspacePicker = true
+                }
+                return
+            }
             let wsID = workspaceStore.workspace(forPath: projectRoot)?.workspaceID
             if request.launchMode == .terminal {
                 openEmbeddedTerminal(folderPath: projectRoot, workspaceID: wsID)
@@ -1365,6 +1597,10 @@ struct POCVaultRootView: View {
                 openNewSession(folderPath: projectRoot, workspaceID: wsID)
             }
         case .newGitWorktree:
+            guard let projectRoot else {
+                worktreeAlertMessage = "Choose an existing project folder before creating a git worktree."
+                return
+            }
             do {
                 let created = try await workspaceStore.createWorktree(
                     client: codexClient,
@@ -1395,7 +1631,8 @@ struct POCVaultRootView: View {
         }
     }
 
-    private func refreshWorkspaceContext(for path: String) async {
+    private func refreshWorkspaceContext(for path: String?) async {
+        guard let path = path?.trimmedNonEmpty else { return }
         async let files = codexClient.fetchWorkspaceFilesForAutocomplete(folderPath: path)
         async let gitStatus = workspaceStore.refreshGitStatus(client: codexClient, path: path)
         let loadedFiles = await files

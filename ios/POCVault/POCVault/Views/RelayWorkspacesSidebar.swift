@@ -890,7 +890,7 @@ struct RelayWorkspacesSidebar: View {
             Label("New worktree", systemImage: "arrow.triangle.branch")
         }
 
-        if onArchiveWorkspace != nil {
+        if workspace.isWorktree, onArchiveWorkspace != nil {
             Divider()
             Button(role: .destructive) {
                 handleArchiveRequest(workspace)
@@ -1022,10 +1022,18 @@ struct RelayWorkspacesSidebar: View {
                 return true
             }
         }
-        if let selectedThreadID = selectedThreadID?.trimmedNonEmpty,
-           workspace.recentThread?.id == selectedThreadID {
+        if let recent = workspace.recentThread,
+           Self.matchesSessionSelection(recent, selectedID: selectedThreadID) {
             return true
         }
+        return false
+    }
+
+    nonisolated static func matchesSessionSelection(_ item: CodexThreadFeedItem, selectedID: String?) -> Bool {
+        guard let selected = selectedID?.trimmedNonEmpty else { return false }
+        if item.id == selected { return true }
+        if let sessionID = item.sessionID?.trimmedNonEmpty, sessionID == selected { return true }
+        if let jobID = item.jobID?.trimmedNonEmpty, jobID == selected { return true }
         return false
     }
 
@@ -1073,7 +1081,7 @@ struct RelayWorkspacesSidebar: View {
     }
 
     private func sessionRow(_ item: CodexThreadFeedItem) -> some View {
-        let isSelected = selectedThreadID == item.id
+        let isSelected = Self.matchesSessionSelection(item, selectedID: selectedThreadID)
         let bucket = statusBucket(for: item)
 
         return Button {

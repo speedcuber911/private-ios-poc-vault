@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import POCVault
 
@@ -502,6 +504,321 @@ final class RelayCarModeTests: XCTestCase {
         XCTAssertEqual(RelaySpeechTranscriber.joined("Run the tests", " and fix them "), "Run the tests and fix them")
         XCTAssertEqual(RelaySpeechTranscriber.joined("", "Hello"), "Hello")
         XCTAssertEqual(RelaySpeechTranscriber.joined("Hello", ""), "Hello")
+    }
+
+    func testCockpitVoiceShortcutsAndQuestionOptionMatching() {
+        let ready = RelayCarBrief(agent: "Claude Code", kind: .ready)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Switch folder", brief: ready), .switchFolder)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Recent chats", brief: ready), .switchChat)
+        XCTAssertNil(RelayCarNarration.plainAction(for: "retry", brief: ready))
+
+        let failed = RelayCarBrief(agent: "Claude Code", kind: .failed)
+        XCTAssertEqual(RelayCarNarration.plainAction(for: "Try again.", brief: failed), .retry)
+
+        let options = [
+            CodexApprovalQuestion.Option(label: "Postgres", description: "Primary database"),
+            CodexApprovalQuestion.Option(label: "SQLite", description: "Local file"),
+            CodexApprovalQuestion.Option(label: "Redis", description: "Cache only")
+        ]
+        XCTAssertEqual(RelayCarNarration.matchedOption(for: "Postgres", options: options)?.label, "Postgres")
+        XCTAssertEqual(RelayCarNarration.matchedOption(for: "Let's go with sqlite please", options: options)?.label, "SQLite")
+        XCTAssertEqual(RelayCarNarration.matchedOption(for: "option 1", options: options)?.label, "Postgres")
+        XCTAssertEqual(RelayCarNarration.matchedOption(for: "second one", options: options)?.label, "SQLite")
+        XCTAssertEqual(RelayCarNarration.matchedOption(for: "last one", options: options)?.label, "Redis")
+        XCTAssertNil(RelayCarNarration.matchedOption(for: "What are the tradeoffs?", options: options))
+    }
+
+    @MainActor
+    func testCarModeCockpitRendersAcrossStatesAndOrientations() async throws {
+        let suite = "car-mode-render-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let client = CodexClient(
+            baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:9")),
+            identityStore: ClientIdentityStore(defaults: defaults)
+        )
+        let models = try JSONDecoder().decode([CodexModelDescriptor].self, from: Data("""
+        [
+          { "id": "claude-code-opus", "label": "Claude Code · Opus", "provider": "claude", "modes": ["task"], "taskModel": "opus" }
+        ]
+        """.utf8))
+        let emptyPage = try CodexClient.makeDecoder().decode(
+            RelayTimelinePage.self,
+            from: Data(#"{"events":[],"next":0,"complete":true}"#.utf8)
+        )
+        let offlineLive = RelayChatLiveSource(
+            jobEvents: { _, _, _, _ in AsyncThrowingStream { $0.finish() } },
+            timelinePage: { _, _ in emptyPage },
+            chatEvents: { _ in AsyncThrowingStream { $0.finish() } },
+            history: { _ in ([], []) },
+            pendingApprovals: { [] },
+            pause: { _ in }
+        )
+
+        let power = RelayMachinePowerModel()
+
+        func snapshot(_ vm: RelayChatViewModel, size: CGSize, name: String) throws {
+            let root = RelayCarModeView(
+                viewModel: vm,
+                powerModel: power,
+                machineName: "EC2",
+                client: client,
+                onSend: { _ in nil },
+                onStop: {},
+                onStartChatInFolder: { _ in },
+                onNewChat: {},
+                onExit: {}
+            )
+            .environment(\.relayTheme, .paseoDark)
+
+            let host = UIHostingController(rootView: root)
+            host.overrideUserInterfaceStyle = UIUserInterfaceStyle.dark
+            let window: UIWindow
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                window = UIWindow(windowScene: scene)
+                window.frame = CGRect(origin: .zero, size: size)
+            } else {
+                window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            }
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = window.bounds
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let image = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            XCTAssertGreaterThan(image.size.width, 0)
+            if let outDir = ProcessInfo.processInfo.environment["RELAY_CAR_SNAPSHOT_DIR"] {
+                try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+                let url = URL(fileURLWithPath: outDir).appendingPathComponent("\(name).png")
+                try image.pngData()?.write(to: url)
+            }
+            window.isHidden = true
+        }
+
+        // 1. Ready state
+        let readyVM = RelayChatViewModel(
+            client: client,
+            workspaceID: "dir-poc-vault",
+            workspacePath: "/home/ubuntu/private-ios-poc-vault",
+            fetchModels: { models },
+            live: offlineLive
+        )
+        await readyVM.refreshModels()
+        try snapshot(readyVM, size: CGSize(width: 402, height: 874), name: "car-ready-portrait")
+
+        // 2. Working state (with plan tasks + recent steps)
+        let workingJob = try decodeJob([
+            "id": "job-work",
+            "status": "running",
+            "provider": "claude",
+            "workspaceId": "dir-poc-vault",
+            "workspaceName": "private-ios-poc-vault",
+            "prompt": "Fix the pricing rounding bug and run the test suite",
+            "startedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-84)),
+            "timelineEvents": 6
+        ])
+        let workingEvents: [RelayTimelineEnvelope] = [
+            RelayTimelineEnvelope(seq: 1, event: .step(RelayStepPatch(id: "t0", kind: .todo, title: "Plan", status: .done, input: {
+                var input = RelayStepInput()
+                input.items = [
+                    RelayTodoItem(text: "Inspect pricing.ts", status: "completed"),
+                    RelayTodoItem(text: "Fix half-up rounding", status: "completed"),
+                    RelayTodoItem(text: "Run pricing test suite", status: "in_progress"),
+                    RelayTodoItem(text: "Verify build", status: "pending")
+                ]
+                return input
+            }()))),
+            RelayTimelineEnvelope(seq: 2, event: .step(RelayStepPatch(id: "s1", kind: .read, title: "Read", summary: "pricing.ts", status: .done))),
+            RelayTimelineEnvelope(seq: 3, event: .step(RelayStepPatch(id: "s2", kind: .edit, title: "Edit", summary: "pricing.ts", status: .done))),
+            RelayTimelineEnvelope(seq: 4, event: .text(id: "p1", delta: "Updated roundPrice to use half-up rounding. Running tests now.")),
+            RelayTimelineEnvelope(seq: 5, event: .step(RelayStepPatch(id: "s3", kind: .command, title: "Bash", summary: "Run the pricing test suite", status: .running)))
+        ]
+        let workingLive = RelayChatLiveSource(
+            jobEvents: { _, _, _, _ in
+                AsyncThrowingStream { continuation in
+                    for env in workingEvents { continuation.yield(.timeline(env)) }
+                    continuation.finish()
+                }
+            },
+            timelinePage: { _, _ in emptyPage },
+            chatEvents: { _ in AsyncThrowingStream { $0.finish() } },
+            history: { _ in ([], []) },
+            pendingApprovals: { [] },
+            pause: { _ in }
+        )
+        let workingVM = RelayChatViewModel(
+            client: client,
+            workspaceID: "dir-poc-vault",
+            workspacePath: "/home/ubuntu/private-ios-poc-vault",
+            fetchModels: { models },
+            fetchJobDetail: { _ in workingJob },
+            live: workingLive,
+            publishInterval: 0
+        )
+        await workingVM.refreshModels()
+        await workingVM.openHistoryItem(CodexThreadFeedItem(source: .pendingJob(workingJob)))
+        for _ in 0..<20 where workingVM.timeline(forJobID: workingJob.id) == nil {
+            try? await Task.sleep(for: .milliseconds(25))
+            workingVM.publishPending()
+        }
+        try snapshot(workingVM, size: CGSize(width: 402, height: 874), name: "car-working-portrait")
+        try snapshot(workingVM, size: CGSize(width: 874, height: 402), name: "car-working-landscape")
+
+        // 3. Approval state (with command preview)
+        let approval = try decodeApproval([
+            "id": "apr-1",
+            "jobId": "job-work",
+            "provider": "claude",
+            "kind": "command",
+            "title": "Run database migration",
+            "command": "pnpm --filter @maya/db migrate:prod",
+            "status": "pending",
+            "availableDecisions": ["accept", "decline"]
+        ])
+        let approvalJob = try decodeJob([
+            "id": "job-work",
+            "status": "waiting_for_approval",
+            "provider": "claude",
+            "workspaceId": "dir-poc-vault",
+            "workspaceName": "private-ios-poc-vault",
+            "prompt": "Apply the migration",
+            "timelineEvents": 1
+        ])
+        let approvalEvents: [RelayTimelineEnvelope] = [
+            RelayTimelineEnvelope(seq: 1, event: .text(id: "p1", delta: "The schema diff looks clean. Ready to apply the pending migration."))
+        ]
+        let approvalLive = RelayChatLiveSource(
+            jobEvents: { _, _, _, _ in
+                AsyncThrowingStream { continuation in
+                    for env in approvalEvents { continuation.yield(.timeline(env)) }
+                    continuation.finish()
+                }
+            },
+            timelinePage: { _, _ in emptyPage },
+            chatEvents: { _ in AsyncThrowingStream { $0.finish() } },
+            history: { _ in ([], []) },
+            pendingApprovals: { [approval] },
+            pause: { _ in }
+        )
+        let approvalVM = RelayChatViewModel(
+            client: client,
+            workspaceID: "dir-poc-vault",
+            workspacePath: "/home/ubuntu/private-ios-poc-vault",
+            fetchModels: { models },
+            fetchJobDetail: { _ in approvalJob },
+            live: approvalLive,
+            publishInterval: 0
+        )
+        await approvalVM.refreshModels()
+        await approvalVM.openHistoryItem(CodexThreadFeedItem(source: .pendingJob(approvalJob)))
+        await approvalVM.refreshActiveWorkIfNeeded()
+        approvalVM.publishPending()
+        try snapshot(approvalVM, size: CGSize(width: 402, height: 874), name: "car-approval-portrait")
+
+        // 4. Done state
+        let doneJob = try decodeJob([
+            "id": "job-done",
+            "status": "succeeded",
+            "provider": "claude",
+            "workspaceId": "dir-poc-vault",
+            "workspaceName": "private-ios-poc-vault",
+            "prompt": "Fix the pricing rounding bug",
+            "durationMs": 42_000,
+            "result": "Fixed the rounding bug in pricing.ts so half-cents round up cleanly. All 42 tests pass with zero warnings."
+        ])
+        let doneVM = RelayChatViewModel(
+            client: client,
+            workspaceID: "dir-poc-vault",
+            workspacePath: "/home/ubuntu/private-ios-poc-vault",
+            fetchModels: { models },
+            fetchJobDetail: { _ in doneJob },
+            live: offlineLive
+        )
+        await doneVM.refreshModels()
+        await doneVM.openHistoryItem(CodexThreadFeedItem(source: .pendingJob(doneJob)))
+        try snapshot(doneVM, size: CGSize(width: 402, height: 874), name: "car-done-portrait")
+
+        // 5. Chat-only Ready (no folder, like the simulator default launch state)
+        let chatModels = try JSONDecoder().decode([CodexModelDescriptor].self, from: Data("""
+        [
+          { "id": "gpt-5.6-sol", "label": "GPT-5.6 Sol", "provider": "codex", "modes": ["chat"] }
+        ]
+        """.utf8))
+        let chatOnlyVM = RelayChatViewModel(
+            client: client,
+            workspaceID: nil,
+            workspacePath: nil,
+            fetchModels: { chatModels },
+            live: offlineLive
+        )
+        await chatOnlyVM.refreshModels()
+        try snapshot(chatOnlyVM, size: CGSize(width: 402, height: 874), name: "car-chat-ready-portrait")
+
+        // 6. Folder needed (coding agent without a bound folder)
+        let needsFolderVM = RelayChatViewModel(
+            client: client,
+            workspaceID: nil,
+            workspacePath: nil,
+            fetchModels: { models },
+            live: offlineLive
+        )
+        await needsFolderVM.refreshModels()
+        try snapshot(needsFolderVM, size: CGSize(width: 402, height: 874), name: "car-needs-folder-portrait")
+
+        // 7. Interactive in-car Question choices
+        let questionApproval = try decodeApproval([
+            "id": "q-1",
+            "jobId": "job-q",
+            "provider": "claude",
+            "kind": "question",
+            "title": "Database selection",
+            "status": "pending",
+            "availableDecisions": ["accept", "decline"],
+            "questions": [[
+                "question": "Which database should I configure for local tests?",
+                "options": [
+                    ["label": "PostgreSQL", "description": "Match production schema"],
+                    ["label": "SQLite", "description": "Fast in-memory test runs"]
+                ]
+            ]]
+        ])
+        let questionJob = try decodeJob([
+            "id": "job-q",
+            "status": "waiting_for_approval",
+            "provider": "claude",
+            "workspaceId": "dir-poc-vault",
+            "workspaceName": "private-ios-poc-vault",
+            "prompt": "Set up integration tests",
+            "timelineEvents": 0
+        ])
+        let questionLive = RelayChatLiveSource(
+            jobEvents: { _, _, _, _ in AsyncThrowingStream { $0.finish() } },
+            timelinePage: { _, _ in emptyPage },
+            chatEvents: { _ in AsyncThrowingStream { $0.finish() } },
+            history: { _ in ([], []) },
+            pendingApprovals: { [questionApproval] },
+            pause: { _ in }
+        )
+        let questionVM = RelayChatViewModel(
+            client: client,
+            workspaceID: "dir-poc-vault",
+            workspacePath: "/home/ubuntu/private-ios-poc-vault",
+            fetchModels: { models },
+            fetchJobDetail: { _ in questionJob },
+            live: questionLive,
+            publishInterval: 0
+        )
+        await questionVM.refreshModels()
+        await questionVM.openHistoryItem(CodexThreadFeedItem(source: .pendingJob(questionJob)))
+        await questionVM.refreshActiveWorkIfNeeded()
+        questionVM.publishPending()
+        try snapshot(questionVM, size: CGSize(width: 402, height: 874), name: "car-question-portrait")
     }
 
     // MARK: Helpers

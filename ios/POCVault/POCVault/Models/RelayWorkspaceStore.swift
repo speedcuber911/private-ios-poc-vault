@@ -578,6 +578,27 @@ final class RelayWorkspaceStore: ObservableObject {
         return nil
     }
 
+    func workspace(forID workspaceID: String?) -> RelayWorkspaceRecord? {
+        guard let target = workspaceID?.trimmedNonEmpty else { return nil }
+        for project in projects {
+            if let match = project.workspaces.first(where: { $0.workspaceID == target }) {
+                return match
+            }
+        }
+        if let mappedPath = knownWorkspaceIDsByPath.first(where: { $0.value == target })?.key {
+            return workspace(forPath: mappedPath)
+        }
+        return nil
+    }
+
+    func path(forWorkspaceID workspaceID: String?) -> String? {
+        guard let target = workspaceID?.trimmedNonEmpty else { return nil }
+        if let record = workspace(forID: target) {
+            return record.path
+        }
+        return knownWorkspaceIDsByPath.first(where: { $0.value == target })?.key
+    }
+
     func project(forWorkspacePath path: String) -> RelayProjectRecord? {
         let key = Self.canonicalPath(path)
         return projects.first { project in

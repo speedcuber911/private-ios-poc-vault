@@ -111,6 +111,20 @@ final class RelayChatSessionStore: ObservableObject {
         sessionsByKey[Self.canonicalKey(forFolderPath: path)]
     }
 
+    /// Drops all cached machine-scoped conversations (e.g. when switching hosts)
+    /// so a new machine never reuses another machine's workspace IDs, threads, or models.
+    func reset() {
+        for viewModel in sessionsByKey.values {
+            viewModel.stopStreaming()
+        }
+        sessionsByKey.removeAll()
+        accessOrder.removeAll()
+        observedActiveJobIDs.removeAll()
+        observedActiveThreadIDs.removeAll()
+        notifiedCompletionKeys.removeAll()
+        lastDiscoveryAt = .distantPast
+    }
+
     /// Return the cached view model for `path` (creating one if needed), mark it most
     /// recently used, and pre-associate the folder's workspace.
     @discardableResult

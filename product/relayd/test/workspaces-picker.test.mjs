@@ -53,3 +53,40 @@ test("picker workspace list discovers project folders and skips junk", () => {
   assert.ok(!pickerPaths.some((entry) => entry.endsWith(`${path.sep}ios`)));
   assert.ok(!pickerPaths.some((entry) => entry.includes(`${path.sep}Library${path.sep}`)));
 });
+
+test("resolveWorkspaceById skips node_modules and resolves shallow dynamic workspaces", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relayd-dyn-ws-"));
+  const alpha = path.join(root, "alpha");
+  const target = path.join(root, "zeta-app");
+  fs.mkdirSync(alpha, { recursive: true });
+  fs.mkdirSync(target, { recursive: true });
+  // Plant a deep node_modules tree that would exhaust a naive DFS budget.
+  const nm = path.join(alpha, "node_modules");
+  fs.mkdirSync(nm, { recursive: true });
+  for (let i = 0; i < 60; i += 1) {
+    fs.mkdirSync(path.join(nm, `pkg-${i}`), { recursive: true });
+  }
+
+  const code = `
+    import { resolveWorkspaceById } from ${JSON.stringify(workspacesModule)};
+    const found = resolveWorkspaceById("dir-zeta-app");
+    const skipped = resolveWorkspaceById("dir-alpha-node_modules-pkg-0");
+    console.log(JSON.stringify({ found, skipped }));
+  `;
+
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+    env: {
+      ...process.env,
+      CODEX_DATA_DIR: path.join(root, "data"),
+      CODEX_WORKSPACE_BROWSE_ROOT: root,
+      CODEX_WORKSPACES: JSON.stringify([{ id: "alpha", name: "Alpha", path: alpha }]),
+      CODEX_REQUIRE_MTLS: "false",
+    },
+    encoding: "utf8",
+  });
+  const { found, skipped } = JSON.parse(output.trim());
+
+  assert.equal(found?.id, "dir-zeta-app");
+  assert.equal(found?.path, fs.realpathSync(target));
+  assert.equal(skipped, null);
+});

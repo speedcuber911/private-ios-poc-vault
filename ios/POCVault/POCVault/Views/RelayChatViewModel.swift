@@ -511,6 +511,14 @@ final class RelayChatViewModel: ObservableObject {
     @Published var prompt = ""
     @Published var draftAttachments: [RelayDraftAttachment] = []
     @Published var errorMessage: String?
+    /// True when the folder bound to this chat returned HTTP 404 during registration
+    /// (deleted worktree, moved directory, or stale saved path) so the UI can offer
+    /// an inline folder picker.
+    @Published private(set) var workspaceFolderMissing = false
+    /// Preserves the opened thread's model & jobs when `openThread` finishes before
+    /// `bootstrap()` loads `models`, so `ensureSelectedChoiceValid()` restores them.
+    private var pendingThreadModel: String?
+    private var pendingThreadJobs: [CodexJob] = []
     /// Live stdout/stderr tail per active job id, fed by the job SSE stream. Cleared when
     /// the job reaches a terminal state.
     @Published private(set) var liveJobTails: [String: String] = [:]
@@ -553,6 +561,7 @@ final class RelayChatViewModel: ObservableObject {
     private let submitInput: (String, RelayJobInputRequest) async throws -> CodexJob
     private var retryInput: (jobID: String, request: RelayJobInputRequest)?
     private let fetchThreadDetail: (String, String?, CodexProvider) async throws -> CodexThreadDetail
+    private let selectWorkspace: (String) async throws -> CodexWorkspace
     private let effortDefaults: UserDefaults
     private var selectedEffortKey: String?
     private var selectionRevision = UUID()
@@ -712,6 +721,7 @@ final class RelayChatViewModel: ObservableObject {
         submitJob: ((CodexCreateJobRequest) async throws -> CodexCreateJobResponse)? = nil,
         submitInput: ((String, RelayJobInputRequest) async throws -> CodexJob)? = nil,
         fetchThreadDetail: ((String, String?, CodexProvider) async throws -> CodexThreadDetail)? = nil,
+        selectWorkspace: ((String) async throws -> CodexWorkspace)? = nil,
         effortDefaults: UserDefaults = .standard,
         live: RelayChatLiveSource? = nil,
         publishInterval: TimeInterval = 0.08
@@ -732,6 +742,9 @@ final class RelayChatViewModel: ObservableObject {
                 workspaceID: workspaceID,
                 provider: provider
             )
+        }
+        self.selectWorkspace = selectWorkspace ?? { path in
+            try await client.selectWorkspace(path: path)
         }
         self.workspaceID = workspaceID?.trimmedNonEmpty
         self.workspacePath = workspacePath?.trimmedNonEmpty
@@ -941,9 +954,12 @@ final class RelayChatViewModel: ObservableObject {
                 from: models,
                 provider: provider,
                 mode: currentThreadMode,
-                model: selectedChoice?.model.id
+                model: selectedChoice?.model.id ?? pendingThreadModel
             ) {
                 restoreChoice(choice)
+                if !pendingThreadJobs.isEmpty {
+                    restoreEffort(from: pendingThreadJobs)
+                }
             }
             return
         }
@@ -977,22 +993,27 @@ final class RelayChatViewModel: ObservableObject {
 
     func bootstrap() async {
         guard !isLoading else { return }
+        let bootstrapRevision = conversationRevision
         isLoading = true
         defer { isLoading = false }
         do {
-            await refreshHarnesses()
+            // Fetch the model catalog concurrently with harness probes so opening
+            // a chat from the sidebar selects the thread's model right away rather
+            // than blocking on CLI probes.
+            async let harnessesTask: Void = refreshHarnesses()
             models = try await fetchModels()
             ensureSelectedChoiceValid()
+            await harnessesTask
             await refreshSkills()
             await refreshThreads()
             await refreshHandoffs()
             // Opening a thread races this bootstrap. Keep that thread's error
             // and provider; do not reset to an empty root catalog default.
-            if currentThreadID == nil {
+            if conversationRevision == bootstrapRevision, currentThreadID == nil, !workspaceFolderMissing {
                 errorMessage = nil
             }
         } catch {
-            if currentThreadID == nil {
+            if conversationRevision == bootstrapRevision, currentThreadID == nil {
                 errorMessage = error.localizedDescription
             }
         }
@@ -1212,6 +1233,10 @@ final class RelayChatViewModel: ObservableObject {
             if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == text { prompt = "" }
             retryInput = nil
             errorMessage = nil
+        } catch let error as CodexClientError where error.statusCode == 404 {
+            guard revision == conversationRevision else { return }
+            await refreshActiveJobDetails()
+            errorMessage = "This run is no longer active on the machine. Try sending again."
         } catch {
             guard revision == conversationRevision else { return }
             errorMessage = error.localizedDescription
@@ -1314,6 +1339,9 @@ final class RelayChatViewModel: ObservableObject {
             await sendActivePrompt()
             return
         }
+        if selectedChoice == nil, models.isEmpty {
+            await refreshModels()
+        }
         guard let choice = selectedChoice else {
             errorMessage = "No model is available."
             return
@@ -1396,14 +1424,22 @@ final class RelayChatViewModel: ObservableObject {
     /// Returns the workspace id, or nil after setting an error banner — callers must keep
     /// the typed prompt intact on nil.
     private func ensureWorkspaceRegistered() async -> String? {
-        if let workspaceID { return workspaceID }
+        if let workspaceID {
+            workspaceFolderMissing = false
+            return workspaceID
+        }
         guard let workspacePath else { return nil }
         do {
-            let workspace = try await client.selectWorkspace(path: workspacePath)
+            let workspace = try await selectWorkspace(workspacePath)
             workspaceID = workspace.id
             registeredWorkspaceName = workspace.name
+            workspaceFolderMissing = false
             await refreshSkills()
             return workspace.id
+        } catch let error as CodexClientError where error.statusCode == 404 {
+            workspaceFolderMissing = true
+            errorMessage = "That folder no longer exists on this machine. Choose another folder to run this."
+            return nil
         } catch {
             errorMessage = "Couldn't register this folder as a workspace: \(error.localizedDescription)"
             return nil
@@ -2132,6 +2168,9 @@ final class RelayChatViewModel: ObservableObject {
         watchedSessionID = nil
         sessionControl = nil
         nativeWatchQuietSince = nil
+        pendingThreadModel = nil
+        pendingThreadJobs = []
+        workspaceFolderMissing = false
         messages = []
         conversationDidChange()
         prompt = ""
@@ -2212,6 +2251,9 @@ final class RelayChatViewModel: ObservableObject {
             currentThreadMode = detail.thread.mode
             currentThreadWorkspaceID = detail.thread.workspaceId
             currentThreadWorkspaceName = detail.thread.workspaceName
+            pendingThreadModel = detail.thread.model
+            pendingThreadJobs = detail.jobs
+            workspaceFolderMissing = false
             if selectionRevision == requestedSelection {
                 if let choice = Self.choiceMatchingThread(
                     from: models,
@@ -2232,6 +2274,16 @@ final class RelayChatViewModel: ObservableObject {
             }
             errorMessage = nil
             beginNativeWatch(detail.thread)
+        } catch let error as CodexClientError where error.statusCode == 404 {
+            guard conversationRevision == revision else { return }
+            // The transcript/session is gone on the machine (pruned, rotated, or
+            // stale snapshot). Clear the dead session ID so sending a follow-up
+            // starts a clean session in this folder instead of failing with a dead
+            // resumeSessionId, and stop polling a 404 thread.
+            currentThreadID = nil
+            watchedSessionID = nil
+            nativeWatchQuietSince = nil
+            errorMessage = "This conversation is no longer on this machine. Send a message to start a fresh chat in this folder."
         } catch {
             guard conversationRevision == revision else { return }
             errorMessage = error.localizedDescription
@@ -2245,6 +2297,9 @@ final class RelayChatViewModel: ObservableObject {
         currentThreadMode = thread.mode
         currentThreadWorkspaceID = thread.workspaceId
         currentThreadWorkspaceName = thread.workspaceName
+        pendingThreadModel = thread.model
+        pendingThreadJobs = []
+        workspaceFolderMissing = false
 
         if let choice = Self.choiceMatchingThread(
             from: models,
@@ -2542,6 +2597,9 @@ final class RelayChatViewModel: ObservableObject {
         currentThreadMode = .task
         currentThreadWorkspaceID = latest.workspaceId
         currentThreadWorkspaceName = latest.workspaceName
+        pendingThreadModel = latest.model
+        pendingThreadJobs = [latest]
+        workspaceFolderMissing = false
 
         // A run can learn its native session ID during this refresh. Carry the
         // next-turn choice to that identity before consulting older job metadata.
