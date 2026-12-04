@@ -103,6 +103,16 @@ function defaultModelCatalog() {
       modes: ["task"],
       effortLevels: ["low", "medium", "high"],
     },
+    // `fable` is the name the app sends; config.mjs (claudeModelAliases) turns
+    // it into the model id the CLI is given.
+    {
+      id: "claude-code-fable",
+      label: "Claude Code · Fable",
+      provider: "claude",
+      modes: ["task"],
+      taskModel: "fable",
+      effortLevels: ["low", "medium", "high"],
+    },
     {
       id: "claude-code-sonnet",
       label: "Claude Code · Sonnet",
@@ -348,7 +358,8 @@ async function publicRuntimeModelCatalog() {
 //
 // The CLI takes every level it lists on every model (haiku, sonnet and opus
 // were each run with xhigh or max on 2.1.280 and none refused), so the same
-// list goes on every row. A row with no effort levels at all stays that way:
+// list goes on every row. Fable has not been run that way; the API documents
+// low through max for it. A row with no effort levels at all stays that way:
 // that is how a configured catalog says "no effort choice here".
 //
 // Both the catalog the phone reads and job validation come through

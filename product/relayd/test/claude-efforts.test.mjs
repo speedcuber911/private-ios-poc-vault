@@ -143,7 +143,7 @@ test("the served catalog and job validation follow the installed CLI's help", as
 
   const claudeRows = async () => {
     const rows = (await publicRuntimeModelCatalog()).filter((entry) => entry.provider === "claude");
-    assert.deepEqual(rows.map((entry) => entry.taskModel), [undefined, "sonnet", "opus", "haiku"]);
+    assert.deepEqual(rows.map((entry) => entry.taskModel), [undefined, "fable", "sonnet", "opus", "haiku"]);
     return rows;
   };
   const accepts = (model, reasoningEffort) =>
@@ -157,7 +157,7 @@ test("the served catalog and job validation follow the installed CLI's help", as
 
   install(helpFiveLevels);
   for (const row of await claudeRows()) assert.deepEqual(row.effortLevels, five, row.id);
-  for (const model of [null, "sonnet", "opus", "haiku"]) {
+  for (const model of [null, "fable", "sonnet", "opus", "haiku"]) {
     assert.equal((await accepts(model, "xhigh")).reasoningEffort, "xhigh");
     assert.equal((await accepts(model, "max")).reasoningEffort, "max");
   }
@@ -265,7 +265,7 @@ test("a daemon whose CLI lists xhigh and max offers them and takes the job", asy
   const daemon = await startDaemon("five", helpFiveLevels);
   try {
     const rows = await claudeRowsOver(daemon.baseUrl);
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 5);
     for (const row of rows) assert.deepEqual(row.effortLevels, five, row.id);
     for (const level of ["xhigh", "max"]) {
       const response = await postJob(daemon.baseUrl, level);

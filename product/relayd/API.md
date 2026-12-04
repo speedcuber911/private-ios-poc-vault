@@ -333,6 +333,16 @@ no list relayd recognises, the row keeps the levels written in the catalog
 none. `POST /jobs` validates `reasoningEffort` against this same served
 catalog, so a level is accepted exactly when it is advertised.
 
+**The built-in Claude Code rows name their model by alias.** `taskModel` is
+`fable`, `sonnet`, `opus` or `haiku`, and that alias is what `POST /jobs`
+accepts as `model`. Before starting the CLI, relayd replaces it with
+`CLAUDE_FABLE_MODEL`, `CLAUDE_SONNET_MODEL`, `CLAUDE_OPUS_MODEL` or
+`CLAUDE_HAIKU_MODEL`. Unset, `sonnet`, `opus` and `haiku` reach the CLI as its
+own aliases, while `fable` becomes the full id `claude-fable-5-2`: what the CLI
+makes of `fable` depends on its version (2.1.280 reads it as
+`claude-fable-5-1`). The job's `model` is the replaced value, so a Fable job
+reports `claude-fable-5-2`.
+
 **Credential-bearing catalog fields are stripped** before serialization:
 `azureBaseURL`, `azureApiKeyFile`, `azureApiKeyEnv`, `bedrockRegion`
 (352–363). Verified by test `keeps OpenCode routing secrets out of the

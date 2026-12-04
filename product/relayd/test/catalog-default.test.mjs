@@ -130,6 +130,25 @@ test("Claude Code is labelled Claude Code, with no internal routing names", () =
   }
 });
 
+// The app builds its model picker from these rows, in this order, and reads
+// "Fable" off the label. Fable is the most capable model, so it leads the
+// named rows; the no-model default still comes first.
+test("Claude Code offers Fable, after the default and ahead of Opus", () => {
+  const catalog = withEnv(CLEAN, () => defaultModelCatalog());
+  const claude = catalog.filter((entry) => entry.provider === "claude");
+
+  assert.deepEqual(
+    claude.map((entry) => entry.id),
+    ["claude-code", "claude-code-fable", "claude-code-sonnet", "claude-code-opus", "claude-code-haiku"],
+  );
+  const fable = claude[1];
+  assert.equal(fable.label, "Claude Code · Fable");
+  assert.equal(fable.taskModel, "fable");
+  assert.deepEqual(fable.modes, ["task"]);
+  // The same fallback levels as Opus; the served catalog swaps in the CLI's.
+  assert.deepEqual(fable.effortLevels, claude.find((entry) => entry.taskModel === "opus").effortLevels);
+});
+
 // Gating it off must not delete the capability — chat.mjs still supports the
 // provider, and an operator who configures it should get it back.
 test("setting BEDROCK_CHAT_MODEL opts Bedrock back in, using that model id", () => {

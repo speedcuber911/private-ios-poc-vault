@@ -601,6 +601,31 @@ test("RELAYD_CLAUDE_TRANSPORT=print runs plain claude --print with no timeline",
   assert.equal(stream.messages.at(-1).event, "done");
 });
 
+// The phone sends the row's taskModel, `fable`. claude is handed a full model
+// id instead, unless the machine sets CLAUDE_FABLE_MODEL: what the short alias
+// means depends on the installed CLI (claudeModelAliases in config.mjs).
+test("a Fable job reaches claude as the full model id, or as CLAUDE_FABLE_MODEL", async (t) => {
+  for (const [configured, expected] of [["", "claude-fable-5-2"], ["fable", "fable"]]) {
+    const sandbox = makeSandbox();
+    const server = await startServer(sandbox, { CLAUDE_FABLE_MODEL: configured });
+    t.after(() => server.stop());
+
+    const catalog = await getJson(server, "/v1/codex/models");
+    const row = catalog.json.models.find((entry) => entry.id === "claude-code-fable");
+    assert.equal(row.taskModel, "fable");
+
+    const created = await createJob(server, "PLAIN please", { model: row.taskModel, reasoningEffort: "high" });
+    assert.equal(created.model, expected);
+    const job = await waitForJob(server, created.id);
+    assert.equal(job.status, "succeeded", server.describe());
+
+    const call = JSON.parse(fs.readFileSync(path.join(sandbox.workspace, "fake-claude-call.json"), "utf8"));
+    const value = (name) => call.args[call.args.indexOf(name) + 1];
+    assert.equal(value("--model"), expected);
+    assert.equal(value("--effort"), "high");
+  }
+});
+
 test("the timeline route sits behind the same gate as the other job routes", async (t) => {
   const sandbox = makeSandbox();
   const server = await startServer(sandbox, { CODEX_REQUIRE_MTLS: "true", CODEX_ALLOWED_CERT_SUBJECTS: "CN=allowed" });

@@ -243,7 +243,12 @@ const bedrockRegion = cleanOptionalAwsProfile(
 
 const bedrockRuntimeEndpoint = cleanOptionalEndpoint(process.env.BEDROCK_RUNTIME_ENDPOINT);
 
+// Fable goes to the CLI by full id, not as `fable`. The short alias means
+// whatever the installed CLI makes of it (2.1.280 reads it as
+// claude-fable-5-1) and an older CLI may not know it at all; the CLI passes a
+// full id through untouched. Set CLAUDE_FABLE_MODEL=fable to follow the CLI.
 const claudeModelAliases = {
+  fable: process.env.CLAUDE_FABLE_MODEL || "claude-fable-5-2",
   sonnet: process.env.CLAUDE_SONNET_MODEL || "sonnet",
   opus: process.env.CLAUDE_OPUS_MODEL || "opus",
   haiku: process.env.CLAUDE_HAIKU_MODEL || "haiku",
