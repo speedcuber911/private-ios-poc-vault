@@ -639,6 +639,7 @@ struct POCVaultRootView: View {
                     onNewChat: { launch.viewModel.startNewConversation() },
                     onExit: { showingCarMode = false },
                     sessions: statusFeedViewModel.feedItems,
+                    preloadedWorkspaces: carModePreloadedWorkspaces,
                     onSelectSession: { item in openSession(item) },
                     onRefreshSessions: {
                         guard !powerModel.isDown else { return }
@@ -1200,15 +1201,32 @@ struct POCVaultRootView: View {
         registerAndActivateChatLaunch(launch, folderPath: folderPath, workspaceID: workspaceID)
     }
 
+    /// Preloaded workspaces from the sidebar store so Car Mode's Folders sheet
+    /// opens immediately with zero loading spinner.
+    private var carModePreloadedWorkspaces: [CodexWorkspace] {
+        workspaceStore.projects.flatMap(\.workspaces).map { ws in
+            CodexWorkspace(
+                id: ws.workspaceID ?? ws.path,
+                name: ws.name,
+                path: ws.path,
+                summary: ws.displayBranch,
+                isDefault: false
+            )
+        }
+    }
+
     /// A new chat in this folder that keeps the agent, effort and draft of the
     /// chat on screen. The folder picker and car mode both start chats here.
     private func startChat(in workspace: CodexWorkspace) {
         let previous = chatLaunch?.viewModel
+        let registeredID = (workspace.id != workspace.path) ? workspace.id.trimmedNonEmpty : nil
         let next = chatSessionStore.launchNewSession(
-            folderPath: workspace.path, workspaceID: workspace.id, preservingDraftFrom: previous
+            folderPath: workspace.path, workspaceID: registeredID, preservingDraftFrom: previous
         )
-        next.viewModel.adoptWorkspaceID(workspace.id, name: workspace.name)
-        registerAndActivateChatLaunch(next, folderPath: workspace.path, workspaceID: workspace.id)
+        if let registeredID {
+            next.viewModel.adoptWorkspaceID(registeredID, name: workspace.name)
+        }
+        registerAndActivateChatLaunch(next, folderPath: workspace.path, workspaceID: registeredID)
     }
 
     private func sendFromCarModeRoot(_ spoken: String, in viewModel: RelayChatViewModel) -> String? {

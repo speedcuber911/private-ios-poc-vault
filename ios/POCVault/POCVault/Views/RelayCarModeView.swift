@@ -1279,6 +1279,7 @@ struct RelayCarModeCoverModifier: ViewModifier {
     let onPresent: () -> Void
     let onDismiss: () -> Void
     var sessions: [CodexThreadFeedItem] = []
+    var preloadedWorkspaces: [CodexWorkspace] = []
     var onSelectSession: ((CodexThreadFeedItem) -> Void)? = nil
     var onRefreshSessions: (() -> Void)? = nil
 
@@ -1307,6 +1308,7 @@ struct RelayCarModeCoverModifier: ViewModifier {
                     onNewChat: onNewChat,
                     onExit: { isPresented.wrappedValue = false },
                     sessions: sessions,
+                    preloadedWorkspaces: preloadedWorkspaces,
                     onSelectSession: onSelectSession,
                     onRefreshSessions: onRefreshSessions
                 )
@@ -1320,16 +1322,14 @@ struct RelayCarModeCoverModifier: ViewModifier {
 
 // MARK: - Screen
 
-/// Car mode: a layered automotive voice cockpit built for a dashboard-mounted phone.
+/// Car mode: a calm, glanceable voice interface built for a mounted phone.
 ///
-/// Four distinct spatial layers eliminate box-on-box clutter and maximize peripheral legibility:
-/// 0. Atmospheric telemetry canvas with dual state-reactive radial blooms.
-/// 1. Minimal top chrome with zero-truncation workspace/model identity and unified switcher.
-/// 2. Interactive 60-tick chrono-acoustic center dial paired with an open editorial stage
-///    (when idle/listening) or an elevated glass telemetry/decision card (when active/reviewing).
-/// 3. Anchored frosted cockpit console with oversized ergonomic thumb targets, hands-free
-///    silence auto-send, in-car quick actions, interactive question choices, and seamless
-///    in-place session/folder/agent switching.
+/// Three clear regions keep every tap target unmistakable at arm's length:
+/// 1. Top bar: dismiss, active folder & agent header (opens Agent & Voice), and spoken updates toggle.
+/// 2. Center stage: single state indicator with open typography (idle/listening) or an elevated
+///    card (working, approvals, questions, and results).
+/// 3. Bottom controls: unified rounded-20 bar with labeled side buttons (Chats / Folders when idle,
+///    Stop / Status while running) flanking the primary Talk / Send / Approve controls.
 struct RelayCarModeView: View {
     @ObservedObject var viewModel: RelayChatViewModel
     @ObservedObject var powerModel: RelayMachinePowerModel
@@ -1346,6 +1346,8 @@ struct RelayCarModeView: View {
     let onExit: () -> Void
     /// Recent chats and active runs across the machine for seamless in-car switching.
     var sessions: [CodexThreadFeedItem] = []
+    /// Preloaded workspaces from the sidebar store so Folders opens instantly with no spinner.
+    var preloadedWorkspaces: [CodexWorkspace] = []
     var onSelectSession: ((CodexThreadFeedItem) -> Void)? = nil
     var onRefreshSessions: (() -> Void)? = nil
 
@@ -1383,23 +1385,19 @@ struct RelayCarModeView: View {
         var symbol: String? = nil
     }
 
-    enum SwitcherTab: String, CaseIterable, Identifiable {
-        case chats = "Chats"
-        case folders = "Folders"
-        case agent = "Agent"
-
-        var id: String { rawValue }
-    }
-
     private enum CockpitSheet: Identifiable {
-        case switcher(SwitcherTab)
+        case chats
+        case folders
+        case agent
         case activity
         case fullReply(title: String, body: String)
         case consent(CodexProvider)
 
         var id: String {
             switch self {
-            case .switcher(let tab): return "switcher-\(tab.rawValue)"
+            case .chats: return "chats"
+            case .folders: return "folders"
+            case .agent: return "agent"
             case .activity: return "activity"
             case .fullReply: return "full-reply"
             case .consent(let provider): return "consent-\(provider.rawValue)"
@@ -1561,27 +1559,40 @@ struct RelayCarModeView: View {
         .preferredColorScheme(theme.colorScheme)
         .sheet(item: $activeSheet, onDismiss: applyPendingSwitch) { sheet in
             switch sheet {
-            case .switcher(let initialTab):
-                RelayCarCockpitSwitcher(
-                    initialTab: initialTab,
-                    client: client,
+            case .chats:
+                RelayCarChatsSheet(
                     currentFolderPath: viewModel.workspacePath,
+                    currentFolderTitle: headerTitle,
+                    currentWorkspaceID: viewModel.workspaceID,
                     currentSessionID: viewModel.nativeSessionID,
                     currentJobID: viewModel.activeConversationJob?.id,
-                    startsNewChatOnFolderChange: !viewModel.messages.isEmpty,
                     sessions: sessions,
+                    canSwitchSession: onSelectSession != nil,
+                    onNewChat: { startNewChat() },
+                    onPickSession: { pendingSession = $0 },
+                    onRefreshSessions: onRefreshSessions
+                )
+                .environment(\.relayTheme, theme)
+            case .folders:
+                RelayCarFoldersSheet(
+                    client: client,
+                    preloaded: preloadedWorkspaces,
+                    sessions: sessions,
+                    currentFolderPath: viewModel.workspacePath,
+                    currentWorkspaceID: viewModel.workspaceID,
+                    startsNewChat: !viewModel.messages.isEmpty,
+                    onPickFolder: { pendingFolder = $0 },
+                    onResumeSession: onSelectSession != nil ? { pendingSession = $0 } : nil
+                )
+                .environment(\.relayTheme, theme)
+            case .agent:
+                RelayCarAgentSheet(
                     sections: sections,
                     selectedChoice: viewModel.selectedChoice,
                     lockedProvider: viewModel.currentSessionProvider,
-                    canSwitchFolder: onStartChatInFolder != nil,
-                    canSwitchSession: onSelectSession != nil,
                     autoSendEnabled: $autoSendEnabled,
                     speaksUpdates: $speaksUpdates,
-                    onNewChat: { startNewChat() },
-                    onPickSession: { pendingSession = $0 },
-                    onPickFolder: { pendingFolder = $0 },
-                    onPickChoice: { viewModel.selectChoice($0) },
-                    onRefreshSessions: onRefreshSessions
+                    onPickChoice: { viewModel.selectChoice($0) }
                 )
                 .environment(\.relayTheme, theme)
             case .activity:
@@ -2049,9 +2060,7 @@ struct RelayCarModeView: View {
     private func contextHeaderButton(provider: CodexProvider?) -> some View {
         let warnFolder = needsFolderSelection && viewModel.messages.isEmpty
         return Button {
-            let tab: SwitcherTab = warnFolder ? .folders : (hasBoundFolder ? .chats : .folders)
-            activeSheet = .switcher(tab)
-            onRefreshSessions?()
+            activeSheet = warnFolder ? .folders : .agent
         } label: {
             VStack(spacing: 2) {
                 HStack(spacing: 5) {
@@ -2087,7 +2096,7 @@ struct RelayCarModeView: View {
         }
         .buttonStyle(RelayCarPressStyle())
         .disabled(listener.isActive)
-        .accessibilityLabel("\(headerTitle), \(headerSubtitle). Switch chat, folder, or agent")
+        .accessibilityLabel(warnFolder ? "Choose a folder" : "\(headerTitle), \(headerSubtitle). Change agent or voice settings")
         .accessibilityIdentifier("relay-car-session")
     }
 
@@ -2208,7 +2217,7 @@ struct RelayCarModeView: View {
             talkTapped()
         } else if needsFolderSelection && viewModel.messages.isEmpty {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            activeSheet = .switcher(.folders)
+            activeSheet = .folders
         } else {
             talkTapped()
         }
@@ -2462,8 +2471,8 @@ struct RelayCarModeView: View {
             // recent chats here when available so there is zero duplicated CTA clutter.
             if onSelectSession != nil && !sessions.isEmpty {
                 return [
-                    QuickAction(id: "open-chats", title: "Open a recent chat", symbol: "tray.full.fill") {
-                        activeSheet = .switcher(.chats)
+                    QuickAction(id: "open-chats", title: "Open a recent chat", symbol: "bubble.left.and.bubble.right.fill") {
+                        activeSheet = .chats
                         onRefreshSessions?()
                     }
                 ]
@@ -2476,14 +2485,14 @@ struct RelayCarModeView: View {
             if onStartChatInFolder != nil {
                 list.append(
                     QuickAction(id: "pick-folder-code", title: "Pick folder to code", symbol: "folder.badge.plus") {
-                        activeSheet = .switcher(.folders)
+                        activeSheet = .folders
                     }
                 )
             }
             if onSelectSession != nil && !sessions.isEmpty {
                 list.append(
-                    QuickAction(id: "recent-chats", title: "Recent chats", symbol: "tray.full.fill") {
-                        activeSheet = .switcher(.chats)
+                    QuickAction(id: "recent-chats", title: "Recent chats", symbol: "bubble.left.and.bubble.right.fill") {
+                        activeSheet = .chats
                         onRefreshSessions?()
                     }
                 )
@@ -2803,6 +2812,7 @@ struct RelayCarModeView: View {
     private func listeningConsole(compact: Bool) -> some View {
         let finishing = listener.phase == .finalizing
         let height: CGFloat = compact ? 58 : 64
+        let corner: CGFloat = 20
         let sendLabel: String = {
             if finishing { return "Finishing…" }
             if autoSendProgress > 0.05 { return "Send now" }
@@ -2815,17 +2825,19 @@ struct RelayCarModeView: View {
                 listener.cancel()
                 show("Cancelled. Nothing was sent.", isProblem: false)
             } label: {
-                HStack(spacing: 6) {
+                VStack(spacing: 4) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .frame(height: 20)
                     Text("Cancel")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(theme.foreground)
-                .frame(width: compact ? 96 : 106, height: height)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(width: compact ? 78 : 88, height: height)
+                .background(theme.surface1, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(theme.border, lineWidth: 1)
                 }
             }
@@ -2836,11 +2848,11 @@ struct RelayCarModeView: View {
             Button(action: talkTapped) {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
                             .fill(theme.foreground)
 
                         if autoSendProgress > 0.01 && !finishing {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            RoundedRectangle(cornerRadius: corner, style: .continuous)
                                 .fill(listeningAccent.opacity(0.24))
                                 .frame(width: proxy.size.width * min(1, autoSendProgress))
                                 .animation(.linear(duration: 0.08), value: autoSendProgress)
@@ -2863,7 +2875,7 @@ struct RelayCarModeView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             }
             .buttonStyle(RelayCarPressStyle())
             .disabled(finishing)
@@ -2873,11 +2885,12 @@ struct RelayCarModeView: View {
         }
     }
 
-    /// Approval controls: Deny + Approve + Voice button.
+    /// Approval controls: Deny + Approve + labeled Voice button.
     private func approvalConsole(approval: CodexApproval, status: RelayCarModeStatus, compact: Bool) -> some View {
         let canDeny = approval.availableDecisions.contains(CodexApprovalDecision.decline.rawValue)
         let canApprove = approval.availableDecisions.contains(CodexApprovalDecision.accept.rawValue)
         let height: CGFloat = compact ? 58 : 64
+        let corner: CGFloat = 20
         return HStack(spacing: 10) {
             Button {
                 decide(approval, .decline)
@@ -2891,9 +2904,9 @@ struct RelayCarModeView: View {
                 .foregroundStyle(theme.statusDanger)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .background(theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(theme.statusDanger.opacity(0.40), lineWidth: 1)
                 }
             }
@@ -2915,7 +2928,7 @@ struct RelayCarModeView: View {
                 .foregroundStyle(theme.isDark ? theme.surface0 : .white)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .background(theme.statusSuccess, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(theme.statusSuccess, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             }
             .buttonStyle(RelayCarPressStyle())
             .disabled(!canApprove)
@@ -2924,15 +2937,21 @@ struct RelayCarModeView: View {
             .accessibilityIdentifier("relay-car-approve")
 
             Button(action: talkTapped) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                    .frame(width: compact ? 54 : 58, height: height)
-                    .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(theme.border, lineWidth: 1)
-                    }
+                VStack(spacing: 4) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .frame(height: 20)
+                    Text("Voice")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(theme.foreground)
+                .frame(width: compact ? 64 : 72, height: height)
+                .background(theme.surface1, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(theme.border, lineWidth: 1)
+                }
             }
             .buttonStyle(RelayCarPressStyle())
             .accessibilityLabel("Speak yes, no, or ask a question")
@@ -2940,10 +2959,12 @@ struct RelayCarModeView: View {
         }
     }
 
-    /// Standard bottom controls: left utility button, primary Talk button, right utility button.
+    /// Standard bottom controls: labeled Chats / Stop on left, primary Talk center, labeled Folders / Status on right.
+    /// Unified rounded-20 geometry across all three buttons with consistent muscle memory across idle and active chats.
     private func standardConsole(status: RelayCarModeStatus, compact: Bool) -> some View {
-        let height: CGFloat = compact ? 56 : 62
-        let sideWidth: CGFloat = compact ? 56 : 62
+        let height: CGFloat = compact ? 58 : 64
+        let sideWidth: CGFloat = compact ? 74 : 84
+        let corner: CGFloat = 20
         let promptForFolder = needsFolderSelection && viewModel.messages.isEmpty
 
         return HStack(spacing: 10) {
@@ -2951,6 +2972,7 @@ struct RelayCarModeView: View {
             if isRunning {
                 consoleSideButton(
                     id: "relay-car-stop",
+                    title: "Stop",
                     symbol: "stop.fill",
                     accessibilityLabel: "Stop",
                     tint: theme.statusDanger,
@@ -2958,41 +2980,32 @@ struct RelayCarModeView: View {
                     border: theme.statusDanger.opacity(0.38),
                     width: sideWidth,
                     height: height,
+                    corner: corner,
                     action: stopRun
-                )
-            } else if !viewModel.messages.isEmpty {
-                consoleSideButton(
-                    id: "relay-car-new-chat",
-                    symbol: "square.and.pencil",
-                    accessibilityLabel: "New chat",
-                    tint: theme.foreground,
-                    fill: theme.surface1,
-                    border: theme.border,
-                    width: sideWidth,
-                    height: height,
-                    action: startNewChat
                 )
             } else {
                 consoleSideButton(
                     id: "relay-car-chats",
-                    symbol: "tray.full.fill",
-                    accessibilityLabel: "Switch chat",
+                    title: "Chats",
+                    symbol: "bubble.left.and.bubble.right.fill",
+                    accessibilityLabel: "Chats",
                     tint: backgroundNeedsAttention ? theme.statusWarning : theme.foreground,
                     fill: theme.surface1,
                     border: backgroundNeedsAttention ? theme.statusWarning.opacity(0.45) : theme.border,
                     width: sideWidth,
-                    height: height
+                    height: height,
+                    corner: corner
                 ) {
-                    activeSheet = .switcher(.chats)
+                    activeSheet = .chats
                     onRefreshSessions?()
                 }
             }
 
-            // Center primary action
+            // Center primary action — matches exact corner radius and height of side buttons
             Button {
                 if promptForFolder {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    activeSheet = .switcher(.folders)
+                    activeSheet = .folders
                 } else {
                     talkTapped()
                 }
@@ -3023,7 +3036,7 @@ struct RelayCarModeView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .background(
-                    Capsule(style: .continuous)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .fill(promptForFolder ? theme.statusWarning : theme.foreground)
                 )
             }
@@ -3037,41 +3050,33 @@ struct RelayCarModeView: View {
             if isRunning {
                 consoleSideButton(
                     id: "relay-car-repeat",
+                    title: "Status",
                     symbol: "waveform",
                     accessibilityLabel: "Spoken status update",
                     tint: theme.foreground,
                     fill: theme.surface1,
                     border: theme.border,
                     width: sideWidth,
-                    height: height
-                ) {
-                    repeatStatus(for: status)
-                }
-            } else if !viewModel.messages.isEmpty {
-                consoleSideButton(
-                    id: "relay-car-repeat",
-                    symbol: "arrow.counterclockwise",
-                    accessibilityLabel: "Repeat status",
-                    tint: theme.foreground,
-                    fill: theme.surface1,
-                    border: theme.border,
-                    width: sideWidth,
-                    height: height
+                    height: height,
+                    corner: corner
                 ) {
                     repeatStatus(for: status)
                 }
             } else {
+                let highlightFolders = needsFolderSelection && !promptForFolder
                 consoleSideButton(
                     id: "relay-car-folder",
+                    title: "Folders",
                     symbol: "folder.fill",
-                    accessibilityLabel: "Choose folder",
-                    tint: needsFolderSelection ? theme.statusWarning : theme.foreground,
+                    accessibilityLabel: "Folders",
+                    tint: highlightFolders ? theme.statusWarning : theme.foreground,
                     fill: theme.surface1,
-                    border: needsFolderSelection ? theme.statusWarning.opacity(0.45) : theme.border,
+                    border: highlightFolders ? theme.statusWarning.opacity(0.45) : theme.border,
                     width: sideWidth,
-                    height: height
+                    height: height,
+                    corner: corner
                 ) {
-                    activeSheet = .switcher(.folders)
+                    activeSheet = .folders
                 }
                 .disabled(onStartChatInFolder == nil)
                 .opacity(onStartChatInFolder == nil ? 0.35 : 1)
@@ -3081,6 +3086,7 @@ struct RelayCarModeView: View {
 
     private func consoleSideButton(
         id: String,
+        title: String,
         symbol: String,
         accessibilityLabel: String,
         tint: Color,
@@ -3088,22 +3094,30 @@ struct RelayCarModeView: View {
         border: Color,
         width: CGFloat,
         height: CGFloat,
+        corner: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(tint)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: width, height: height)
-                .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(border, lineWidth: 1)
-                }
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(height: 20)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(tint == theme.foreground ? theme.foregroundMuted : tint)
+                    .lineLimit(1)
+            }
+            .frame(width: width, height: height)
+            .background(fill, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(border, lineWidth: 1)
+            }
         }
         .buttonStyle(RelayCarPressStyle())
         .accessibilityLabel(accessibilityLabel)
@@ -3404,14 +3418,14 @@ struct RelayCarModeView: View {
             startNewChat()
         case .switchFolder:
             if onStartChatInFolder != nil {
-                activeSheet = .switcher(.folders)
+                activeSheet = .folders
                 say("Pick a folder.")
             } else {
                 say("Folders aren't available here.")
             }
         case .switchChat:
             if onSelectSession != nil {
-                activeSheet = .switcher(.chats)
+                activeSheet = .chats
                 onRefreshSessions?()
                 say("Opening your chats.")
             } else {
@@ -3434,7 +3448,7 @@ struct RelayCarModeView: View {
 
     private func forward(_ said: String, confirmation: String?) {
         if (viewModel.needsProjectForTask || viewModel.workspaceFolderMissing), onStartChatInFolder != nil {
-            activeSheet = .switcher(.folders)
+            activeSheet = .folders
             show("Pick a folder first, then tap Talk.", isProblem: true, speak: true)
             return
         }
@@ -3597,122 +3611,133 @@ private struct RelayCarPressStyle: ButtonStyle {
     }
 }
 
-// MARK: - Unified Cockpit Switcher (Chats · Folders · Agent & Voice)
+// MARK: - Dedicated Car Mode Sheets (Chats, Folders, Agent & Voice)
 
-private struct RelayCarCockpitSwitcher: View {
-    let initialTab: RelayCarModeView.SwitcherTab
-    let client: CodexClient
+private func carModeRelativeTime(_ date: Date?) -> String? {
+    guard let date else { return nil }
+    let seconds = max(0, Int(Date().timeIntervalSince(date)))
+    if seconds < 60 { return "now" }
+    let minutes = seconds / 60
+    if minutes < 60 { return "\(minutes)m" }
+    let hours = minutes / 60
+    if hours < 24 { return "\(hours)h" }
+    let days = hours / 24
+    return "\(days)d"
+}
+
+private func carModeShortPath(_ path: String) -> String {
+    let parts = path.split(separator: "/").map(String.init)
+    guard parts.count >= 2 else { return path }
+    return parts.suffix(2).joined(separator: " / ")
+}
+
+/// Dedicated Chats sheet opened from the bottom-left Chats button.
+/// Groups active runs first, then chats in the current folder, then other folders.
+struct RelayCarChatsSheet: View {
     let currentFolderPath: String?
+    let currentFolderTitle: String
+    let currentWorkspaceID: String?
     let currentSessionID: String?
     let currentJobID: String?
-    let startsNewChatOnFolderChange: Bool
     let sessions: [CodexThreadFeedItem]
-    let sections: RelayModelPickerSections
-    let selectedChoice: RelayModelChoice?
-    let lockedProvider: CodexProvider?
-    let canSwitchFolder: Bool
     let canSwitchSession: Bool
-    @Binding var autoSendEnabled: Bool
-    @Binding var speaksUpdates: Bool
     let onNewChat: () -> Void
     let onPickSession: (CodexThreadFeedItem) -> Void
-    let onPickFolder: (CodexWorkspace) -> Void
-    let onPickChoice: (RelayModelChoice) -> Void
     let onRefreshSessions: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.relayTheme) private var theme
-    @State private var selectedTab: RelayCarModeView.SwitcherTab
-    @State private var folders: [CodexWorkspace] = []
-    @State private var loadingFolders = true
-    @State private var folderError: String?
 
-    init(
-        initialTab: RelayCarModeView.SwitcherTab,
-        client: CodexClient,
-        currentFolderPath: String?,
-        currentSessionID: String?,
-        currentJobID: String?,
-        startsNewChatOnFolderChange: Bool,
-        sessions: [CodexThreadFeedItem],
-        sections: RelayModelPickerSections,
-        selectedChoice: RelayModelChoice?,
-        lockedProvider: CodexProvider?,
-        canSwitchFolder: Bool,
-        canSwitchSession: Bool,
-        autoSendEnabled: Binding<Bool>,
-        speaksUpdates: Binding<Bool>,
-        onNewChat: @escaping () -> Void,
-        onPickSession: @escaping (CodexThreadFeedItem) -> Void,
-        onPickFolder: @escaping (CodexWorkspace) -> Void,
-        onPickChoice: @escaping (RelayModelChoice) -> Void,
-        onRefreshSessions: (() -> Void)?
-    ) {
-        self.initialTab = initialTab
-        self.client = client
-        self.currentFolderPath = currentFolderPath
-        self.currentSessionID = currentSessionID
-        self.currentJobID = currentJobID
-        self.startsNewChatOnFolderChange = startsNewChatOnFolderChange
-        self.sessions = sessions
-        self.sections = sections
-        self.selectedChoice = selectedChoice
-        self.lockedProvider = lockedProvider
-        self.canSwitchFolder = canSwitchFolder
-        self.canSwitchSession = canSwitchSession
-        self._autoSendEnabled = autoSendEnabled
-        self._speaksUpdates = speaksUpdates
-        self.onNewChat = onNewChat
-        self.onPickSession = onPickSession
-        self.onPickFolder = onPickFolder
-        self.onPickChoice = onPickChoice
-        self.onRefreshSessions = onRefreshSessions
-        let startTab: RelayCarModeView.SwitcherTab = {
-            if initialTab == .chats && !canSwitchSession { return canSwitchFolder ? .folders : .agent }
-            if initialTab == .folders && !canSwitchFolder { return .agent }
-            return initialTab
-        }()
-        self._selectedTab = State(initialValue: startTab)
+    private var activeItems: [CodexThreadFeedItem] {
+        sessions.filter(\.isActive)
     }
 
-    private var availableTabs: [RelayCarModeView.SwitcherTab] {
-        var tabs: [RelayCarModeView.SwitcherTab] = []
-        if canSwitchSession { tabs.append(.chats) }
-        if canSwitchFolder { tabs.append(.folders) }
-        tabs.append(.agent)
-        return tabs
+    private var currentFolderItems: [CodexThreadFeedItem] {
+        let inactive = sessions.filter { !$0.isActive }
+        guard currentFolderPath != nil || currentWorkspaceID != nil else { return [] }
+        return Array(inactive.filter { belongsToCurrentFolder($0) }.prefix(12))
+    }
+
+    private var otherItems: [CodexThreadFeedItem] {
+        let inactive = sessions.filter { !$0.isActive }
+        guard currentFolderPath != nil || currentWorkspaceID != nil else {
+            return Array(inactive.prefix(20))
+        }
+        return Array(inactive.filter { !belongsToCurrentFolder($0) }.prefix(15))
+    }
+
+    private func belongsToCurrentFolder(_ item: CodexThreadFeedItem) -> Bool {
+        if let wsID = currentWorkspaceID?.trimmedNonEmpty, let itemID = item.workspaceID?.trimmedNonEmpty, wsID == itemID {
+            return true
+        }
+        if let path = currentFolderPath?.trimmedNonEmpty, let itemPath = item.folderPath?.trimmedNonEmpty,
+           RelayWorkspaceStore.canonicalPath(path) == RelayWorkspaceStore.canonicalPath(itemPath) {
+            return true
+        }
+        return false
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if availableTabs.count > 1 {
-                    Picker("Section", selection: $selectedTab) {
-                        ForEach(availableTabs) { tab in
-                            Text(tab.rawValue).tag(tab)
+            ScrollView {
+                VStack(alignment: .leading, spacing: RelaySpace.lg) {
+                    Button {
+                        onNewChat()
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(theme.surface0)
+                                .frame(width: 40, height: 40)
+                                .background(theme.foreground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("New chat")
+                                    .font(RelayTheme.uiFont(18, weight: .semibold))
+                                    .foregroundStyle(theme.foreground)
+                                Text(currentFolderPath != nil ? "Start fresh in \(currentFolderTitle)" : "Start a fresh conversation")
+                                    .font(RelayTheme.uiFont(13.5))
+                                    .foregroundStyle(theme.foregroundMuted)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: 68)
+                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(theme.border, lineWidth: 1)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, RelaySpace.lg)
-                    .padding(.vertical, 10)
-                }
+                    .buttonStyle(.plain)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: RelaySpace.lg) {
-                        switch selectedTab {
-                        case .chats:
-                            chatsContent
-                        case .folders:
-                            foldersContent
-                        case .agent:
-                            agentAndVoiceContent
+                    if canSwitchSession {
+                        if !activeItems.isEmpty {
+                            sessionSection(title: "RUNNING NOW", items: activeItems, showFolder: true)
+                        }
+                        if !currentFolderItems.isEmpty {
+                            sessionSection(title: "IN \(currentFolderTitle.uppercased())", items: currentFolderItems, showFolder: false)
+                        }
+                        if !otherItems.isEmpty {
+                            sessionSection(
+                                title: currentFolderItems.isEmpty ? "RECENT" : "OTHER FOLDERS",
+                                items: otherItems,
+                                showFolder: true
+                            )
+                        }
+                        if activeItems.isEmpty && currentFolderItems.isEmpty && otherItems.isEmpty {
+                            Text("No recent chats yet. Tap Talk to start one.")
+                                .font(RelayTheme.uiFont(16))
+                                .foregroundStyle(theme.foregroundMuted)
+                                .padding(.horizontal, 4)
                         }
                     }
-                    .padding(RelaySpace.lg)
                 }
+                .padding(RelaySpace.lg)
             }
             .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("Switch")
+            .navigationTitle("Chats")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -3722,13 +3747,6 @@ private struct RelayCarCockpitSwitcher: View {
             }
             .task {
                 onRefreshSessions?()
-                guard canSwitchFolder else { loadingFolders = false; return }
-                do {
-                    folders = try await client.fetchCodexWorkspaces()
-                } catch {
-                    folderError = error.localizedDescription
-                }
-                loadingFolders = false
             }
         }
         .presentationDetents([.large])
@@ -3736,71 +3754,22 @@ private struct RelayCarCockpitSwitcher: View {
         .preferredColorScheme(theme.colorScheme)
     }
 
-    @ViewBuilder
-    private var chatsContent: some View {
-        Button {
-            onNewChat()
-            dismiss()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(theme.surface0)
-                    .frame(width: 38, height: 38)
-                    .background(theme.foreground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start a new chat")
-                        .font(RelayTheme.uiFont(18, weight: .semibold))
-                        .foregroundStyle(theme.foreground)
-                    Text("Fresh conversation in the current folder")
-                        .font(RelayTheme.uiFont(13.5))
-                        .foregroundStyle(theme.foregroundMuted)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 66)
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
-        }
-        .buttonStyle(.plain)
-
-        let activeItems = sessions.filter(\.isActive)
-        let recentItems = Array(sessions.filter { !$0.isActive }.prefix(20))
-
-        if !activeItems.isEmpty {
-            sessionSection(title: "ACTIVE & NEEDS ATTENTION", items: activeItems)
-        }
-        if !recentItems.isEmpty {
-            sessionSection(title: "RECENT CHATS", items: recentItems)
-        }
-        if activeItems.isEmpty && recentItems.isEmpty {
-            Text("No recent chats yet. Start one by tapping Talk.")
-                .font(RelayTheme.uiFont(16))
-                .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 4)
-        }
-    }
-
-    private func sessionSection(title: String, items: [CodexThreadFeedItem]) -> some View {
+    private func sessionSection(title: String, items: [CodexThreadFeedItem], showFolder: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(RelayTheme.uiFont(12.5, weight: .bold))
+                .font(RelayTheme.uiFont(12, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(theme.foregroundMuted)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    sessionRow(item)
+                    sessionRow(item, showFolder: showFolder)
                     if index < items.count - 1 {
                         Rectangle()
                             .fill(theme.border)
                             .frame(height: 1)
-                            .padding(.leading, 16)
+                            .padding(.leading, 66)
                     }
                 }
             }
@@ -3812,7 +3781,7 @@ private struct RelayCarCockpitSwitcher: View {
         }
     }
 
-    private func sessionRow(_ item: CodexThreadFeedItem) -> some View {
+    private func sessionRow(_ item: CodexThreadFeedItem, showFolder: Bool) -> some View {
         let isCurrent = (currentSessionID != nil && item.sessionID == currentSessionID)
             || (currentJobID != nil && item.jobID == currentJobID)
         let provider: CodexProvider = {
@@ -3840,31 +3809,51 @@ private struct RelayCarCockpitSwitcher: View {
                     RelayProviderMark(provider: provider, size: 18, tint: theme.foreground)
                 }
 
+                let relative = carModeRelativeTime(item.updatedAt)
+                let statusText = statusColor != nil ? item.activityLabel : nil
+                let hasSubtitle = statusText != nil || showFolder || relative != nil
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text(CodexInlineMarkdown.title(item.title))
                         .font(RelayTheme.uiFont(17, weight: isCurrent ? .bold : .semibold))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
 
-                    HStack(spacing: 6) {
-                        if let statusColor, let label = item.activityLabel {
-                            Text(label)
-                                .font(RelayTheme.uiFont(12.5, weight: .semibold))
-                                .foregroundStyle(statusColor)
-                            Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                    if hasSubtitle {
+                        HStack(spacing: 6) {
+                            if let statusColor, let statusText {
+                                Text(statusText)
+                                    .font(RelayTheme.uiFont(12.5, weight: .semibold))
+                                    .foregroundStyle(statusColor)
+                                    .layoutPriority(1)
+                                if showFolder || relative != nil {
+                                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                                }
+                            }
+                            if showFolder {
+                                Text(item.workspaceLabel)
+                                    .font(RelayTheme.uiFont(13))
+                                    .foregroundStyle(theme.foregroundMuted)
+                                    .lineLimit(1)
+                                if relative != nil {
+                                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                                }
+                            }
+                            if let relative {
+                                Text(relative)
+                                    .font(RelayTheme.uiFont(12.5))
+                                    .foregroundStyle(theme.foregroundExtraMuted)
+                                    .layoutPriority(1)
+                            }
                         }
-                        Text(item.workspaceLabel)
-                            .font(RelayTheme.uiFont(13))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if isCurrent {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(theme.accentBright)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(theme.foreground)
                 }
             }
             .padding(.horizontal, 16)
@@ -3873,145 +3862,399 @@ private struct RelayCarCockpitSwitcher: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    @ViewBuilder
-    private var foldersContent: some View {
-        Text(startsNewChatOnFolderChange
-             ? "Picking a folder opens a fresh chat there while keeping Car Mode open."
-             : "The agent works directly inside the folder you choose.")
-            .font(RelayTheme.uiFont(14.5))
-            .foregroundStyle(theme.foregroundMuted)
-            .padding(.horizontal, 4)
+/// Dedicated Folders sheet opened from the bottom-right Folders button.
+/// Renders immediately from preloaded workspaces (zero spinner), refreshes silently,
+/// surfaces live chat counts/activity per folder, and lets you resume an active run in 1 tap.
+struct RelayCarFoldersSheet: View {
+    let client: CodexClient
+    let preloaded: [CodexWorkspace]
+    let sessions: [CodexThreadFeedItem]
+    let currentFolderPath: String?
+    let currentWorkspaceID: String?
+    let startsNewChat: Bool
+    let onPickFolder: (CodexWorkspace) -> Void
+    let onResumeSession: ((CodexThreadFeedItem) -> Void)?
 
-        if loadingFolders {
-            ProgressView()
-                .controlSize(.large)
-                .frame(maxWidth: .infinity, minHeight: 120)
-        } else if let folderError {
-            Text(folderError)
-                .font(RelayTheme.uiFont(16, weight: .medium))
-                .foregroundStyle(theme.statusDanger)
-                .padding(.horizontal, 4)
-        } else if folders.isEmpty {
-            Text("No folders yet. Add one from Relay's Workspaces tab first.")
-                .font(RelayTheme.uiFont(16))
-                .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 4)
-        } else {
-            VStack(spacing: 0) {
-                ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
-                    let isCurrent = folder.path != nil && folder.path == currentFolderPath
-                    Button {
-                        onPickFolder(folder)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 14) {
-                            RelayProjectIcon(name: folder.name, seed: folder.path ?? folder.name, size: 38)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(folder.name)
-                                    .font(RelayTheme.uiFont(19, weight: .semibold))
-                                    .foregroundStyle(theme.foreground)
-                                    .lineLimit(1)
-                                if let path = folder.path?.trimmedNonEmpty {
-                                    Text(path)
-                                        .font(RelayTheme.monoFont(12))
-                                        .foregroundStyle(theme.foregroundMuted)
-                                        .lineLimit(1)
-                                        .truncationMode(.head)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            if isCurrent {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 17, weight: .bold))
-                                    .foregroundStyle(theme.accentBright)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
+    @State private var folders: [CodexWorkspace]
+    @State private var loading: Bool
+    @State private var folderError: String?
 
-                    if index < folders.count - 1 {
-                        Rectangle()
-                            .fill(theme.border)
-                            .frame(height: 1)
-                            .padding(.leading, 68)
-                    }
-                }
+    init(
+        client: CodexClient,
+        preloaded: [CodexWorkspace],
+        sessions: [CodexThreadFeedItem],
+        currentFolderPath: String?,
+        currentWorkspaceID: String?,
+        startsNewChat: Bool,
+        onPickFolder: @escaping (CodexWorkspace) -> Void,
+        onResumeSession: ((CodexThreadFeedItem) -> Void)?
+    ) {
+        self.client = client
+        self.preloaded = preloaded
+        self.sessions = sessions
+        self.currentFolderPath = currentFolderPath
+        self.currentWorkspaceID = currentWorkspaceID
+        self.startsNewChat = startsNewChat
+        self.onPickFolder = onPickFolder
+        self.onResumeSession = onResumeSession
+        self._folders = State(initialValue: preloaded)
+        self._loading = State(initialValue: preloaded.isEmpty)
+    }
+
+    private func isCurrentFolder(_ folder: CodexWorkspace) -> Bool {
+        if let path = folder.path?.trimmedNonEmpty, let cur = currentFolderPath?.trimmedNonEmpty,
+           RelayWorkspaceStore.canonicalPath(path) == RelayWorkspaceStore.canonicalPath(cur) {
+            return true
+        }
+        if let curID = currentWorkspaceID?.trimmedNonEmpty, folder.id == curID {
+            return true
+        }
+        return false
+    }
+
+    private func matchingSessions(for folder: CodexWorkspace) -> [CodexThreadFeedItem] {
+        let folderPath = folder.path.map(RelayWorkspaceStore.canonicalPath)
+        return sessions.filter { item in
+            if let itemID = item.workspaceID?.trimmedNonEmpty, itemID == folder.id { return true }
+            if let folderPath, let itemPath = item.folderPath?.trimmedNonEmpty,
+               RelayWorkspaceStore.canonicalPath(itemPath) == folderPath {
+                return true
             }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
+            return false
         }
     }
 
+    private var sortedFolders: [CodexWorkspace] {
+        folders.sorted { lhs, rhs in
+            let lCur = isCurrentFolder(lhs)
+            let rCur = isCurrentFolder(rhs)
+            if lCur != rCur { return lCur }
+            let lSessions = matchingSessions(for: lhs)
+            let rSessions = matchingSessions(for: rhs)
+            let lActive = lSessions.contains(where: \.isActive)
+            let rActive = rSessions.contains(where: \.isActive)
+            if lActive != rActive { return lActive }
+            let lDate = lSessions.compactMap(\.updatedAt).max() ?? .distantPast
+            let rDate = rSessions.compactMap(\.updatedAt).max() ?? .distantPast
+            if lDate != rDate { return lDate > rDate }
+            if lSessions.isEmpty != rSessions.isEmpty { return !lSessions.isEmpty }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    private func mergedFolders(remote: [CodexWorkspace], local: [CodexWorkspace]) -> [CodexWorkspace] {
+        var byPath: [String: CodexWorkspace] = [:]
+        var pathless: [CodexWorkspace] = []
+        // Prefer remote workspaces first because they always carry registered server IDs.
+        for ws in remote + local {
+            if let path = ws.path?.trimmedNonEmpty {
+                let key = RelayWorkspaceStore.canonicalPath(path)
+                if byPath[key] == nil {
+                    byPath[key] = ws
+                }
+            } else if !pathless.contains(where: { $0.id == ws.id }) {
+                pathless.append(ws)
+            }
+        }
+        return Array(byPath.values) + pathless
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: RelaySpace.md) {
+                    Text(startsNewChat
+                         ? "Tap a folder to start a fresh chat there, or Resume an active run."
+                         : "Pick the folder where your agent should work.")
+                        .font(RelayTheme.uiFont(14.5))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .padding(.horizontal, 4)
+
+                    if loading && folders.isEmpty {
+                        ProgressView()
+                            .controlSize(.large)
+                            .frame(maxWidth: .infinity, minHeight: 120)
+                    } else if let folderError, folders.isEmpty {
+                        Text(folderError)
+                            .font(RelayTheme.uiFont(16, weight: .medium))
+                            .foregroundStyle(theme.statusDanger)
+                            .padding(.horizontal, 4)
+                    } else if sortedFolders.isEmpty {
+                        Text("No folders yet. Add one from Relay's sidebar first.")
+                            .font(RelayTheme.uiFont(16))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .padding(.horizontal, 4)
+                    } else {
+                        let list = sortedFolders
+                        VStack(spacing: 0) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { index, folder in
+                                folderRow(folder)
+                                if index < list.count - 1 {
+                                    Rectangle()
+                                        .fill(theme.border)
+                                        .frame(height: 1)
+                                        .padding(.leading, 68)
+                                }
+                            }
+                        }
+                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        }
+                    }
+                }
+                .padding(RelaySpace.lg)
+            }
+            .background(theme.surface0.ignoresSafeArea())
+            .navigationTitle("Folders")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                }
+            }
+            .task {
+                do {
+                    let remote = try await client.fetchCodexWorkspaces()
+                    folders = mergedFolders(remote: remote, local: preloaded)
+                } catch {
+                    if folders.isEmpty {
+                        folderError = error.localizedDescription
+                    }
+                }
+                loading = false
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(theme.colorScheme)
+    }
+
+    private func folderRow(_ folder: CodexWorkspace) -> some View {
+        let isCurrent = isCurrentFolder(folder)
+        let folderSessions = matchingSessions(for: folder)
+        let activeSession = folderSessions.first(where: { $0.status == .waitingForApproval })
+            ?? folderSessions.first(where: \.isActive)
+        let latestDate = folderSessions.compactMap(\.updatedAt).max()
+
+        return HStack(spacing: 12) {
+            Button {
+                onPickFolder(folder)
+                dismiss()
+            } label: {
+                HStack(spacing: 14) {
+                    RelayProjectIcon(name: folder.name, seed: folder.path ?? folder.name, size: 38)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(folder.name)
+                            .font(RelayTheme.uiFont(18, weight: isCurrent ? .bold : .semibold))
+                            .foregroundStyle(theme.foreground)
+                            .lineLimit(1)
+
+                        folderSubtitle(
+                            folder: folder,
+                            activeSession: activeSession,
+                            chatCount: folderSessions.count,
+                            latestDate: latestDate
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let activeSession, let onResumeSession {
+                Button {
+                    onResumeSession(activeSession)
+                    dismiss()
+                } label: {
+                    Text(activeSession.status == .waitingForApproval ? "Review" : "Resume")
+                        .font(RelayTheme.uiFont(13.5, weight: .semibold))
+                        .foregroundStyle(activeSession.status == .waitingForApproval ? theme.statusWarning : theme.foreground)
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .background(theme.surface2, in: Capsule(style: .continuous))
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    activeSession.status == .waitingForApproval ? theme.statusWarning.opacity(0.45) : theme.border,
+                                    lineWidth: 1
+                                )
+                        }
+                }
+                .buttonStyle(RelayCarPressStyle())
+            } else if isCurrent {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(theme.foreground)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 72)
+    }
+
     @ViewBuilder
-    private var agentAndVoiceContent: some View {
-        // Drive voice preferences card
-        VStack(alignment: .leading, spacing: 8) {
-            Text("DRIVE VOICE")
-                .font(RelayTheme.uiFont(12.5, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 4)
+    private func folderSubtitle(
+        folder: CodexWorkspace,
+        activeSession: CodexThreadFeedItem?,
+        chatCount: Int,
+        latestDate: Date?
+    ) -> some View {
+        let branch = folder.summary?.trimmedNonEmpty
+        if let activeSession {
+            let needsOK = activeSession.status == .waitingForApproval
+            HStack(spacing: 6) {
+                Text(needsOK ? "Needs approval" : "Running")
+                    .font(RelayTheme.uiFont(13, weight: .semibold))
+                    .foregroundStyle(needsOK ? theme.statusWarning : theme.statusDotRunning)
+                    .fixedSize(horizontal: true, vertical: false)
+                if chatCount > 0 {
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                    Text("\(chatCount) chat\(chatCount == 1 ? "" : "s")")
+                        .font(RelayTheme.uiFont(13))
+                        .foregroundStyle(theme.foregroundMuted)
+                } else if let branch {
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                    Text(branch)
+                        .font(RelayTheme.uiFont(13))
+                        .foregroundStyle(theme.foregroundMuted)
+                }
+            }
+            .lineLimit(1)
+        } else if chatCount > 0 {
+            HStack(spacing: 6) {
+                if let branch {
+                    Text(branch)
+                        .font(RelayTheme.uiFont(13))
+                        .foregroundStyle(theme.foregroundMuted)
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                }
+                Text("\(chatCount) chat\(chatCount == 1 ? "" : "s")")
+                    .font(RelayTheme.uiFont(13))
+                    .foregroundStyle(theme.foregroundMuted)
+                if let relative = carModeRelativeTime(latestDate) {
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                    Text(relative)
+                        .font(RelayTheme.uiFont(13))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                }
+            }
+            .lineLimit(1)
+        } else if let path = folder.path?.trimmedNonEmpty {
+            HStack(spacing: 6) {
+                if let branch {
+                    Text(branch)
+                        .font(RelayTheme.uiFont(13))
+                        .foregroundStyle(theme.foregroundMuted)
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
+                }
+                Text(carModeShortPath(path))
+                    .font(RelayTheme.uiFont(13))
+                    .foregroundStyle(theme.foregroundMuted)
+            }
+            .lineLimit(1)
+        }
+    }
+}
 
-            VStack(spacing: 0) {
-                Toggle(isOn: $autoSendEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hands-free auto-send")
-                            .font(RelayTheme.uiFont(17, weight: .semibold))
-                            .foregroundStyle(theme.foreground)
-                        Text("Send automatically when you pause speaking")
-                            .font(RelayTheme.uiFont(13))
+/// Dedicated Agent & Voice sheet opened from the top header.
+private struct RelayCarAgentSheet: View {
+    let sections: RelayModelPickerSections
+    let selectedChoice: RelayModelChoice?
+    let lockedProvider: CodexProvider?
+    @Binding var autoSendEnabled: Bool
+    @Binding var speaksUpdates: Bool
+    let onPickChoice: (RelayModelChoice) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: RelaySpace.lg) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("VOICE")
+                            .font(RelayTheme.uiFont(12, weight: .bold))
+                            .tracking(0.8)
                             .foregroundStyle(theme.foregroundMuted)
+                            .padding(.horizontal, 4)
+
+                        VStack(spacing: 0) {
+                            Toggle(isOn: $autoSendEnabled) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Hands-free auto-send")
+                                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                                        .foregroundStyle(theme.foreground)
+                                    Text("Send automatically when you pause speaking")
+                                        .font(RelayTheme.uiFont(13))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+
+                            Rectangle()
+                                .fill(theme.border)
+                                .frame(height: 1)
+                                .padding(.leading, 16)
+
+                            Toggle(isOn: $speaksUpdates) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Speak updates aloud")
+                                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                                        .foregroundStyle(theme.foreground)
+                                    Text("Read approvals, summaries, and status aloud")
+                                        .font(RelayTheme.uiFont(13))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                        }
+                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(theme.border, lineWidth: 1)
+                        }
+                    }
+
+                    ForEach(sections.agents) { group in
+                        agentSection(title: group.title, provider: group.provider, choices: group.choices) {
+                            $0.shortModelLabel
+                        }
+                    }
+                    if !sections.chatModels.isEmpty {
+                        agentSection(title: "Chat", provider: nil, choices: sections.chatModels) { $0.chipLabel }
+                    }
+                    if let lockedProvider {
+                        Text("This chat stays with \(RelayModelChoice.harnessTitle(for: lockedProvider)). Start a new chat to switch agents.")
+                            .font(RelayTheme.uiFont(14.5))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .padding(.horizontal, 4)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-
-                Rectangle()
-                    .fill(theme.border)
-                    .frame(height: 1)
-                    .padding(.leading, 16)
-
-                Toggle(isOn: $speaksUpdates) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Co-pilot voice updates")
-                            .font(RelayTheme.uiFont(17, weight: .semibold))
-                            .foregroundStyle(theme.foreground)
-                        Text("Read approvals, summaries, and status aloud")
-                            .font(RelayTheme.uiFont(13))
-                            .foregroundStyle(theme.foregroundMuted)
-                    }
+                .padding(RelaySpace.lg)
+            }
+            .background(theme.surface0.ignoresSafeArea())
+            .navigationTitle("Agent & Voice")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(RelayTheme.uiFont(17, weight: .semibold))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-            }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
             }
         }
-
-        ForEach(sections.agents) { group in
-            agentSection(title: group.title, provider: group.provider, choices: group.choices) {
-                $0.shortModelLabel
-            }
-        }
-        if !sections.chatModels.isEmpty {
-            agentSection(title: "Chat", provider: nil, choices: sections.chatModels) { $0.chipLabel }
-        }
-        if let lockedProvider {
-            Text("This chat stays with \(RelayModelChoice.harnessTitle(for: lockedProvider)). Start a new chat to switch harnesses.")
-                .font(RelayTheme.uiFont(14.5))
-                .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 4)
-        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(theme.colorScheme)
     }
 
     private func agentSection(
@@ -4026,7 +4269,7 @@ private struct RelayCarCockpitSwitcher: View {
                     RelayComposerProviderMark(provider: provider, size: 15, color: theme.foregroundMuted)
                 }
                 Text(title.uppercased())
-                    .font(RelayTheme.uiFont(12.5, weight: .bold))
+                    .font(RelayTheme.uiFont(12, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(theme.foregroundMuted)
             }
@@ -4047,8 +4290,8 @@ private struct RelayCarCockpitSwitcher: View {
                             Spacer(minLength: 0)
                             if choice == selectedChoice {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 17, weight: .bold))
-                                    .foregroundStyle(theme.accentBright)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(theme.foreground)
                             }
                         }
                         .padding(.horizontal, 16)

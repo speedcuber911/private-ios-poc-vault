@@ -850,6 +850,117 @@ final class RelayCarModeTests: XCTestCase {
         await questionVM.refreshActiveWorkIfNeeded()
         questionVM.publishPending()
         try snapshot(questionVM, size: CGSize(width: 402, height: 874), name: "car-question-portrait")
+
+        // 8. Dedicated Chats & Folders sheets
+        func snapshotView<V: View>(_ view: V, size: CGSize, name: String) throws {
+            let host = UIHostingController(rootView: view.environment(\.relayTheme, .paseoDark))
+            host.overrideUserInterfaceStyle = .dark
+            let window: UIWindow
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                window = UIWindow(windowScene: scene)
+                window.frame = CGRect(origin: .zero, size: size)
+            } else {
+                window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            }
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = window.bounds
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let image = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            XCTAssertGreaterThan(image.size.width, 0)
+            if let outDir = ProcessInfo.processInfo.environment["RELAY_CAR_SNAPSHOT_DIR"] {
+                try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+                let url = URL(fileURLWithPath: outDir).appendingPathComponent("\(name).png")
+                try image.pngData()?.write(to: url)
+            }
+            window.isHidden = true
+        }
+
+        let sampleApprovalOther = try decodeJob([
+            "id": "job-apr-sheet",
+            "status": "waiting_for_approval",
+            "provider": "claude",
+            "workspaceId": "dir-poc-vault",
+            "workspaceName": "private-ios-poc-vault",
+            "prompt": "Apply the production database migration",
+            "updatedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30))
+        ])
+        let sampleWorkingSheet = try decodeJob([
+            "id": "job-work-sheet",
+            "status": "running",
+            "provider": "codex",
+            "workspaceId": "dir-walking",
+            "workspaceName": "walking-app",
+            "prompt": "Refactor pedometer background wake handler",
+            "updatedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-2 * 60))
+        ])
+        let sampleDoneCurrent = try decodeJob([
+            "id": "job-done-sheet",
+            "status": "succeeded",
+            "provider": "claude",
+            "workspaceId": "dir-poc-vault",
+            "workspaceName": "private-ios-poc-vault",
+            "prompt": "Fix the pricing rounding bug",
+            "updatedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-12 * 60))
+        ])
+        let sampleDoneOther = try decodeJob([
+            "id": "job-walk-1",
+            "status": "succeeded",
+            "provider": "codex",
+            "workspaceId": "dir-walking",
+            "workspaceName": "walking-app",
+            "prompt": "Audit HealthKit step permissions flow",
+            "updatedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-45 * 60))
+        ])
+        let sampleSessions = [
+            CodexThreadFeedItem(source: .pendingJob(sampleApprovalOther)),
+            CodexThreadFeedItem(source: .pendingJob(sampleWorkingSheet)),
+            CodexThreadFeedItem(source: .pendingJob(sampleDoneCurrent)),
+            CodexThreadFeedItem(source: .pendingJob(sampleDoneOther))
+        ]
+        let sampleWorkspaces = [
+            CodexWorkspace(id: "dir-poc-vault", name: "private-ios-poc-vault", path: "/home/ubuntu/private-ios-poc-vault", summary: "main", isDefault: true),
+            CodexWorkspace(id: "dir-walking", name: "walking-app", path: "/Users/Komal/walking-app", summary: "fix-steps", isDefault: false),
+            CodexWorkspace(id: "dir-maya", name: "rocketizer-assistant", path: "/Users/Komal/rocketizer-assistant", summary: "prod", isDefault: false)
+        ]
+
+        try snapshotView(
+            RelayCarChatsSheet(
+                currentFolderPath: "/home/ubuntu/private-ios-poc-vault",
+                currentFolderTitle: "private-ios-poc-vault",
+                currentWorkspaceID: "dir-poc-vault",
+                currentSessionID: nil,
+                currentJobID: "job-done-sheet",
+                sessions: sampleSessions,
+                canSwitchSession: true,
+                onNewChat: {},
+                onPickSession: { _ in },
+                onRefreshSessions: nil
+            ),
+            size: CGSize(width: 402, height: 874),
+            name: "car-sheet-chats"
+        )
+
+        try snapshotView(
+            RelayCarFoldersSheet(
+                client: client,
+                preloaded: sampleWorkspaces,
+                sessions: sampleSessions,
+                currentFolderPath: "/home/ubuntu/private-ios-poc-vault",
+                currentWorkspaceID: "dir-poc-vault",
+                startsNewChat: true,
+                onPickFolder: { _ in },
+                onResumeSession: { _ in }
+            ),
+            size: CGSize(width: 402, height: 874),
+            name: "car-sheet-folders"
+        )
     }
 
     // MARK: Helpers
