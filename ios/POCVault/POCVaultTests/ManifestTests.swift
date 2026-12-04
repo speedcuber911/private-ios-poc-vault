@@ -406,8 +406,14 @@ final class ManifestTests: XCTestCase {
         )
         XCTAssertEqual(
             sections.agents[1].choices.map(\.shortModelLabel),
-            ["Default", "Sonnet", "Opus", "Haiku"]
+            ["Default", "Fable", "Sonnet", "Opus", "Haiku"]
         )
+        // Fable is an ordinary catalog row: named by its label, sent as its taskModel.
+        let fable = sections.agents[1].choices[1]
+        XCTAssertEqual(fable.model.id, "claude-code-fable")
+        XCTAssertEqual(fable.chipLabel, "Claude Code · Fable")
+        XCTAssertFalse(fable.isProviderDefault)
+        XCTAssertEqual(RelayChatViewModel.taskModelParameter(for: fable.model), "fable")
         XCTAssertTrue(sections.agents[0].choices[0].isProviderDefault)
         XCTAssertTrue(sections.agents[1].choices[0].isProviderDefault)
         XCTAssertTrue(sections.agents.flatMap(\.choices).allSatisfy { $0.mode == .task })
@@ -973,6 +979,7 @@ final class ManifestTests: XCTestCase {
           { "id": "codex-gpt-5.6-terra", "label": "Codex · GPT-5.6 Terra", "provider": "codex", "modes": ["chat", "task"], "taskModel": "gpt-5.6-terra", "effortLevels": ["low", "medium", "high", "xhigh"] },
           { "id": "codex-gpt-5.6-luna", "label": "Codex · GPT-5.6 Luna", "provider": "codex", "modes": ["chat", "task"], "taskModel": "gpt-5.6-luna", "effortLevels": ["low", "medium", "high", "xhigh"] },
           { "id": "claude-code", "label": "Claude Code", "provider": "claude", "modes": ["task"], "effortLevels": ["low", "medium", "high"] },
+          { "id": "claude-code-fable", "label": "Claude Code · Fable", "provider": "claude", "modes": ["task"], "taskModel": "fable", "effortLevels": ["low", "medium", "high"] },
           { "id": "claude-code-sonnet", "label": "Claude Code · Sonnet", "provider": "claude", "modes": ["task"], "taskModel": "sonnet", "effortLevels": ["low", "medium", "high"] },
           { "id": "claude-code-opus", "label": "Claude Code · Opus", "provider": "claude", "modes": ["task"], "taskModel": "opus", "effortLevels": ["low", "medium", "high"] },
           { "id": "claude-code-haiku", "label": "Claude Code · Haiku", "provider": "claude", "modes": ["task"], "taskModel": "haiku", "effortLevels": ["low", "medium", "high"] },
