@@ -141,6 +141,79 @@ struct RelaySidebarWorkspaceItem: Identifiable, Hashable {
     }
 }
 
+/// A sidebar folder header: the folder's own name, and where it lives.
+///
+/// relayd names a folder it found under its browse root by its whole path
+/// ("home / ubuntu / Shiprocket / rocketizer-mono"). Shown as one line, every
+/// header began "home / ubuntu /" and the part that tells folders apart was
+/// the part truncated away. Lead with the folder, put its parent underneath,
+/// and write the home directory as `~`.
+struct RelaySidebarFolderHeading: Equatable {
+    let title: String
+    let location: String?
+
+    static func make(name: String, rootPath: String?) -> RelaySidebarFolderHeading {
+        let segments = name
+            .components(separatedBy: " / ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let path = rootPath?.trimmedNonEmpty.flatMap { $0.hasPrefix("/") ? $0 : nil }
+
+        let title: String
+        if let last = segments.last {
+            title = last
+        } else if let path, let last = lastComponent(of: path) {
+            title = last
+        } else {
+            title = name
+        }
+
+        let location: String?
+        if let path {
+            location = parentLocation(of: path)
+        } else if segments.count > 1 {
+            location = abbreviated("/" + segments.dropLast().joined(separator: "/"))
+        } else {
+            location = nil
+        }
+        return RelaySidebarFolderHeading(title: title, location: location)
+    }
+
+    /// `/home/<user>`, `/Users/<user>` and `/root` read as `~`.
+    static func abbreviated(_ path: String) -> String {
+        for prefix in ["/home/", "/Users/"] where path.hasPrefix(prefix) {
+            let rest = path.dropFirst(prefix.count)
+            guard let user = rest.split(separator: "/", omittingEmptySubsequences: false).first,
+                  !user.isEmpty else { return path }
+            return "~" + rest.dropFirst(user.count)
+        }
+        if path == "/root" || path.hasPrefix("/root/") {
+            return "~" + path.dropFirst("/root".count)
+        }
+        return path
+    }
+
+    private static func trimmed(_ path: String) -> String {
+        var path = path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
+    private static func lastComponent(of path: String) -> String? {
+        let path = trimmed(path)
+        guard path != "/" else { return nil }
+        return path.split(separator: "/").last.map(String.init)
+    }
+
+    /// The folder's parent, or nothing for `/` and the home directory itself.
+    private static func parentLocation(of path: String) -> String? {
+        let path = trimmed(path)
+        guard path != "/", abbreviated(path) != "~" else { return nil }
+        let parent = (path as NSString).deletingLastPathComponent
+        return parent.isEmpty ? nil : abbreviated(parent)
+    }
+}
+
 struct RelaySidebarProjectGroup: Identifiable, Hashable {
     let id: String
     let name: String
@@ -160,6 +233,11 @@ struct RelaySidebarProjectGroup: Identifiable, Hashable {
         self.rootPath = rootPath
         self.colorIndex = colorIndex
         self.workspaces = workspaces
+    }
+
+    /// What the sidebar header shows for this folder.
+    var heading: RelaySidebarFolderHeading {
+        RelaySidebarFolderHeading.make(name: name, rootPath: rootPath)
     }
 
     static func from(_ project: RelayProjectRecord) -> RelaySidebarProjectGroup {
@@ -537,7 +615,9 @@ struct RelayWorkspacesSidebar: View {
                 .frame(height: 1)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: RelaySpace.sm) {
+                // Spacing is set per block: a pinned folder header sits 2 pt
+                // above its first row, which stack spacing would widen.
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if showingInlineSessions || isFiltering {
                         sessionsSearchContent
                     } else {
@@ -762,52 +842,87 @@ struct RelayWorkspacesSidebar: View {
             .padding(.horizontal, RelaySpace.md)
             .padding(.top, RelaySpace.sm)
         } else {
+            // The header stays pinned while its rows scroll under it, so a
+            // long list of worktrees never loses the folder it belongs to.
             ForEach(effectiveProjects) { project in
-                projectSection(project)
+                Section {
+                    projectRows(project)
+                        .padding(.bottom, RelaySpace.sm * 2)
+                } header: {
+                    // The bottom inset keeps a row sliding under the pinned
+                    // header clear of the location line.
+                    projectHeader(project)
+                        .padding(.bottom, RelaySpace.xs)
+                        .padding(.horizontal, RelaySpace.sm)
+                        .background(theme.surfaceSidebar)
+                        .padding(.horizontal, -RelaySpace.sm)
+                }
             }
         }
     }
 
+    /// Unpinned, for the search results.
     private func projectSection(_ project: RelaySidebarProjectGroup) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: RelaySpace.md - 2) {
-                RelayProjectIcon(
-                    name: project.name,
-                    seed: project.rootPath ?? project.name,
-                    colorIndex: project.colorIndex,
-                    size: 22
-                )
+            projectHeader(project)
+            projectRows(project)
+        }
+        .padding(.bottom, RelaySpace.sm)
+    }
 
-                Text(project.name)
+    private func projectHeader(_ project: RelaySidebarProjectGroup) -> some View {
+        let heading = project.heading
+        return HStack(spacing: RelaySpace.md - 2) {
+            RelayProjectIcon(
+                name: heading.title,
+                seed: project.rootPath ?? project.name,
+                colorIndex: project.colorIndex,
+                size: 22
+            )
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(heading.title)
                     .font(RelayTheme.uiFont(15, weight: .semibold))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
 
-                Spacer(minLength: 4)
-
-                Button {
-                    presentNewWorkspace(for: project, isolation: .newGitWorktree)
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: RelayHitTarget.minimum, height: 36)
-                        .contentShape(Rectangle())
+                if let location = heading.location {
+                    Text(location)
+                        .font(RelayTheme.monoFont(11.5))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .lineLimit(1)
+                        .truncationMode(.head)
                 }
-                .buttonStyle(RelaySidebarIconPressStyle(highlight: theme.interactionHighlight))
-                .accessibilityLabel("New workspace in \(project.name)")
             }
-            .padding(.leading, RelaySpace.sm + 2)
-            .frame(minHeight: 40)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
 
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(project.workspaces) { workspace in
-                    workspaceRow(workspace, in: project)
-                }
+            Spacer(minLength: 4)
+
+            Button {
+                presentNewWorkspace(for: project, isolation: .newGitWorktree)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .frame(width: RelayHitTarget.minimum, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RelaySidebarIconPressStyle(highlight: theme.interactionHighlight))
+            .accessibilityLabel("New workspace in \(heading.title)")
+        }
+        .padding(.leading, RelaySpace.sm + 2)
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("relay-sidebar-project-\(project.id)")
+    }
+
+    private func projectRows(_ project: RelaySidebarProjectGroup) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(project.workspaces) { workspace in
+                workspaceRow(workspace, in: project)
             }
         }
-        .padding(.bottom, RelaySpace.sm)
     }
 
     private func workspaceRow(
@@ -1049,6 +1164,7 @@ struct RelayWorkspacesSidebar: View {
                     projectSection(project)
                 }
             }
+            .padding(.bottom, RelaySpace.sm)
         }
 
         VStack(alignment: .leading, spacing: 2) {
@@ -1069,6 +1185,7 @@ struct RelayWorkspacesSidebar: View {
                 }
             }
         }
+        .padding(.bottom, RelaySpace.sm)
     }
 
     private func sidebarSectionLabel(_ title: String) -> some View {

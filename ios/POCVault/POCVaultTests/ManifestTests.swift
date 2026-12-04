@@ -387,6 +387,31 @@ final class ManifestTests: XCTestCase {
 
     /// The live catalog shape: each provider has one Default entry plus its named models.
     /// Providers are groups; their model rows are not presented as peer agents.
+    func testSidebarFolderHeaderLeadsWithTheFolderNotItsPath() {
+        typealias Heading = RelaySidebarFolderHeading
+        // relayd names a browsed folder by its whole path from the browse root.
+        XCTAssertEqual(
+            Heading.make(name: "home / ubuntu / Shiprocket / rocketizer-mono",
+                         rootPath: "/home/ubuntu/Shiprocket/rocketizer-mono"),
+            Heading(title: "rocketizer-mono", location: "~/Shiprocket")
+        )
+        XCTAssertEqual(
+            Heading.make(name: "home / ubuntu / Shiprocket", rootPath: "/home/ubuntu/Shiprocket"),
+            Heading(title: "Shiprocket", location: "~")
+        )
+        // A configured workspace keeps its own name; its home directory needs no caption.
+        XCTAssertEqual(Heading.make(name: "Home", rootPath: "/home/ubuntu"), Heading(title: "Home", location: nil))
+        XCTAssertEqual(Heading.make(name: "machine", rootPath: "/"), Heading(title: "machine", location: nil))
+        XCTAssertEqual(Heading.make(name: "scratch", rootPath: "/srv/workspaces/scratch/"),
+                       Heading(title: "scratch", location: "/srv/workspaces"))
+        // With no path, the name's own segments say where it lives.
+        XCTAssertEqual(Heading.make(name: "Users / pat / code / app", rootPath: nil),
+                       Heading(title: "app", location: "~/code"))
+        XCTAssertEqual(Heading.make(name: "Demo", rootPath: nil), Heading(title: "Demo", location: nil))
+        XCTAssertEqual(Heading.abbreviated("/root/work"), "~/work")
+        XCTAssertEqual(Heading.abbreviated("/homework/x"), "/homework/x")
+    }
+
     func testRelayModelDiscoveryGroupsAgentsByHarness() throws {
         let models = try decodeCodexModels(liveShapeCatalogJSON)
 
