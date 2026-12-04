@@ -1739,6 +1739,22 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(terminal.isRunning)
     }
 
+    /// A terminal event whose `terminal` is not an object is dropped. It used
+    /// to reach `JSONSerialization.data`, which aborts on a non-container.
+    func testTerminalStreamEventWithoutATerminalObjectIsIgnored() {
+        for terminal in ["null", #""terminal-1""#, "7", "true"] {
+            XCTAssertNil(CodexClient.decodeTerminalEvent(event: "done", data: #"{"terminal":\#(terminal)}"#))
+            XCTAssertNil(CodexClient.decodeTerminalEvent(
+                event: "snapshot", data: #"{"output":"$ ","terminal":\#(terminal)}"#
+            ))
+        }
+        let live = #"{"terminal":{"id":"terminal-1","workspaceId":"scratch","workspaceName":"Scratch","status":"running","createdAt":"2026-08-14T10:50:36.581Z","updatedAt":"2026-08-14T10:50:37.000Z","cols":80,"rows":24}}"#
+        guard case .done(let terminal)? = CodexClient.decodeTerminalEvent(event: "done", data: live) else {
+            return XCTFail("a well-formed done event still decodes")
+        }
+        XCTAssertEqual(terminal.id, "terminal-1")
+    }
+
     func testCodexJobDisplayOutputUsesErrorForFailedJobs() throws {
         let job = try decodeCodexJob(
             """

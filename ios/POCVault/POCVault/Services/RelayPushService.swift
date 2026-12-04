@@ -366,36 +366,48 @@ final class RelayPushService: NSObject, ObservableObject, UNUserNotificationCent
         return [.banner, .list, .sound]
     }
 
+    /// The completion-handler form, not the `async` one, on purpose. UIKit's
+    /// block snapshots the scene and asserts it is on the main thread. From an
+    /// `async` method Swift calls that block wherever the method finished,
+    /// which for a `nonisolated` one is the cooperative pool, and the app
+    /// aborts with "Call must be made on main thread".
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let route = Self.route(from: response.notification.request.content.userInfo)
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        let action = response.actionIdentifier
+        Task { @MainActor in
+            await self.handleNotificationResponse(userInfo: userInfo, action: action)
+            completionHandler()
+        }
+    }
+
+    private func handleNotificationResponse(userInfo: [AnyHashable: Any], action: String) async {
+        let route = Self.route(from: userInfo)
         guard route != .none else { return }
 
         if case .pager(let incidentID) = route {
-            let action = response.actionIdentifier
             if let incidentID,
                action == Self.pagerAckAction || action == Self.pagerSnoozeAction || action == Self.pagerResolveAction {
                 await handlePagerNotificationAction(action, incidentID: incidentID)
-                await MainActor.run { self.onPagerPush?() }
+                onPagerPush?()
                 return
             }
-            await MainActor.run {
-                self.onPagerPush?()
-                self.pendingRoute = route
-            }
+            onPagerPush?()
+            pendingRoute = route
             return
         }
 
         if case .job(_, let jobID) = route {
-            if response.actionIdentifier == "RELAY_APPROVE" {
+            if action == "RELAY_APPROVE" {
                 try? await codexClient.decideFirstPendingApproval(jobID: jobID, decision: .accept)
-            } else if response.actionIdentifier == "RELAY_DENY" {
+            } else if action == "RELAY_DENY" {
                 try? await codexClient.decideFirstPendingApproval(jobID: jobID, decision: .decline)
             }
         }
-        await MainActor.run { self.pendingRoute = route }
+        pendingRoute = route
     }
 
     private func handlePagerNotificationAction(_ action: String, incidentID: String) async {

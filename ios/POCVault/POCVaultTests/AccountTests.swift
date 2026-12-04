@@ -134,6 +134,36 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(legacyRows[2].authKind, "unknown")
     }
 
+    /// A machine newer than this build can list a harness the app has no case
+    /// for. It decodes as Codex, and two rows for one provider trapped in
+    /// `Dictionary(uniqueKeysWithValues:)` as the chat opened.
+    @MainActor
+    func testChatSurvivesAHarnessThisBuildDoesNotKnow() async throws {
+        let server = try LocalHarnessHTTPStubServer { path in
+            guard path.hasPrefix("/v1/harness") else { return (404, #"{"error":"not found"}"#) }
+            return (
+                200,
+                """
+                {"harnesses":[
+                  {"provider":"codex","installed":true,"loggedIn":true,"authKind":"subscription"},
+                  {"provider":"a-harness-from-the-future","installed":true,"loggedIn":false,"authKind":"unknown"}
+                ]}
+                """
+            )
+        }
+        defer { server.stop() }
+        let suiteName = "relay-unknown-harness-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let client = CodexClient(baseURL: server.baseURL, identityStore: ClientIdentityStore(defaults: defaults))
+        let viewModel = RelayChatViewModel(client: client, workspaceID: nil, workspacePath: nil)
+
+        await viewModel.refreshHarnesses()
+
+        XCTAssertEqual(viewModel.harnessesByProvider.count, 1)
+        XCTAssertEqual(viewModel.harnessesByProvider[.codex]?.loggedIn, true, "the machine's own Codex row is the one kept")
+    }
+
     @MainActor
     func testSettingsCodingAgentsDisplaysAntigravityAlongsideCodexAndClaude() throws {
         let server = try LocalHarnessHTTPStubServer { path in

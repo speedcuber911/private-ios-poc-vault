@@ -929,14 +929,17 @@ final class CodexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
         }
     }
 
-    private static func decodeTerminalEvent(event: String, data: String) -> CodexTerminalStreamEvent? {
+    /// `terminal` is read as an object before it is re-encoded: handed a null
+    /// or a string, `JSONSerialization.data` raises an Objective-C exception
+    /// that `try?` does not catch.
+    static func decodeTerminalEvent(event: String, data: String) -> CodexTerminalStreamEvent? {
         guard let payload = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { return nil }
         if event == "output", let text = payload["text"] as? String { return .output(text) }
         let decoder = makeDecoder()
         if event == "snapshot", let output = payload["output"] as? String,
-           let terminal = payload["terminal"], let bytes = try? JSONSerialization.data(withJSONObject: terminal),
+           let terminal = payload["terminal"] as? [String: Any], let bytes = try? JSONSerialization.data(withJSONObject: terminal),
            let decoded = try? decoder.decode(CodexTerminal.self, from: bytes) { return .snapshot(terminal: decoded, output: output) }
-        if event == "done", let terminal = payload["terminal"], let bytes = try? JSONSerialization.data(withJSONObject: terminal),
+        if event == "done", let terminal = payload["terminal"] as? [String: Any], let bytes = try? JSONSerialization.data(withJSONObject: terminal),
            let decoded = try? decoder.decode(CodexTerminal.self, from: bytes) { return .done(decoded) }
         return nil
     }

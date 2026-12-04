@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import POCVault
 
@@ -284,5 +285,114 @@ final class RelayPagerTests: XCTestCase {
         await api.setStatus(.failure(RelayPagerError.forbidden), for: wakeCred)
         await outageLaunch.refresh()
         XCTAssertFalse(outageLaunch.isAuthorized)
+    }
+
+    // MARK: - Notification responses
+    //
+    // UIKit's completion block for a notification response snapshots the scene
+    // and asserts it is on the main thread. TestFlight build 120 aborted there
+    // ("Call must be made on main thread") because the handler finished on the
+    // cooperative pool. These drive the Objective-C entry point UIKit calls.
+
+    @MainActor
+    func testNotificationTapCompletesOnTheMainThread() async throws {
+        let suiteName = "relay.pager.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let service = try makePushService(pager: FakePagerAPI(), identityStore: ClientIdentityStore(defaults: defaults), defaults: defaults)
+
+        // A job-finished banner the app posted itself carries no `relay` key.
+        let local = try makeNotificationResponse(userInfo: ["codexCompletionKey": "job-1"])
+        let localOnMain = await completesOnMainThread(service, local)
+        XCTAssertTrue(localOnMain, "an unrouted notification still completes on the main thread")
+        XCTAssertNil(service.pendingRoute)
+
+        let handoff = try makeNotificationResponse(userInfo: ["relay": ["type": "handoff.ready", "nodeId": "node-1"]])
+        let handoffOnMain = await completesOnMainThread(service, handoff)
+        XCTAssertTrue(handoffOnMain, "a routed push completes on the main thread")
+        XCTAssertEqual(service.pendingRoute, .handoff(nodeID: "node-1"), "the route is set before UIKit is told we are done")
+    }
+
+    @MainActor
+    func testPagerLockScreenAcknowledgeCompletesOnTheMainThread() async throws {
+        let suiteName = "relay.pager.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let api = FakePagerAPI()
+        let wakeCred = RelayPagerCredential.wake(nodeID: "node-1", token: "wake-token-1234567890")
+        let page = try await api.sendTestPage(severity: .p1, credential: wakeCred)
+        let identityStore = ClientIdentityStore(defaults: defaults)
+        identityStore.storeWakeToken("wake-token-1234567890", nodeID: "node-1")
+        let service = try makePushService(pager: api, identityStore: identityStore, defaults: defaults)
+        var pagerRefreshes = 0
+        service.onPagerPush = { pagerRefreshes += 1 }
+
+        let response = try makeNotificationResponse(
+            userInfo: ["relay": ["type": "pager.incident", "incidentId": page.incident.id]],
+            actionIdentifier: RelayPushService.pagerAckAction
+        )
+        let onMain = await completesOnMainThread(service, response)
+
+        XCTAssertTrue(onMain, "a background action completes on the main thread")
+        let acked = await api.ackedIDs
+        XCTAssertEqual(acked, [page.incident.id], "the acknowledgement is sent before UIKit is told we are done")
+        XCTAssertEqual(pagerRefreshes, 1)
+        XCTAssertNil(service.pendingRoute, "a lock-screen action does not open the pager")
+    }
+
+    @MainActor
+    private func makePushService(
+        pager: RelayPagerAPI,
+        identityStore: ClientIdentityStore,
+        defaults: UserDefaults
+    ) throws -> RelayPushService {
+        let cloud = try XCTUnwrap(URL(string: "https://cloud.test"))
+        let accountStore = RelayAccountStore(
+            client: RelayAuthClient(baseURL: cloud), identityStore: identityStore, defaults: defaults
+        )
+        return RelayPushService(
+            accountStore: accountStore,
+            codexClient: CodexClient(baseURL: try XCTUnwrap(URL(string: "https://node.test")), identityStore: identityStore),
+            identityStore: identityStore,
+            pagerClient: pager,
+            authBaseURL: cloud
+        )
+    }
+
+    /// Calls the delegate the way UIKit does and reports the thread the
+    /// completion block ran on.
+    @MainActor
+    private func completesOnMainThread(_ service: RelayPushService, _ response: UNNotificationResponse) async -> Bool {
+        let delegate: UNUserNotificationCenterDelegate = service
+        return await withCheckedContinuation { continuation in
+            delegate.userNotificationCenter?(.current(), didReceive: response, withCompletionHandler: {
+                continuation.resume(returning: Thread.isMainThread)
+            })
+        }
+    }
+
+    /// Neither class has a public initializer; these are the factories the
+    /// system itself builds a response with.
+    private func makeNotificationResponse(
+        userInfo: [AnyHashable: Any],
+        actionIdentifier: String = UNNotificationDefaultActionIdentifier
+    ) throws -> UNNotificationResponse {
+        let content = UNMutableNotificationContent()
+        content.userInfo = userInfo
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let makeNotification = NSSelectorFromString("notificationWithRequest:date:")
+        let makeResponse = NSSelectorFromString("responseWithNotification:actionIdentifier:")
+        let notificationClass: AnyObject = UNNotification.self
+        let responseClass: AnyObject = UNNotificationResponse.self
+        guard notificationClass.responds(to: makeNotification), responseClass.responds(to: makeResponse) else {
+            throw XCTSkip("This OS no longer offers the UNNotificationResponse factories.")
+        }
+        let notification = try XCTUnwrap(
+            notificationClass.perform(makeNotification, with: request, with: Date())?.takeUnretainedValue() as? UNNotification
+        )
+        return try XCTUnwrap(
+            responseClass.perform(makeResponse, with: notification, with: actionIdentifier)?.takeUnretainedValue()
+                as? UNNotificationResponse
+        )
     }
 }

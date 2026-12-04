@@ -1006,7 +1006,9 @@ final class RelayChatViewModel: ObservableObject {
     func refreshHarnesses() async {
         do {
             let harnesses = try await client.fetchHarnesses()
-            harnessesByProvider = Dictionary(uniqueKeysWithValues: harnesses.map { ($0.provider, $0) })
+            // A harness this build does not know decodes as Codex, so two rows
+            // can share a provider. `uniqueKeysWithValues` traps on that.
+            harnessesByProvider = Dictionary(harnesses.map { ($0.provider, $0) }, uniquingKeysWith: { first, _ in first })
         } catch {
             CodexDiagnostics.log("harness_refresh_failed", fields: ["error": String(describing: error)])
         }
