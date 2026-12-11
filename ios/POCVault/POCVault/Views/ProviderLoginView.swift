@@ -18,6 +18,7 @@ import WebKit
 struct ProviderLoginView: View {
     @StateObject private var flow: ProviderLoginFlowModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
 
     @State private var safariTarget: ProviderLoginBrowserTarget?
     @State private var callbackBrowserTarget: ProviderLoginBrowserTarget?
@@ -33,23 +34,15 @@ struct ProviderLoginView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.canvasGradient.ignoresSafeArea()
-                content
-                    .padding(.horizontal, 26)
-            }
-            .navigationTitle("Connect \(flow.provider.displayName)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(doneButtonTitle) {
-                        finish()
-                    }
+        VStack(spacing: 0) {
+            RelaySheetHeader("Connect \(flow.provider.displayName)") {
+                RelayCloseButton(accessibilityLabel: doneButtonTitle, action: { finish() })
                     .accessibilityIdentifier("relay-provider-login-close")
-                }
             }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .relaySheetChrome(detents: [.large])
         .task { await flow.start() }
         .onChange(of: flow.step) { _, newStep in
             // The machine confirmed while the browser was up — bring the
@@ -63,6 +56,7 @@ struct ProviderLoginView: View {
         .sheet(item: $safariTarget) { target in
             ProviderLoginSafariView(url: target.url)
                 .ignoresSafeArea()
+                .preferredColorScheme(theme.colorScheme)
         }
         .fullScreenCover(item: $callbackBrowserTarget) { target in
             ProviderLoginCallbackBrowser(
@@ -74,9 +68,9 @@ struct ProviderLoginView: View {
                 },
                 onCancel: { callbackBrowserTarget = nil }
             )
+            .environment(\.relayTheme, theme)
         }
         .interactiveDismissDisabled(flow.step == .completing)
-        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder
@@ -104,110 +98,126 @@ struct ProviderLoginView: View {
     }
 
     private func signInColumn(op: RelayHarnessOp) -> some View {
-        VStack(spacing: 22) {
-            Spacer()
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 22) {
+                    Spacer(minLength: 12)
 
-            RelayProviderMark(provider: flow.provider, size: 40)
+                    RelayProviderMark(provider: flow.provider, size: 40)
 
-            VStack(spacing: 10) {
-                Text("Sign in to \(flow.provider.displayName)")
-                    .font(AppTheme.uiFont(size: 26, weight: .semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .multilineTextAlignment(.center)
-                Text(signInDetail(op: op))
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.textTertiary)
-                    .multilineTextAlignment(.center)
-            }
-
-            if let code = op.userCode {
-                Button {
-                    UIPasteboard.general.string = code
-                    didCopyCode = true
-                } label: {
-                    VStack(spacing: 6) {
-                        Text(code)
-                            .font(.system(size: 28, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Text(didCopyCode ? "Copied" : "Tap to copy, then enter it on the sign-in page")
-                            .font(AppTheme.uiFont(size: 11))
-                            .foregroundStyle(AppTheme.textTertiary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background {
-                        RoundedRectangle(cornerRadius: 18)
-                            .fill(AppTheme.textPrimary.opacity(0.05))
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("relay-provider-login-code")
-            }
-
-            if op.verificationURL == nil {
-                VStack(spacing: 12) {
-                    HStack(spacing: 10) {
-                        ProgressView().tint(AppTheme.accent)
-                        Text(flow.progressDetail ?? "Waiting for the sign-in link from your machine…")
-                            .font(AppTheme.uiFont(size: 13))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-
-                    if let tail = flow.terminalTail {
-                        // The machine's own words beat any guess: whatever the
-                        // login command printed instead of a link is the
-                        // diagnosis, so put it on the sheet.
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("From your machine:")
-                                .font(AppTheme.uiFont(size: 10, weight: .semibold))
-                                .foregroundStyle(AppTheme.textTertiary)
-                            Text(tail)
-                                .font(AppTheme.monoFont(size: 11))
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .lineLimit(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(10)
-                        .background {
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(AppTheme.textPrimary.opacity(0.05))
-                        }
-                        .accessibilityIdentifier("relay-provider-login-terminal-tail")
-                    } else if showsNoLinkHint, flow.isUsingTerminalEngine {
-                        Text("The machine's terminal hasn't produced any output yet.")
-                            .font(AppTheme.uiFont(size: 12))
-                            .foregroundStyle(AppTheme.statusWarn)
+                    VStack(spacing: 10) {
+                        Text("Sign in to \(flow.provider.displayName)")
+                            .font(RelayTheme.editorialSerif(28, weight: .medium))
+                            .foregroundStyle(theme.foreground)
                             .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("relay-provider-login-no-output")
-                    }
-
-                    if showsNoLinkHint {
-                        // The CLI started but never printed a link relayd could
-                        // scrape — usually an outdated Relay build on the
-                        // machine, or a login command that needs configuring
-                        // there. The Terminal path works regardless.
-                        Text("Still nothing? You can also open this folder's Terminal and run `\(flow.terminalLoginCommand)` — the link and code appear right there.")
-                            .font(AppTheme.uiFont(size: 12))
-                            .foregroundStyle(AppTheme.statusWarn)
+                        Text(signInDetail(op: op))
+                            .font(RelayTheme.uiFont(14.5))
+                            .foregroundStyle(theme.foregroundMuted)
                             .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("relay-provider-login-stall-hint")
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-                .task {
-                    try? await Task.sleep(for: .seconds(20))
-                    if !Task.isCancelled { showsNoLinkHint = true }
-                }
-            } else if flow.usesLocalCallback || op.userCode != nil {
-                Button("Open sign-in page") {
-                    openSignInPage(op: op)
-                }
-                .buttonStyle(RelayPrimaryButtonStyle())
-                .accessibilityIdentifier("relay-provider-login-open")
-            } else {
-                pasteBackControls(op: op)
-            }
 
-            Spacer()
+                    if let code = op.userCode {
+                        Button {
+                            UIPasteboard.general.string = code
+                            didCopyCode = true
+                        } label: {
+                            RelaySettingsCard {
+                                VStack(spacing: 6) {
+                                    Text(code)
+                                        .font(RelayTheme.monoFont(30, weight: .semibold))
+                                        .tracking(2)
+                                        .foregroundStyle(theme.isDark ? theme.accentBright : theme.accent)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                    Text(didCopyCode ? "Copied" : "Tap to copy, then enter it on the sign-in page")
+                                        .font(RelayTheme.uiFont(12))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
+                                .padding(.horizontal, 12)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("relay-provider-login-code")
+                    }
+
+                    if op.verificationURL == nil {
+                        VStack(spacing: 12) {
+                            HStack(spacing: 10) {
+                                ProgressView().tint(theme.accent)
+                                Text(flow.progressDetail ?? "Waiting for the sign-in link from your machine…")
+                                    .font(RelayTheme.footnoteFont)
+                                    .foregroundStyle(theme.foregroundMuted)
+                            }
+
+                            if let tail = flow.terminalTail {
+                                // The machine's own words beat any guess: whatever the
+                                // login command printed instead of a link is the
+                                // diagnosis, so put it on the sheet.
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("From your machine:")
+                                        .font(RelayTheme.uiFont(11, weight: .semibold))
+                                        .foregroundStyle(theme.foregroundExtraMuted)
+                                    Text(tail)
+                                        .font(RelayTheme.monoFont(11.5))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                        .lineLimit(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(12)
+                                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(theme.border, lineWidth: 0.75)
+                                }
+                                .accessibilityIdentifier("relay-provider-login-terminal-tail")
+                            } else if showsNoLinkHint, flow.isUsingTerminalEngine {
+                                Text("The machine's terminal hasn't produced any output yet.")
+                                    .font(RelayTheme.uiFont(12.5))
+                                    .foregroundStyle(theme.statusWarning)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("relay-provider-login-no-output")
+                            }
+
+                            if showsNoLinkHint {
+                                // The CLI started but never printed a link relayd could
+                                // scrape — usually an outdated Relay build on the
+                                // machine, or a login command that needs configuring
+                                // there. The Terminal path works regardless.
+                                Text(relayInlineMarkdown: "Still nothing? You can also open this folder's Terminal and run `\(flow.terminalLoginCommand)` — the link and code appear right there.")
+                                    .font(RelayTheme.uiFont(12.5))
+                                    .foregroundStyle(theme.statusWarning)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("relay-provider-login-stall-hint")
+                            }
+                        }
+                        .task {
+                            try? await Task.sleep(for: .seconds(20))
+                            if !Task.isCancelled { showsNoLinkHint = true }
+                        }
+                    } else if flow.usesLocalCallback || op.userCode != nil {
+                        RelayButton("Open sign-in page", variant: .primary, isFullWidth: true) {
+                            openSignInPage(op: op)
+                        }
+                        .accessibilityIdentifier("relay-provider-login-open")
+                    } else {
+                        pasteBackControls(op: op)
+                    }
+
+                    Spacer(minLength: 16)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 
@@ -221,49 +231,53 @@ struct ProviderLoginView: View {
             .labelStyle(.titleAndIcon)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            .tint(AppTheme.accent)
+            .tint(theme.accent)
             .accessibilityIdentifier("relay-provider-login-paste-button")
 
             if let pasteError = flow.pasteError {
                 Text(pasteError)
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.statusError)
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.statusDanger)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("relay-provider-login-paste-error")
             }
 
-            Button("Open sign-in page again") {
+            RelayButton("Open sign-in page again", variant: .outline, isFullWidth: true) {
                 openSignInPage(op: op)
             }
-            .buttonStyle(RelayOutlineButtonStyle())
             .accessibilityIdentifier("relay-provider-login-open")
 
             if showsManualEntry {
                 VStack(spacing: 10) {
-                    TextField("Code from the sign-in page", text: $flow.pastedCode)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(size: 15, design: .monospaced))
-                        .padding(12)
-                        .background {
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(AppTheme.textPrimary.opacity(0.05))
-                        }
-                        .accessibilityIdentifier("relay-provider-login-paste")
+                    RelaySettingsCard {
+                        TextField("Code from the sign-in page", text: $flow.pastedCode)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(RelayTheme.monoFont(15))
+                            .foregroundStyle(theme.foreground)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                            .accessibilityIdentifier("relay-provider-login-paste")
+                    }
 
-                    Button("Complete sign-in") {
+                    RelayButton(
+                        "Complete sign-in",
+                        variant: .primary,
+                        isFullWidth: true,
+                        isDisabled: flow.pastedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
                         Task { await flow.submitPastedCode() }
                     }
-                    .buttonStyle(RelayOutlineButtonStyle())
-                    .disabled(flow.pastedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("relay-provider-login-complete")
                 }
             } else {
                 Button("Type the code instead") { showsManualEntry = true }
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(RelayTheme.uiFont(13.5, weight: .medium))
+                    .foregroundStyle(theme.foregroundMuted)
                     .buttonStyle(.plain)
-                    .frame(minHeight: 44)
+                    .frame(minHeight: RelayHitTarget.minimum)
+                    .contentShape(Rectangle())
                     .accessibilityIdentifier("relay-provider-login-type-instead")
             }
         }
@@ -274,60 +288,67 @@ struct ProviderLoginView: View {
             Spacer()
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 40, weight: .medium))
-                .foregroundStyle(AppTheme.accentGradient)
+                .foregroundStyle(theme.accent)
             Text("\(flow.provider.displayName) is connected")
-                .font(AppTheme.uiFont(size: 26, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(28, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .multilineTextAlignment(.center)
             Text("The session lives on your machine. You can start working from this iPhone right away.")
-                .font(AppTheme.uiFont(size: 13))
-                .foregroundStyle(AppTheme.textTertiary)
+                .font(RelayTheme.uiFont(14.5))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
-            Button("Done") { finish() }
-                .buttonStyle(RelayPrimaryButtonStyle())
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            RelayButton("Done", variant: .primary, isFullWidth: true) { finish() }
+                .padding(.top, 4)
                 .accessibilityIdentifier("relay-provider-login-done")
             Spacer()
         }
+        .padding(.horizontal, 24)
     }
 
     private func failureColumn(message: String) -> some View {
         VStack(spacing: 18) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 40, weight: .medium))
-                .foregroundStyle(AppTheme.statusError)
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(theme.statusDanger)
             Text(message)
-                .font(AppTheme.uiFont(size: 14))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("relay-provider-login-error")
-            Button("Try again") {
+            RelayButton("Try again", variant: .primary, isFullWidth: true) {
                 Task { await flow.start() }
             }
-            .buttonStyle(RelayPrimaryButtonStyle())
-            Button("Not now") { finish() }
-                .buttonStyle(RelayOutlineButtonStyle())
+            RelayButton("Not now", variant: .outline, isFullWidth: true) { finish() }
             Spacer()
         }
+        .padding(.horizontal, 24)
     }
 
     private func statusColumn(symbol: String, title: String, detail: String) -> some View {
         VStack(spacing: 18) {
             Spacer()
             Image(systemName: symbol)
-                .font(.system(size: 40, weight: .medium))
-                .foregroundStyle(AppTheme.accentGradient)
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(theme.accent)
             Text(title)
-                .font(AppTheme.uiFont(size: 26, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(28, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .multilineTextAlignment(.center)
             Text(detail)
-                .font(AppTheme.uiFont(size: 13))
-                .foregroundStyle(AppTheme.textTertiary)
+                .font(RelayTheme.uiFont(14.5))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
-            ProgressView().tint(AppTheme.accent)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            ProgressView().tint(theme.accent)
             Spacer()
         }
+        .padding(.horizontal, 24)
     }
 
     private func signInDetail(op: RelayHarnessOp) -> String {
@@ -418,6 +439,8 @@ private struct ProviderLoginCallbackBrowser: View {
     let onLocalCallback: (URL) -> Void
     let onCancel: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         NavigationStack {
             ProviderLoginWebView(url: url, onLocalCallback: onLocalCallback)
@@ -430,7 +453,7 @@ private struct ProviderLoginCallbackBrowser: View {
                     }
                 }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(theme.colorScheme)
     }
 }
 

@@ -94,6 +94,7 @@ struct RelayMachineMonitorView: View {
     var showsDismissButton = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.relayTheme) private var theme
     @StateObject private var model: RelayMachineMonitorModel
     /// The app's one power model, shared with Settings.
     @ObservedObject var powerModel: RelayMachinePowerModel
@@ -119,51 +120,50 @@ struct RelayMachineMonitorView: View {
     }
 
     var body: some View {
-        Group {
-            if let stats = model.stats, !isKnownStopped {
-                usageScroll(stats)
-            } else if model.unsupported {
-                statusPage(
-                    status: "Unavailable",
-                    warn: false,
-                    info: Self.unsupportedInfo,
-                    message: "This machine's Relay service is too old to report usage. Update relayd, then open Usage again."
-                )
-            } else if let errorMessage = model.errorMessage {
-                statusPage(
-                    status: unreachableStatusLabel,
-                    warn: !isPowerStatePending && powerModel.status != .off,
-                    info: canControlPower ? Self.powerInfo : Self.usageInfo,
-                    message: isPowerStatePending
-                        ? "Checking whether this machine is on…"
-                        : powerModel.status == .off
-                            ? "This machine is off. Turn it on with the switch above."
-                            : errorMessage,
-                    isWorking: isPowerStatePending || errorMessage.hasSuffix("…"),
-                    showsRetry: !isPowerStatePending
-                )
-            } else {
-                statusPage(
-                    status: "Connecting",
-                    warn: false,
-                    info: Self.usageInfo,
-                    message: "Reading this machine…",
-                    isWorking: true,
-                    showsRetry: false
-                )
-            }
-        }
-        .background(AppTheme.canvasGradient.ignoresSafeArea())
-        .tint(AppTheme.accent)
-        .navigationTitle("Usage")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        VStack(spacing: 0) {
             if showsDismissButton {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                RelaySheetHeader("Machine usage", onClose: { dismiss() })
+            }
+            Group {
+                if let stats = model.stats, !isKnownStopped {
+                    usageScroll(stats)
+                } else if model.unsupported {
+                    statusPage(
+                        status: "Unavailable",
+                        warn: false,
+                        info: Self.unsupportedInfo,
+                        message: "This machine's Relay service is too old to report usage. Update relayd, then open Usage again."
+                    )
+                } else if let errorMessage = model.errorMessage {
+                    statusPage(
+                        status: unreachableStatusLabel,
+                        warn: !isPowerStatePending && powerModel.status != .off,
+                        info: canControlPower ? Self.powerInfo : Self.usageInfo,
+                        message: isPowerStatePending
+                            ? "Checking whether this machine is on…"
+                            : powerModel.status == .off
+                                ? "This machine is off. Turn it on with the switch above."
+                                : errorMessage,
+                        isWorking: isPowerStatePending || errorMessage.hasSuffix("…"),
+                        showsRetry: !isPowerStatePending
+                    )
+                } else {
+                    statusPage(
+                        status: "Connecting",
+                        warn: false,
+                        info: Self.usageInfo,
+                        message: "Reading this machine…",
+                        isWorking: true,
+                        showsRetry: false
+                    )
                 }
             }
         }
+        .background(theme.surface0.ignoresSafeArea())
+        .tint(theme.accent)
+        .navigationTitle("Machine usage")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(showsDismissButton ? .hidden : .visible, for: .navigationBar)
         .refreshable {
             await model.refresh(client: client)
             await powerModel.refresh()
@@ -193,9 +193,10 @@ struct RelayMachineMonitorView: View {
         }
         .sheet(isPresented: $showingResize) {
             resizeSheet
+                .environment(\.relayTheme, theme)
         }
         .modifier(RelayResizeProgressPresenter(model: powerModel))
-        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
+        .preferredColorScheme(theme.colorScheme)
     }
 
     // MARK: - btop-style usage (canvas "B · One screen")
@@ -222,7 +223,8 @@ struct RelayMachineMonitorView: View {
                 Text("\(stats.jobs.active) runs active · \(stats.jobs.queued) queued")
                     .font(RelayTheme.footnoteFont)
                     .monospacedDigit()
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .contentTransition(.numericText())
+                    .foregroundStyle(theme.foregroundMuted)
                     .padding(.horizontal, RelaySpace.xs)
                     .padding(.top, RelaySpace.xs)
             }
@@ -268,54 +270,49 @@ struct RelayMachineMonitorView: View {
         } label: {
             HStack(spacing: 10) {
                 Text(instanceType)
-                    .font(AppTheme.monoFont(size: 13))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.monoFont(13.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
                 Spacer(minLength: 8)
                 if let resize = powerModel.resize, resize.isActive {
                     Text("Changing to \(resize.targetType)")
-                        .font(AppTheme.monoFont(size: 12))
-                        .foregroundStyle(AppTheme.accent)
+                        .font(RelayTheme.monoFont(12.5))
+                        .foregroundStyle(theme.accent)
                 } else if let price = priceLine(instanceType) {
                     Text(price)
-                        .font(AppTheme.monoFont(size: 12))
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(RelayTheme.monoFont(12.5))
+                        .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.foregroundExtraMuted)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 46)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .top) { Rectangle().fill(AppTheme.hairline).frame(height: 1) }
-        .overlay(alignment: .bottom) { Rectangle().fill(AppTheme.hairline).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5) }
         .accessibilityLabel("Machine size, \(instanceType)")
         .accessibilityHint("Shows sizes and prices")
         .accessibilityIdentifier("relay-usage-instance")
     }
 
     private var resizeSheet: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            RelaySheetHeader("Machine size", onClose: { showingResize = false })
             ScrollView {
-                RelayMachineSizeControl(model: powerModel)
-                    .padding(22)
-            }
-            .background(AppTheme.bgCanvas)
-            .navigationTitle("Machine size")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showingResize = false }
+                RelaySettingsCard {
+                    RelayMachineSizeControl(model: powerModel)
+                        .padding(16)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(AppTheme.bgCanvas)
-        .tint(AppTheme.accent)
-        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 
     private func cpuBox(_ stats: RelayMachineStats) -> some View {
@@ -324,12 +321,12 @@ struct RelayMachineMonitorView: View {
         let dense = cores.count > 16
         let loads = [stats.cpu.load1, stats.cpu.load5, stats.cpu.load15]
             .compactMap { $0.map { String(format: "%.2f", $0) } }
-        return RelayMonitorBox(number: 1, title: "CPU", trailing: stats.lastUpdatedText) {
+        return RelayMonitorBox(number: 1, title: "CPU", systemImage: "cpu", trailing: stats.lastUpdatedText) {
             RelayDotGraph(
                 values: series(stats, \.cpuPercent, current: stats.cpu.usedPercent),
                 maximum: 100,
                 rows: 4,
-                fill: .height(RelayHeat.load)
+                fill: .height(RelayHeat.load(isDark: theme.isDark))
             )
             if !cores.isEmpty {
                 LazyVGrid(
@@ -349,29 +346,33 @@ struct RelayMachineMonitorView: View {
             }
             HStack(spacing: 10) {
                 Text("total")
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .foregroundStyle(theme.foregroundMuted)
                     .frame(width: 38, alignment: .leading)
                 RelayMeter(percent: stats.cpu.usedPercent, segments: 24)
                 Text(stats.cpu.usedPercent.map(RelayMachineStats.percentText) ?? "—")
-                    .foregroundStyle(isFiring(stats, .cpu) ? AppTheme.statusWarn : AppTheme.textPrimary)
-                    .frame(width: 38, alignment: .trailing)
+                    .foregroundStyle(isFiring(stats, .cpu) ? theme.statusWarning : theme.foreground)
+                    .contentTransition(.numericText())
+                    .frame(width: 40, alignment: .trailing)
             }
             HStack {
                 Text(stats.cpu.count.map { "\($0) cores" } ?? "")
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 if !loads.isEmpty {
                     Text("load \(loads.joined(separator: " "))")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
             }
-            .foregroundStyle(AppTheme.textSecondary)
+            .foregroundStyle(theme.foregroundMuted)
         }
     }
 
     private func coreCell(index: Int, value: Double?, history: [Double], dense: Bool) -> some View {
-        let color = RelayHeat.load.color(at: min(1, (value ?? 0) / 100 + 0.1))
+        let color = RelayHeat.load(isDark: theme.isDark).color(at: min(1, (value ?? 0) / 100 + 0.1))
         return HStack(spacing: 6) {
             Text("C\(index)")
-                .foregroundStyle(AppTheme.textSecondary)
+                .foregroundStyle(theme.foregroundMuted)
                 .frame(width: dense ? 28 : 22, alignment: .leading)
             if dense {
                 Spacer(minLength: 0)
@@ -379,10 +380,10 @@ struct RelayMachineMonitorView: View {
                 RelayDotGraph(values: history, maximum: 100, rows: 1, fill: .solid(color))
             }
             Text(value.map(RelayMachineStats.percentText) ?? "—")
-                .foregroundStyle(dense ? color : AppTheme.textPrimary)
+                .foregroundStyle(dense ? color : theme.foreground)
                 .frame(width: 34, alignment: .trailing)
         }
-        .font(AppTheme.monoFont(size: 11))
+        .font(RelayTheme.monoFont(11))
         .frame(height: 16)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Core \(index), \(value.map(RelayMachineStats.percentText) ?? "no reading")")
@@ -393,9 +394,10 @@ struct RelayMachineMonitorView: View {
         return RelayMonitorBox(
             number: 2,
             title: "Memory",
+            systemImage: "memorychip",
             trailing: stats.memory.totalBytes.map { RelayMachineStats.shortBytesText($0) },
             spacing: 7,
-            horizontalPadding: 10
+            horizontalPadding: 12
         ) {
             meterLabel("used", "\(RelayMachineStats.shortBytesText(stats.memory.usedBytes)) \(used.map(RelayMachineStats.percentText) ?? "—")")
             RelayMeter(percent: used, segments: 14)
@@ -404,7 +406,7 @@ struct RelayMachineMonitorView: View {
                 "\(RelayMachineStats.shortBytesText(stats.memory.availableBytes)) \(used.map { RelayMachineStats.percentText(100 - $0) } ?? "—")"
             )
             .padding(.top, 3)
-            RelayMeter(percent: used.map { 100 - $0 }, segments: 14, flat: AppTheme.textSecondary)
+            RelayMeter(percent: used.map { 100 - $0 }, segments: 14, flat: theme.foregroundMuted)
         }
     }
 
@@ -412,9 +414,10 @@ struct RelayMachineMonitorView: View {
         RelayMonitorBox(
             number: 3,
             title: "Disk",
+            systemImage: "internaldrive",
             trailing: stats.disk.path,
             spacing: 7,
-            horizontalPadding: 10
+            horizontalPadding: 12
         ) {
             meterLabel(
                 "used",
@@ -434,10 +437,13 @@ struct RelayMachineMonitorView: View {
 
     private func meterLabel(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).foregroundStyle(AppTheme.textSecondary)
+            Text(label)
+                .foregroundStyle(theme.foregroundMuted)
+                .lineLimit(1)
             Spacer(minLength: 4)
             Text(value)
-                .foregroundStyle(AppTheme.textPrimary)
+                .foregroundStyle(theme.foreground)
+                .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -446,18 +452,23 @@ struct RelayMachineMonitorView: View {
     private func networkBox(_ stats: RelayMachineStats) -> some View {
         let inbound = series(stats, \.netRxBytesPerSec, current: stats.network?.rxBytesPerSec)
         let outbound = series(stats, \.netTxBytesPerSec, current: stats.network?.txBytesPerSec)
-        return RelayMonitorBox(number: 4, title: "Network") {
+        return RelayMonitorBox(number: 4, title: "Network", systemImage: "network") {
             HStack(alignment: .center, spacing: 12) {
                 VStack(spacing: 0) {
-                    RelayDotGraph(values: inbound, maximum: peak(inbound), rows: 2, fill: .height(RelayHeat.inbound))
-                    Rectangle().fill(AppTheme.hairline).frame(height: 1)
-                    RelayDotGraph(values: outbound, maximum: peak(outbound), rows: 2, inverted: true, fill: .height(RelayHeat.outbound))
+                    RelayDotGraph(values: inbound, maximum: peak(inbound), rows: 2, fill: .height(RelayHeat.inbound(isDark: theme.isDark)))
+                    Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
+                    RelayDotGraph(values: outbound, maximum: peak(outbound), rows: 2, inverted: true, fill: .height(RelayHeat.outbound(isDark: theme.isDark)))
                 }
                 VStack(alignment: .trailing, spacing: 14) {
                     Text("▼ \(RelayMachineStats.rateText(stats.network?.rxBytesPerSec))")
+                        .contentTransition(.numericText())
                     Text("▲ \(RelayMachineStats.rateText(stats.network?.txBytesPerSec))")
+                        .contentTransition(.numericText())
                 }
-                .frame(width: 104, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(theme.foreground)
+                .frame(width: 108, alignment: .trailing)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Download \(RelayMachineStats.rateText(stats.network?.rxBytesPerSec)), upload \(RelayMachineStats.rateText(stats.network?.txBytesPerSec))")
             }
@@ -465,7 +476,7 @@ struct RelayMachineMonitorView: View {
     }
 
     private func processBox(_ processes: [RelayMachineStats.Process]) -> some View {
-        RelayMonitorBox(number: 5, title: "Processes", trailing: "by CPU", spacing: 0) {
+        RelayMonitorBox(number: 5, title: "Processes", systemImage: "list.bullet.rectangle", trailing: "by CPU", spacing: 0) {
             processRow(pid: "pid", name: "program", graph: nil, cpu: "cpu%", memory: "mem", header: true)
             ForEach(processes) { process in
                 let history = (process.history ?? []).compactMap { $0 }
@@ -477,7 +488,7 @@ struct RelayMachineMonitorView: View {
                         values: history,
                         maximum: max((history.max() ?? 0) * 1.2, 5),
                         rows: 1,
-                        fill: .solid(RelayHeat.load.color(at: min(1, cpu / 40 + 0.1)))
+                        fill: .solid(RelayHeat.load(isDark: theme.isDark).color(at: min(1, cpu / 40 + 0.1)))
                     ),
                     cpu: String(format: "%.1f", cpu),
                     memory: RelayMachineStats.shortBytesText(process.memBytes),
@@ -499,10 +510,12 @@ struct RelayMachineMonitorView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Text(pid)
-                .foregroundStyle(AppTheme.textSecondary)
+                .foregroundStyle(theme.foregroundMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(width: 42, alignment: .leading)
             Text(name)
-                .foregroundStyle(header ? AppTheme.textSecondary : AppTheme.textPrimary)
+                .foregroundStyle(header ? theme.foregroundMuted : theme.foreground)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -511,17 +524,21 @@ struct RelayMachineMonitorView: View {
             }
             .frame(width: 52, height: 14)
             Text(cpu)
-                .foregroundStyle(header ? AppTheme.textSecondary : AppTheme.textPrimary)
+                .foregroundStyle(header ? theme.foregroundMuted : theme.foreground)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(width: 40, alignment: .trailing)
             Text(memory)
-                .foregroundStyle(AppTheme.textSecondary)
+                .foregroundStyle(theme.foregroundMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(width: 44, alignment: .trailing)
         }
-        .font(AppTheme.monoFont(size: 12))
+        .font(RelayTheme.monoFont(12))
         .frame(height: header ? 22 : 26)
         .overlay(alignment: .top) {
             if !header {
-                Rectangle().fill(AppTheme.textPrimary.opacity(0.07)).frame(height: 1)
+                Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
             }
         }
     }
@@ -586,31 +603,37 @@ struct RelayMachineMonitorView: View {
                 statusHeader(status: status, warn: warn, info: info)
 
                 if let message {
-                    HStack(alignment: .firstTextBaseline, spacing: RelaySpace.sm) {
-                        if isWorking {
-                            ProgressView()
-                                .controlSize(.small)
-                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                    RelaySettingsCard {
+                        HStack(alignment: .center, spacing: 12) {
+                            if isWorking {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(theme.accent)
+                            } else {
+                                Image(systemName: warn ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(warn ? theme.statusWarning : theme.foregroundMuted)
+                            }
+                            Text(message)
+                                .font(RelayTheme.uiFont(14.5))
+                                .foregroundStyle(theme.foregroundMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        Text(message)
-                            .font(RelayTheme.subheadlineFont)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .padding(16)
                     }
-                    .padding(.horizontal, RelaySpace.xs)
                 }
 
                 if showsRetry {
-                    RelayButton("Try again", variant: .secondary, size: .sm, systemImage: "arrow.clockwise") {
+                    RelayButton("Try again", variant: .secondary, size: .regular, systemImage: "arrow.clockwise", isFullWidth: true) {
                         Task { await model.refresh(client: client) }
                     }
-                    .padding(.horizontal, RelaySpace.xs)
                 }
 
                 if let notice = powerModel.notice {
                     Text(notice)
                         .font(RelayTheme.subheadlineFont)
-                        .foregroundStyle(AppTheme.statusError)
+                        .foregroundStyle(theme.statusDanger)
                         .padding(.horizontal, RelaySpace.xs)
                 }
             }
@@ -630,65 +653,86 @@ struct RelayMachineMonitorView: View {
         updated: String? = nil,
         info: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: RelaySpace.md) {
-                RelayProjectIcon(name: name ?? machineName, systemImage: "desktopcomputer", size: 40)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: RelaySpace.xs) {
-                        Text(name ?? machineName)
-                            .font(RelayTheme.uiFont(18, weight: .semibold))
-                            .foregroundStyle(AppTheme.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        RelayInfoButton(title: "Usage", message: info)
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(theme.accent.opacity(0.14))
+                            .frame(width: 40, height: 40)
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(theme.accent.opacity(0.28), lineWidth: 0.65)
+                            }
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(theme.accent)
                     }
-                    HStack(spacing: 5) {
-                        Text(status)
-                            .foregroundStyle(warn ? AppTheme.statusWarn : AppTheme.textSecondary)
-                        if let uptime {
-                            Text("· up \(uptime)")
-                                .foregroundStyle(AppTheme.textSecondary)
-                        }
-                        if let updated {
-                            Text("· \(updated)")
-                                .foregroundStyle(AppTheme.textTertiary)
-                                .monospacedDigit()
-                        }
-                    }
-                    .font(RelayTheme.footnoteFont)
-                    .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(RelaySpace.lg)
 
-            if canControlPower {
-                Rectangle().fill(AppTheme.hairline).frame(height: 1)
-                powerSwitch(showsLabel: true)
-                    .padding(.horizontal, RelaySpace.lg)
-                    .padding(.vertical, RelaySpace.md)
-                if let instanceType = powerModel.instanceType {
-                    instanceRow(instanceType)
-                        .padding(.horizontal, RelaySpace.lg)
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(name ?? machineName)
+                                .font(RelayTheme.uiFont(17, weight: .semibold))
+                                .foregroundStyle(theme.foreground)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            RelayInfoButton(title: "Usage", message: info)
+                        }
+                        HStack(spacing: 5) {
+                            Text(status)
+                                .foregroundStyle(warn ? theme.statusWarning : theme.foregroundMuted)
+                            if let uptime {
+                                Text("· up \(uptime)")
+                                    .foregroundStyle(theme.foregroundMuted)
+                            }
+                            if let updated {
+                                Text("· \(updated)")
+                                    .foregroundStyle(theme.foregroundExtraMuted)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .font(RelayTheme.footnoteFont)
+                        .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(16)
+
+                if canControlPower {
+                    RelaySettingsDivider()
+                    powerSwitch(showsLabel: true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    if let instanceType = powerModel.instanceType {
+                        instanceRow(instanceType)
+                            .padding(.horizontal, 16)
+                    }
                 }
             }
-        }
-        .background(AppTheme.bgCanvas, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
-                .strokeBorder(AppTheme.hairline, lineWidth: 1)
         }
     }
 
     private func attention(_ stats: RelayMachineStats) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            RelayCapsLabel(text: "Needs attention", color: AppTheme.statusWarn, size: 10)
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.statusWarning)
+                RelayCapsLabel(text: "Needs attention", color: theme.statusWarning, size: 11)
+            }
             ForEach(stats.firingAlerts) { alert in
                 Text(alert.firingCopy)
-                    .font(AppTheme.uiFont(size: 16))
-                    .foregroundStyle(AppTheme.statusWarn)
+                    .font(RelayTheme.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(theme.statusWarningTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(theme.statusWarning.opacity(0.28), lineWidth: 0.75)
         }
         .accessibilityElement(children: .combine)
     }
@@ -744,37 +788,42 @@ struct RelayMachineMonitorView: View {
 struct RelayMonitorBox<Content: View>: View {
     let number: Int
     let title: String
+    var systemImage: String? = nil
     var trailing: String? = nil
     var spacing: CGFloat = 10
-    var horizontalPadding: CGFloat = 12
+    var horizontalPadding: CGFloat = 14
     @ViewBuilder let content: Content
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
-        VStack(alignment: .leading, spacing: RelaySpace.md) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(RelayTheme.sectionFont)
-                    .foregroundStyle(AppTheme.textSecondary)
-                Spacer(minLength: 12)
-                if let trailing {
-                    Text(trailing)
-                        .font(RelayTheme.footnoteFont)
-                        .foregroundStyle(AppTheme.textTertiary)
-                        .monospacedDigit()
-                        .lineLimit(1)
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: RelaySpace.md) {
+                HStack(alignment: .center, spacing: 8) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                    }
+                    Text(title)
+                        .font(RelayTheme.sectionFont)
+                        .foregroundStyle(theme.foregroundMuted)
+                    Spacer(minLength: 10)
+                    if let trailing {
+                        Text(trailing)
+                            .font(RelayTheme.footnoteFont)
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
                 }
+                VStack(alignment: .leading, spacing: spacing) { content }
+                    .font(RelayTheme.subheadlineFont)
+                    .monospacedDigit()
             }
-            VStack(alignment: .leading, spacing: spacing) { content }
-                .font(RelayTheme.subheadlineFont)
-                .monospacedDigit()
-        }
-        .padding(.vertical, RelaySpace.lg)
-        .padding(.horizontal, max(horizontalPadding, RelaySpace.md))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(AppTheme.bgCanvas, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
-                .strokeBorder(AppTheme.hairline, lineWidth: 1)
+            .padding(.vertical, RelaySpace.lg)
+            .padding(.horizontal, max(horizontalPadding, RelaySpace.md))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
@@ -841,7 +890,11 @@ struct RelayMeter: View {
     var segments = 24
     var flat: Color? = nil
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
+        let ramp = RelayHeat.load(isDark: theme.isDark)
+        let unfilled = theme.foreground.opacity(theme.isDark ? 0.09 : 0.12)
         Canvas { context, size in
             let gap: CGFloat = 2
             let count = max(segments, 1)
@@ -852,8 +905,8 @@ struct RelayMeter: View {
             for index in 0..<count {
                 let rect = CGRect(x: CGFloat(index) * (width + gap), y: 0, width: width, height: size.height)
                 let color = index < filled
-                    ? (flat ?? RelayHeat.load.color(at: Double(index) / Double(max(count - 1, 1))))
-                    : AppTheme.textPrimary.opacity(0.09)
+                    ? (flat ?? ramp.color(at: Double(index) / Double(max(count - 1, 1))))
+                    : unfilled
                 context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
             }
         }
@@ -862,15 +915,15 @@ struct RelayMeter: View {
     }
 }
 
-/// Editorial Ember's answer to btop's green→red: cream at rest, gold, then
-/// ember, then red only when a resource is genuinely saturated.
+/// Editorial Ember's answer to btop's green→red: muted neutral at rest, ochre,
+/// then terracotta, then crimson only when a resource is genuinely saturated.
 enum RelayHeat {
     struct Ramp {
         let stops: [(position: Double, rgb: UInt32)]
 
         func color(at t: Double) -> Color {
             let t = max(0, min(1, t.isFinite ? t : 0))
-            guard var lower = stops.first else { return AppTheme.textPrimary }
+            guard var lower = stops.first else { return .primary }
             for upper in stops.dropFirst() {
                 if t <= upper.position {
                     let span = upper.position - lower.position
@@ -895,4 +948,12 @@ enum RelayHeat {
     static let load = Ramp(stops: [(0, 0x9C968B), (0.4, 0xE0B25C), (0.7, 0xD4804A), (1, 0xD9574B)])
     static let inbound = Ramp(stops: [(0, 0x8A6A4E), (1, 0xE8965C)])
     static let outbound = Ramp(stops: [(0, 0x7D776E), (1, 0xEDE8DF)])
+
+    static let loadLight = Ramp(stops: [(0, 0x7A746A), (0.4, 0xB8821E), (0.7, 0xC45D35), (1, 0xB83A30)])
+    static let inboundLight = Ramp(stops: [(0, 0x7B5A3C), (1, 0xC86443)])
+    static let outboundLight = Ramp(stops: [(0, 0x8C857A), (1, 0x2E2C28)])
+
+    static func load(isDark: Bool) -> Ramp { isDark ? load : loadLight }
+    static func inbound(isDark: Bool) -> Ramp { isDark ? inbound : inboundLight }
+    static func outbound(isDark: Bool) -> Ramp { isDark ? outbound : outboundLight }
 }

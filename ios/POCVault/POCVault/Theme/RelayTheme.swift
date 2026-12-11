@@ -45,9 +45,9 @@ enum RelayThemeID: String, CaseIterable, Identifiable, Codable, Hashable {
         }
     }
 
-    /// Order the picker shows: the default first, then light, then the rest.
+    /// Order the picker shows: warm Claude Terracotta first, then Ember and Light, then the rest.
     static var pickerOrder: [RelayThemeID] {
-        [.paseoDark, .light, .pureBlack, .zinc, .midnight, .ghostty, .claude, .ember]
+        [.claude, .ember, .light, .paseoDark, .pureBlack, .zinc, .midnight, .ghostty]
     }
 
     /// The accent that identifies the theme in the picker swatch.
@@ -59,7 +59,7 @@ enum RelayThemeID: String, CaseIterable, Identifiable, Codable, Hashable {
         case .claude: return 0xD97757
         case .ghostty: return 0x3570E0
         case .pureBlack: return 0xF2F0EA
-        case .light: return 0x1A1A1E
+        case .light: return 0xC86443
         case .ember: return 0xD4804A
         }
     }
@@ -70,10 +70,10 @@ enum RelayThemeID: String, CaseIterable, Identifiable, Codable, Hashable {
         case .paseoDark: return 0x131315
         case .zinc: return 0x18181B
         case .midnight: return 0x161820
-        case .claude: return 0x1F1F1E
+        case .claude: return 0x1A1917
         case .ghostty: return 0x282C34
         case .pureBlack: return 0x000000
-        case .light: return 0xFFFFFF
+        case .light: return 0xFAF9F5
         case .ember: return 0x1C1B19
         }
     }
@@ -288,27 +288,27 @@ struct RelayThemePalette: Equatable {
         terminalBrightBlack: 0x3C3E4C
     )
 
-    /// Claude — warm neutral dark with terracotta accent.
+    /// Terracotta — Relay's deep matte warm-charcoal editorial default with restrained terracotta accent.
     static let claude = makeDark(
         id: .claude,
-        surfaceSidebar: 0x1A1918,
-        surface0: 0x1F1F1E,
-        surface1: 0x262523,
-        surface2: 0x2F2D2B,
-        surface3: 0x4A4745,
-        surface4: 0x605D5B,
-        surfaceSidebarHover: 0x232222,
-        surfaceSidebarSelected: 0x2C2B2B,
-        foreground: 0xFAFAFA,
-        foregroundMuted: 0xADA9A5,
-        foregroundExtraMuted: 0x78746F,
-        border: 0x2C2A27,
-        borderAccent: 0x36332F,
+        surfaceSidebar: 0x131210,
+        surface0: 0x1A1917,
+        surface1: 0x22201D,
+        surface2: 0x2C2925,
+        surface3: 0x38342F,
+        surface4: 0x4C4842,
+        surfaceSidebarHover: 0x1D1C19,
+        surfaceSidebarSelected: 0x272521,
+        foreground: 0xF3EFE7,
+        foregroundMuted: 0x9C968B,
+        foregroundExtraMuted: 0x746E65,
+        border: 0x292723,
+        borderAccent: 0x3C3832,
         accent: 0xD97757,
-        accentBright: 0xE89A7F,
-        accentForeground: 0xFFFFFF,
-        destructive: 0xCF513E,
-        terminalBrightBlack: 0x4A4745
+        accentBright: 0xE88D6D,
+        accentForeground: 0xFFFDF9,
+        destructive: 0xD4685E,
+        terminalBrightBlack: 0x56514B
     )
 
     /// Ghostty — slate-blue dark matching Ghostty's default canvas.
@@ -357,45 +357,45 @@ struct RelayThemePalette: Equatable {
         terminalBrightBlack: 0x8A8A8A
     )
 
-    /// Light — crisp daylight palette with an ink accent.
+    /// Light — warm editorial paper palette with terracotta accent.
     static let light = RelayThemePalette(
         id: .light,
         isDark: false,
-        surfaceSidebar: Color(relayHex: 0xF4F4F5),
-        surface0: Color(relayHex: 0xFFFFFF),
-        surface1: Color(relayHex: 0xFAFAFA),
-        surface2: Color(relayHex: 0xF4F4F5),
-        surface3: Color(relayHex: 0xE4E4E7),
-        surface4: Color(relayHex: 0xD4D4D8),
-        surfaceSidebarHover: Color(relayHex: 0xEAEAEC),
-        surfaceSidebarSelected: Color(relayHex: 0xE4E4E7),
-        interactionHighlight: Color.black.opacity(0.06),
-        foreground: Color(relayHex: 0x1A1A1E),
-        foregroundMuted: Color(relayHex: 0x71717A),
-        foregroundExtraMuted: Color(relayHex: 0xA1A1AA),
-        border: Color(relayHex: 0xE4E4E7),
-        borderAccent: Color(relayHex: 0xD4D4D8),
-        accent: Color(relayHex: 0x1A1A1E),
-        accentBright: Color(relayHex: 0x1A1A1E),
-        accentForeground: Color(relayHex: 0xFFFFFF),
-        destructive: Color(relayHex: 0xB04138),
+        surfaceSidebar: Color(relayHex: 0xF2EFE9),
+        surface0: Color(relayHex: 0xFAF9F5),
+        surface1: Color(relayHex: 0xFFFFFF),
+        surface2: Color(relayHex: 0xF0EDE6),
+        surface3: Color(relayHex: 0xE5E0D6),
+        surface4: Color(relayHex: 0xD4CEC3),
+        surfaceSidebarHover: Color(relayHex: 0xE9E4DB),
+        surfaceSidebarSelected: Color(relayHex: 0xE3DDD2),
+        interactionHighlight: Color.black.opacity(0.05),
+        foreground: Color(relayHex: 0x1E1D1B),
+        foregroundMuted: Color(relayHex: 0x6F6A62),
+        foregroundExtraMuted: Color(relayHex: 0x9E978D),
+        border: Color(relayHex: 0xE5E0D6),
+        borderAccent: Color(relayHex: 0xD4CEC3),
+        accent: Color(relayHex: 0xC86443),
+        accentBright: Color(relayHex: 0xB35131),
+        accentForeground: Color(relayHex: 0xFFFBF7),
+        destructive: Color(relayHex: 0xB84438),
         destructiveForeground: Color(relayHex: 0xFFFFFF),
         statusSuccess: Color(relayHex: 0x3E704A),
-        statusDanger: Color(relayHex: 0x9D433B),
-        statusWarning: Color(relayHex: 0x7B5D39),
+        statusDanger: Color(relayHex: 0xA83E35),
+        statusWarning: Color(relayHex: 0x8A632C),
         statusMerged: Color(relayHex: 0x7347AF),
         statusSuccessTint: Color(relayHex: 0x3E704A, alpha: 0.12),
-        statusDangerTint: Color(relayHex: 0x9D433B, alpha: 0.12),
-        statusWarningTint: Color(relayHex: 0x7B5D39, alpha: 0.12),
+        statusDangerTint: Color(relayHex: 0xA83E35, alpha: 0.12),
+        statusWarningTint: Color(relayHex: 0x8A632C, alpha: 0.12),
         statusDotSuccess: Color(relayHex: 0x299F51),
-        statusDotDanger: Color(relayHex: 0xF12E2F),
+        statusDotDanger: Color(relayHex: 0xE0463E),
         statusDotWarning: Color(relayHex: 0xB37824),
-        statusDotRunning: Color(relayHex: 0x268AE0),
+        statusDotRunning: Color(relayHex: 0xC86443),
         diffAddition: Color(relayHex: 0x15803D),
         diffDeletion: Color(relayHex: 0xB91C1C),
         diffAdditionBg: Color(relayHex: 0x2EA043, alpha: 0.12),
         diffDeletionBg: Color(relayHex: 0xF85149, alpha: 0.10),
-        diffHunkBg: Color(relayHex: 0x268AE0, alpha: 0.08),
+        diffHunkBg: Color(relayHex: 0xC86443, alpha: 0.08),
         syntaxKeyword: Color(relayHex: 0xCF222E),
         syntaxString: Color(relayHex: 0x0A3069),
         syntaxComment: Color(relayHex: 0x6E7781),
@@ -404,16 +404,16 @@ struct RelayThemePalette: Equatable {
         syntaxFunction: Color(relayHex: 0x8250DF),
         syntaxProperty: Color(relayHex: 0x0550AE),
         syntaxOperator: Color(relayHex: 0x0550AE),
-        terminalBg: Color(relayHex: 0xFFFFFF),
-        terminalFg: Color(relayHex: 0x1A1A1E),
-        terminalCursor: Color(relayHex: 0x1A1A1E),
+        terminalBg: Color(relayHex: 0xFAF9F5),
+        terminalFg: Color(relayHex: 0x1E1D1B),
+        terminalCursor: Color(relayHex: 0xC86443),
         terminalRed: Color(relayHex: 0xDC2626),
         terminalGreen: Color(relayHex: 0x16A34A),
         terminalYellow: Color(relayHex: 0xCA8A04),
         terminalBlue: Color(relayHex: 0x2563EB),
         terminalMagenta: Color(relayHex: 0x9333EA),
         terminalCyan: Color(relayHex: 0x0891B2),
-        terminalBrightBlack: Color(relayHex: 0x3F3F46)
+        terminalBrightBlack: Color(relayHex: 0x4A4640)
     )
 
     /// Ember — Relay's classic warm ink-and-ember palette.
@@ -606,7 +606,7 @@ final class RelayThemeStore: ObservableObject {
            let restored = RelayThemeID(rawValue: rawTheme) {
             self.selectedTheme = restored
         } else {
-            self.selectedTheme = .paseoDark
+            self.selectedTheme = .claude
         }
 
         if defaults.object(forKey: Keys.interfaceFontSize) != nil {
@@ -689,7 +689,7 @@ private final class RelayThemeTypographyState: @unchecked Sendable {
 /// instead of a fixed colour set of their own — one theme, every screen.
 enum RelayThemeRuntime {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var current: RelayThemePalette = .paseoDark
+    nonisolated(unsafe) private static var current: RelayThemePalette = .claude
 
     static var palette: RelayThemePalette {
         lock.lock()
@@ -736,10 +736,24 @@ enum RelayHitTarget {
     static let compact: CGFloat = 36
 }
 
+/// Consistent icon optical scale so glyphs stay confident and legible on phone screens.
+enum RelayIconSize {
+    /// Small disclosure chevrons and inline carets.
+    static let micro: CGFloat = 13
+    /// Inline status glyphs, metadata marks, and row chevrons.
+    static let sm: CGFloat = 16.5
+    /// List row leading icons, composer chips, and action buttons.
+    static let md: CGFloat = 20
+    /// Navigation bar, header, and footer primary icons.
+    static let nav: CGFloat = 21.5
+    /// Prominent controls and empty-state icons.
+    static let lg: CGFloat = 26
+}
+
 // MARK: - SwiftUI Environment & Typography Helpers
 
 private struct RelayThemeEnvironmentKey: EnvironmentKey {
-    static let defaultValue: RelayThemePalette = .paseoDark
+    static let defaultValue: RelayThemePalette = .claude
 }
 
 extension EnvironmentValues {
@@ -764,6 +778,16 @@ extension View {
 }
 
 enum RelayTheme {
+    /// Active UI scale multiplier so UIKit editors stay matched to SwiftUI text.
+    static var currentInterfaceScale: CGFloat {
+        RelayThemeTypographyState.shared.interfaceScale
+    }
+
+    /// Active code typography scale multiplier for caches keying on code font size.
+    static var currentCodeScale: CGFloat {
+        RelayThemeTypographyState.shared.codeScale
+    }
+
     /// Interface typography (SF Pro), proportionally scaled by the user's Interface Size setting.
     static func uiFont(_ size: CGFloat = 15, weight: Font.Weight = .regular) -> Font {
         let scaled = (size * RelayThemeTypographyState.shared.interfaceScale * 2).rounded() / 2
@@ -771,15 +795,39 @@ enum RelayTheme {
     }
 
     /// Primary readable content typography (message bodies, composer input, Markdown prose).
-    static func contentFont(_ size: CGFloat = 16, weight: Font.Weight = .regular) -> Font {
+    static func contentFont(_ size: CGFloat = 16.5, weight: Font.Weight = .regular) -> Font {
         let scaled = (size * RelayThemeTypographyState.shared.interfaceScale * 2).rounded() / 2
         return Font(UIFontMetrics.default.scaledFont(for: UIFont.systemFont(ofSize: scaled))).weight(weight)
     }
 
+    /// Editorial New York serif for welcoming headlines, empty states, and top-level Markdown display titles.
+    static func editorialSerif(_ size: CGFloat = 28, weight: Font.Weight = .medium) -> Font {
+        let scaled = (size * RelayThemeTypographyState.shared.interfaceScale * 2).rounded() / 2
+        let base = UIFont.systemFont(ofSize: scaled, weight: uiFontWeight(weight))
+        let descriptor = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
+        let serif = UIFont(descriptor: descriptor, size: scaled)
+        return Font(UIFontMetrics(forTextStyle: .title2).scaledFont(for: serif))
+    }
+
     /// Monospace typography (code, diffs, terminal, tabular counters), scaled by the user's Code Size setting.
-    static func monoFont(_ size: CGFloat = 12, weight: Font.Weight = .regular) -> Font {
+    static func monoFont(_ size: CGFloat = 12.5, weight: Font.Weight = .regular) -> Font {
         let scaled = (size * RelayThemeTypographyState.shared.codeScale * 2).rounded() / 2
         return Font(UIFontMetrics.default.scaledFont(for: UIFont.monospacedSystemFont(ofSize: scaled, weight: .regular))).weight(weight)
+    }
+
+    private static func uiFontWeight(_ weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
     }
 
     // MARK: Semantic type scale
@@ -788,23 +836,23 @@ enum RelayTheme {
     // ad-hoc size, which is what keeps hierarchy legible across the app.
 
     /// Empty-state and onboarding headlines.
-    static var displayFont: Font { uiFont(26, weight: .semibold) }
+    static var displayFont: Font { editorialSerif(28, weight: .medium) }
     /// Sheet and screen titles.
-    static var titleFont: Font { uiFont(18, weight: .semibold) }
+    static var titleFont: Font { uiFont(19, weight: .semibold) }
     /// Row titles that lead a group, card titles.
-    static var headlineFont: Font { uiFont(16, weight: .semibold) }
+    static var headlineFont: Font { uiFont(16.5, weight: .semibold) }
     /// Primary row text and controls.
     static var bodyFont: Font { uiFont(16) }
     /// Secondary row text, buttons in dense bars.
     static var calloutFont: Font { uiFont(15) }
     /// Supporting text under a title.
-    static var subheadlineFont: Font { uiFont(14) }
+    static var subheadlineFont: Font { uiFont(14.5) }
     /// Metadata lines (time, counts, paths).
     static var footnoteFont: Font { uiFont(13) }
     /// Section labels above grouped content.
-    static var sectionFont: Font { uiFont(13, weight: .semibold) }
+    static var sectionFont: Font { uiFont(13.5, weight: .semibold) }
     /// The smallest legible text: badges and counters.
-    static var captionFont: Font { uiFont(12, weight: .medium) }
+    static var captionFont: Font { uiFont(12.5, weight: .medium) }
 }
 
 // MARK: - Deterministic Identity Colors (Paseo identity-colors.ts)

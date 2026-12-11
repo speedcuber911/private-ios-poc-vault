@@ -9,49 +9,51 @@ struct RelayHandoffCardView: View {
     let isContinuing: Bool
     let onContinue: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                header
 
-            Text(card.title)
-                .font(AppTheme.uiFont(size: 18, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(sourceSummary)
-                .font(AppTheme.uiFont(size: 12))
-                .foregroundStyle(AppTheme.textTertiary)
-                .lineLimit(2)
-
-            if let diffstat = manifest?.diffstat {
-                Text(diffstat)
-                    .font(AppTheme.monoFont(size: 11))
-                    .foregroundStyle(AppTheme.textSecondary)
-            }
-
-            if let excerpt = manifest?.excerpt {
-                Text(excerpt)
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .lineLimit(3)
+                Text(card.title)
+                    .font(RelayTheme.editorialSerif(20, weight: .medium))
+                    .foregroundStyle(theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            }
 
-            failureNotice
+                Text(sourceSummary)
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.foregroundExtraMuted)
+                    .lineLimit(2)
 
-            if card.isActionable {
-                Button(action: onContinue) {
-                    Text(continueTitle)
+                if let diffstat = manifest?.diffstat {
+                    Text(diffstat)
+                        .font(RelayTheme.monoFont(11.5))
+                        .foregroundStyle(theme.foregroundMuted)
                 }
-                .buttonStyle(RelayPrimaryButtonStyle(isEnabled: !isContinuing))
-                .disabled(isContinuing)
-                .padding(.top, 4)
-                .accessibilityIdentifier("relay-handoff-continue")
+
+                if let excerpt = manifest?.excerpt {
+                    Text(excerpt)
+                        .font(RelayTheme.uiFont(13.5, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+
+                failureNotice
+
+                if card.isActionable {
+                    RelayButton(continueTitle, variant: .primary, size: .regular, isFullWidth: true, isLoading: isContinuing) {
+                        onContinue()
+                    }
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("relay-handoff-continue")
+                }
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(sessionProvider.relayPresentation.title) handoff, \(card.statusLabel)")
     }
@@ -61,7 +63,7 @@ struct RelayHandoffCardView: View {
             RelayProviderBadge(provider: sessionProvider, style: .capsule, size: 9)
             Spacer(minLength: 6)
             Text(card.statusLabel)
-                .font(AppTheme.uiFont(size: 11, weight: .semibold))
+                .font(RelayTheme.uiFont(11, weight: .semibold))
                 .foregroundStyle(statusColor)
         }
     }
@@ -72,19 +74,19 @@ struct RelayHandoffCardView: View {
         if let summary = card.failureSummary {
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary)
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.statusError)
+                    .font(RelayTheme.uiFont(13))
+                    .foregroundStyle(theme.statusDanger)
                     .fixedSize(horizontal: false, vertical: true)
                 if let advice = card.failureAdvice {
                     Text(advice)
-                        .font(AppTheme.uiFont(size: 12))
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(RelayTheme.uiFont(12))
+                        .foregroundStyle(theme.foregroundMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let reason = card.error {
                     Text(reason)
                         .font(AppTheme.monoFont(size: 10))
-                        .foregroundStyle(AppTheme.textFaint)
+                        .foregroundStyle(theme.foregroundExtraMuted)
                 }
             }
             .padding(.top, 2)
@@ -126,9 +128,9 @@ struct RelayHandoffCardView: View {
     private var statusColor: Color {
         switch card.state {
         case .failed:
-            return AppTheme.statusError
+            return theme.statusDanger
         case .importing:
-            return AppTheme.statusWarn
+            return theme.statusWarning
         // The palette has no success color on purpose: a finished state is cream.
         case .ready, .unknown:
             return AppTheme.textSecondary
@@ -143,30 +145,38 @@ struct RelayMacSessionRow: View {
     let session: RelayMacSession
     let onStartFresh: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         Button(action: onStartFresh) {
             HStack(spacing: 12) {
-                RelayProviderMark(provider: provider, size: 17)
+                RelayProviderMark(provider: provider, size: 16)
                     .frame(width: 34, height: 34)
-                    .background(RelayThemeRuntime.palette.surface2, in: RoundedRectangle(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 4) {
+                    .background(theme.surface2, in: Circle())
+                    .overlay {
+                        Circle()
+                            .strokeBorder(theme.border.opacity(0.75), lineWidth: 0.65)
+                    }
+                VStack(alignment: .leading, spacing: 3) {
                     Text(session.displayTitle)
-                        .font(AppTheme.uiFont(size: 14))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(RelayTheme.uiFont(14.5, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                         .lineLimit(1)
                     HStack(spacing: 8) {
                         RelayProviderBadge(provider: provider, style: .plain, size: 8)
                         Text(metadata)
-                            .font(AppTheme.monoFont(size: 10))
-                            .foregroundStyle(AppTheme.textFaint)
+                            .font(RelayTheme.monoFont(11))
+                            .foregroundStyle(theme.foregroundExtraMuted)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 6)
                 Text("Start \(provider.relayPresentation.title)")
-                    .font(AppTheme.uiFont(size: 12, weight: .medium))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.uiFont(12.5, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .contentShape(Rectangle())
         }

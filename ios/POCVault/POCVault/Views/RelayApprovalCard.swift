@@ -28,7 +28,7 @@ struct RelayApprovalCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: RelaySpace.sm) {
                 Image(systemName: approval.isQuestion ? "questionmark.bubble" : "hand.raised")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(theme.statusWarning)
                 Text(approval.isQuestion ? "Needs your answer" : "Needs approval")
                     .font(RelayTheme.sectionFont)
@@ -39,9 +39,9 @@ struct RelayApprovalCard: View {
                         HStack(spacing: 4) {
                             Text("Open")
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                         }
-                        .font(RelayTheme.uiFont(14, weight: .medium))
+                        .font(RelayTheme.uiFont(14.5, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                         .frame(minHeight: RelayHitTarget.minimum)
                         .contentShape(Rectangle())
@@ -52,9 +52,9 @@ struct RelayApprovalCard: View {
                 }
             }
             Text(approval.title)
-                .font(RelayTheme.uiFont(17, weight: .semibold))
+                .font(RelayTheme.uiFont(18, weight: .semibold))
                 .foregroundStyle(theme.foreground)
-                .lineSpacing(2)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, RelaySpace.sm)
             if let questions = approval.questions, !questions.isEmpty {
@@ -72,12 +72,13 @@ struct RelayApprovalCard: View {
                 .padding(.top, RelaySpace.lg)
             }
         }
-        .padding(RelaySpace.lg)
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.lg, style: .continuous))
+        .padding(RelaySpace.lg + 2)
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.lg + 2, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: RelayRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: RelayRadius.lg + 2, style: .continuous)
                 .strokeBorder(theme.statusWarning.opacity(0.35), lineWidth: 1)
         }
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.22 : 0.06), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             "\(approval.provider.relayPresentation.title) \(approval.isQuestion ? "question" : "approval request")"
@@ -99,11 +100,11 @@ struct RelayApprovalCard: View {
                 .padding(.horizontal, RelaySpace.md)
                 .background(
                     theme.surface0,
-                    in: RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
+                        .strokeBorder(theme.border.opacity(0.75), lineWidth: 0.6)
                 }
                 .padding(.top, RelaySpace.md)
         }
@@ -128,6 +129,7 @@ private struct RelayQuestionForm: View {
     let questions: [CodexApprovalQuestion]
     let onDecision: (CodexApprovalDecision, _ answers: [String: String]?) -> Void
 
+    @Environment(\.relayTheme) private var theme
     @State private var picked: [String: Set<String>] = [:]
     @State private var written: [String: String] = [:]
     @State private var writing: CodexApprovalQuestion?
@@ -176,18 +178,18 @@ private struct RelayQuestionForm: View {
     private func questionBlock(_ question: CodexApprovalQuestion) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let header = question.header?.trimmedNonEmpty {
-                RelayCapsLabel(text: header, color: AppTheme.textTertiary, size: 10)
+                RelayCapsLabel(text: header, color: theme.foregroundExtraMuted, size: 10)
                     .padding(.bottom, 4)
             }
             Text(question.question)
-                .font(AppTheme.uiFont(size: 16, weight: .medium))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.uiFont(16, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if question.allowsMultiple {
                 Text("Choose any")
                     .font(RelayTranscriptStyle.small)
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .foregroundStyle(theme.foregroundMuted)
                     .padding(.top, 2)
             }
             VStack(spacing: 8) {
@@ -210,13 +212,13 @@ private struct RelayQuestionForm: View {
             RelayQuestionRow(selected: selected) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(option.label)
-                        .font(AppTheme.uiFont(size: 16, weight: .medium))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(RelayTheme.uiFont(16, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail = option.description?.trimmedNonEmpty {
                         Text(detail)
-                            .font(AppTheme.uiFont(size: 13))
-                            .foregroundStyle(AppTheme.textSecondary)
+                            .font(RelayTheme.uiFont(13))
+                            .foregroundStyle(theme.foregroundMuted)
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -235,8 +237,8 @@ private struct RelayQuestionForm: View {
         } label: {
             RelayQuestionRow(selected: own != nil, idleSymbol: "pencil") {
                 Text(own ?? (question.isOpenEnded ? "Write your answer" : "Something else…"))
-                    .font(AppTheme.uiFont(size: 16, weight: own == nil ? .regular : .medium))
-                    .foregroundStyle(own == nil ? AppTheme.textSecondary : AppTheme.textPrimary)
+                    .font(RelayTheme.uiFont(16, weight: own == nil ? .regular : .medium))
+                    .foregroundStyle(own == nil ? theme.foregroundMuted : theme.foreground)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -289,17 +291,17 @@ private struct RelayQuestionRow<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(theme.accent)
             } else if let idleSymbol {
                 Image(systemName: idleSymbol)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(theme.foregroundExtraMuted)
             }
         }
         .padding(.horizontal, RelaySpace.md + 2)
         .padding(.vertical, RelaySpace.md)
-        .frame(minHeight: 48)
+        .frame(minHeight: 50)
         .background(
             selected ? theme.surface3 : theme.surface2,
             in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
@@ -307,7 +309,7 @@ private struct RelayQuestionRow<Content: View>: View {
         .overlay {
             if selected {
                 RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
-                    .strokeBorder(theme.foregroundMuted.opacity(0.5), lineWidth: 1)
+                    .strokeBorder(theme.accent.opacity(0.55), lineWidth: 1)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
@@ -326,7 +328,7 @@ struct RelayApprovalButtonStyle: ButtonStyle {
             .font(RelayTheme.uiFont(16, weight: .semibold))
             .foregroundStyle(isPrimary ? theme.accentForeground : isEnabled ? theme.foreground : theme.foregroundExtraMuted)
             .frame(maxWidth: .infinity)
-            .frame(height: 46)
+            .frame(height: 48)
             .background(isPrimary ? theme.accent : theme.surface3, in: Capsule())
             .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.8 : (isPrimary && !isEnabled ? 0.45 : 1))

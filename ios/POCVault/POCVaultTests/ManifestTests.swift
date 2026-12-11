@@ -1036,7 +1036,17 @@ final class ManifestTests: XCTestCase {
         let previous = RelayThemeRuntime.palette
         defer { RelayThemeRuntime.setPalette(previous) }
 
-        // Graphite, the default: ink surfaces with the ivory of the app icon.
+        // Terracotta, the default: deep matte charcoal canvas, cream ink, terracotta ember accent.
+        RelayThemeRuntime.setPalette(.claude)
+        assertColor(AppTheme.canvasBottom, red: 0x1A, green: 0x19, blue: 0x17, alpha: 1)
+        assertColor(AppTheme.bgCanvas, red: 0x22, green: 0x20, blue: 0x1D, alpha: 1)
+        assertColor(AppTheme.textPrimary, red: 0xF3, green: 0xEF, blue: 0xE7, alpha: 1)
+        assertColor(AppTheme.textSecondary, red: 0x9C, green: 0x96, blue: 0x8B, alpha: 1)
+        assertColor(AppTheme.hairline, red: 0x29, green: 0x27, blue: 0x23, alpha: 1)
+        assertColor(AppTheme.accent, red: 0xD9, green: 0x77, blue: 0x57, alpha: 1)
+        assertColor(AppTheme.onEmber, red: 0xFF, green: 0xFD, blue: 0xF9, alpha: 1)
+
+        // Graphite remains available with monochrome ink surfaces.
         RelayThemeRuntime.setPalette(.paseoDark)
         assertColor(AppTheme.canvasBottom, red: 0x13, green: 0x13, blue: 0x15, alpha: 1)
         assertColor(AppTheme.bgCanvas, red: 0x1A, green: 0x1A, blue: 0x1D, alpha: 1)
@@ -1046,21 +1056,22 @@ final class ManifestTests: XCTestCase {
         assertColor(AppTheme.accent, red: 0xF2, green: 0xF0, blue: 0xEA, alpha: 1)
         assertColor(AppTheme.onEmber, red: 0x13, green: 0x13, blue: 0x15, alpha: 1)
 
-        // Switching theme moves every legacy token with it.
+        // Switching theme moves every legacy token with it (warm paper light mode).
         RelayThemeRuntime.setPalette(.light)
-        assertColor(AppTheme.canvasBottom, red: 0xFF, green: 0xFF, blue: 0xFF, alpha: 1)
-        assertColor(AppTheme.textPrimary, red: 0x1A, green: 0x1A, blue: 0x1E, alpha: 1)
-        assertColor(AppTheme.accent, red: 0x1A, green: 0x1A, blue: 0x1E, alpha: 1)
-        assertColor(AppTheme.onEmber, red: 0xFF, green: 0xFF, blue: 0xFF, alpha: 1)
+        assertColor(AppTheme.canvasBottom, red: 0xFA, green: 0xF9, blue: 0xF5, alpha: 1)
+        assertColor(AppTheme.textPrimary, red: 0x1E, green: 0x1D, blue: 0x1B, alpha: 1)
+        assertColor(AppTheme.accent, red: 0xC8, green: 0x64, blue: 0x43, alpha: 1)
+        assertColor(AppTheme.onEmber, red: 0xFF, green: 0xFB, blue: 0xF7, alpha: 1)
 
         // Status words keep their semantic colours from the palette.
-        RelayThemeRuntime.setPalette(.paseoDark)
-        XCTAssertEqual(AppTheme.statusWarn, RelayThemePalette.paseoDark.statusWarning)
-        XCTAssertEqual(AppTheme.statusError, RelayThemePalette.paseoDark.statusDanger)
+        RelayThemeRuntime.setPalette(.claude)
+        XCTAssertEqual(AppTheme.statusWarn, RelayThemePalette.claude.statusWarning)
+        XCTAssertEqual(AppTheme.statusError, RelayThemePalette.claude.statusDanger)
 
-        // The default theme carries no green accent.
+        // Terracotta is the default theme; Graphite keeps its display name.
+        XCTAssertEqual(RelayThemeID.claude.displayName, "Terracotta")
         XCTAssertEqual(RelayThemeID.paseoDark.displayName, "Graphite")
-        XCTAssertEqual(RelayThemeID.pickerOrder.first, .paseoDark)
+        XCTAssertEqual(RelayThemeID.pickerOrder.first, .claude)
         XCTAssertEqual(Set(RelayThemeID.pickerOrder), Set(RelayThemeID.allCases))
     }
 
@@ -1349,7 +1360,7 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(browser.contains("machineLabel"))
         XCTAssertFalse(browser.contains("\"Offline\""))
         XCTAssertTrue(browser.contains("if let error = viewModel.errorMessage"))
-        XCTAssertTrue(browser.contains("AppTheme.statusError"))
+        XCTAssertTrue(browser.contains("theme.statusDanger"))
     }
 
     func testDiagnosticsReportPairedMachineWithoutP12OrMTLS() throws {
@@ -1419,7 +1430,7 @@ final class ManifestTests: XCTestCase {
         XCTAssertFalse(groups[2].showsHeading)
         XCTAssertEqual(groups[2].folders.map(\.title), ["stuff"])
         XCTAssertTrue(source.contains("groupedFolders"))
-        XCTAssertTrue(source.contains("item.isNested ? 44 : 20"))
+        XCTAssertTrue(source.contains("item.isNested ? 32 : 16"))
     }
 
     func testSessionsPlusOpensWorkspacePickerRatherThanSwitchingTabs() throws {
@@ -3216,7 +3227,7 @@ final class ManifestTests: XCTestCase {
         let composerSource = try sourceSnippet(
             in: source,
             from: "private struct RelayComposer",
-            to: "private struct RelayChatBubble"
+            to: "struct RelayChatBubble"
         )
 
         XCTAssertFalse(composerSource.contains("ToolbarItemGroup(placement: .keyboard)"))
@@ -3330,20 +3341,20 @@ final class ManifestTests: XCTestCase {
             to: "struct RelayChatBubble"
         )
 
-        XCTAssertTrue(composerSource.contains("static let horizontalInset: CGFloat = 12"))
-        // Every rail control has a full-height target; what it draws (a 32pt
-        // filled chip or circle, the 36pt send disc) sits inside it.
+        XCTAssertTrue(composerSource.contains("static let horizontalInset: CGFloat = 14"))
+        // Every rail control has a full-height target; bare glyphs sit directly on
+        // the card with only the 36pt send disc carrying a circular fill.
         XCTAssertTrue(composerSource.contains("static let controlHeight: CGFloat = 44"))
-        XCTAssertTrue(composerSource.contains("static let actionSize: CGFloat = 40"))
-        XCTAssertTrue(composerSource.contains("static let chipHeight: CGFloat = 32"))
+        XCTAssertTrue(composerSource.contains("static let actionSize: CGFloat = 44"))
+        XCTAssertTrue(composerSource.contains("static let chipHeight: CGFloat = 36"))
         XCTAssertTrue(composerSource.contains("static let discSize: CGFloat = 36"))
         XCTAssertTrue(composerSource.contains("VStack(spacing: Layout.rowSpacing)"))
-        // One floating raised Paseo card; the conversation fades out above it instead of
+        // One floating raised card; the conversation fades out above it instead of
         // meeting a hairline, and the ground beside and below it stays solid.
-        XCTAssertTrue(composerSource.contains("static let cardRadius: CGFloat = 22"))
+        XCTAssertTrue(composerSource.contains("static let cardRadius: CGFloat = 24"))
         XCTAssertTrue(composerSource.contains("RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)"))
         XCTAssertTrue(composerSource.contains(".background(theme.surface1)"))
-        XCTAssertTrue(composerSource.contains(".strokeBorder(theme.border, lineWidth: 1)"))
+        XCTAssertTrue(composerSource.contains(".strokeBorder(isFocused ? theme.borderAccent : theme.border, lineWidth: 1)"))
         XCTAssertTrue(composerSource.contains(".background(theme.surface0)"))
         XCTAssertTrue(composerSource.contains("colors: [theme.surface0.opacity(0), theme.surface0]"))
         XCTAssertFalse(composerSource.contains("Rectangle().fill(AppTheme.hairline).frame(height: 1)"))
@@ -3416,7 +3427,7 @@ final class ManifestTests: XCTestCase {
         // A fitted sheet with its own header: no large navigation title, no Done.
         XCTAssertFalse(composerSheets.contains("NavigationStack"))
         XCTAssertFalse(composerSheets.contains("Button(\"Done\")"))
-        XCTAssertTrue(composerSheets.contains(".preferredColorScheme(.dark)"))
+        XCTAssertTrue(composerSheets.contains(".preferredColorScheme(theme.colorScheme)"))
         XCTAssertFalse(composerSheets.contains("Changes apply to your next message"))
         XCTAssertTrue(viewModelSource.contains("isProviderDefault"))
         XCTAssertFalse(source.contains("Runs this \\(harness.title) session"))
@@ -3462,11 +3473,11 @@ final class ManifestTests: XCTestCase {
         let source = try AppSourceFixture.load("POCVault/Views/RelayChatView.swift")
         let viewModelSource = try AppSourceFixture.load("POCVault/Views/RelayChatViewModel.swift")
 
-        XCTAssertTrue(source.contains("ForEach(viewModel.historyItems)"))
-        // The sheet moved off `List`/`Section`, so the folder grouping is now a
-        // header Text. What the contract is about is that the grouping exists,
-        // is labeled, and reads as a heading — not which container draws it.
-        XCTAssertTrue(source.contains("Text(\"This folder\")"))
+        XCTAssertTrue(source.contains("ForEach(Array(viewModel.historyItems.enumerated()), id: \\.element.id)"))
+        // The sheet moved off `List`/`Section`, so the folder grouping now uses
+        // `RelaySettingsSection`. What the contract is about is that the grouping
+        // exists, is labeled, and reads as a heading — not which container draws it.
+        XCTAssertTrue(source.contains("RelaySettingsSection(\"This folder\", flush: true)"))
         XCTAssertTrue(source.contains(".accessibilityAddTraits(.isHeader)"))
         XCTAssertFalse(source.contains("All conversations & invocations"))
         XCTAssertTrue(source.contains("RelayConversationRow(item: item)"))
@@ -3482,7 +3493,7 @@ final class ManifestTests: XCTestCase {
         XCTAssertFalse(source.contains("Past conversations & invocations"))
         XCTAssertTrue(source.contains(".accessibilityIdentifier(\"relay-threads\")"))
         XCTAssertTrue(source.contains("Open threads sidebar"))
-        XCTAssertTrue(source.contains(".navigationTitle(\"Threads\")"))
+        XCTAssertTrue(source.contains("RelaySheetHeader(\n                \"Threads\","))
         XCTAssertFalse(source.contains("clock.arrow.circlepath"))
         XCTAssertTrue(source.contains("@State private var fullLogRequest: RelayFullLogRequest?"))
         XCTAssertTrue(source.contains(".sheet(item: $fullLogRequest)"))
@@ -4120,7 +4131,8 @@ final class ManifestTests: XCTestCase {
         XCTAssertTrue(viewer.contains("RelayNumberedCodeView("))
         XCTAssertTrue(viewer.contains("watchGitStatus()"))
         XCTAssertTrue(viewer.contains("struct RelayGitStatusBar"))
-        XCTAssertTrue(browser.contains("RelayGitStatusBar("))
+        XCTAssertTrue(browser.contains("RelayDiffStatView("))
+        XCTAssertTrue(browser.contains(".accessibilityIdentifier(\"relay-git-status\")"))
         XCTAssertTrue(browser.contains("watchGitStatus()"))
     }
 
@@ -4425,19 +4437,19 @@ final class ManifestTests: XCTestCase {
     }
 
     func testRelayFullLogSheetFollowsViewModelAndStopsAtTerminalStatus() throws {
-        let source = try AppSourceFixture.load("POCVault/Views/RelayChatView.swift")
+        let activitySheets = try AppSourceFixture.load("POCVault/Views/RelayActivitySheets.swift")
         let viewModelSource = try AppSourceFixture.load("POCVault/Views/RelayChatViewModel.swift")
         let sheet = try sourceSnippet(
-            in: source,
-            from: "private struct RelayFullLogSheet",
-            to: "@MainActor\nprivate final class RelayPromptAudioRecorder"
+            in: activitySheets,
+            from: "struct RelayFullLogSheet: View",
+            to: "// MARK: - Presentation helpers"
         )
 
         XCTAssertTrue(sheet.contains("@ObservedObject var viewModel: RelayChatViewModel"))
         XCTAssertTrue(sheet.contains("viewModel.liveJob(id: jobID)"))
         XCTAssertTrue(sheet.contains("pollFullLogWhileActive"))
         XCTAssertTrue(sheet.contains("latest?.status.isActive != true"))
-        XCTAssertTrue(sheet.contains("RelayMarkdownText(text:"))
+        XCTAssertTrue(sheet.contains("RelayPaseoMarkdownView(text:"))
         XCTAssertTrue(sheet.contains("RelayRunLogParser.parse"))
         XCTAssertTrue(sheet.contains("Execution receipt"))
         XCTAssertTrue(sheet.contains("relay-run-log-raw"))

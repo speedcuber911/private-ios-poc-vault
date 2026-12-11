@@ -172,7 +172,7 @@ struct RelayMobilePanelsContainer<Left: View, Center: View, Right: View>: View {
     private static var horizontalIntentRatio: CGFloat { 1.4 }
     private static var snapDistanceThreshold: CGFloat { 0.28 }
     private static var snapVelocityThreshold: CGFloat { 380 }
-    private static var maxBackdropOpacity: Double { 0.48 }
+    private static var maxBackdropOpacity: Double { 0.56 }
 
     init(
         controller: RelayMobilePanelController,
@@ -210,9 +210,10 @@ struct RelayMobilePanelsContainer<Left: View, Center: View, Right: View>: View {
             let safeTrailing = geometry.safeAreaInsets.trailing
 
             ZStack(alignment: .leading) {
-                // 1. Center Workspace surface (remains stationary underneath drawers)
+                // 1. Center Workspace surface (gently shifts with subtle Apple parallax under drawers)
                 center
                     .frame(width: width, height: height)
+                    .offset(x: reduceMotion ? 0 : (leftOpen * 26 - rightOpen * 20))
                     .allowsHitTesting(controller.target == .center && !isDraggingHorizontally)
                     .accessibilityHidden(controller.target != .center)
 
@@ -229,23 +230,23 @@ struct RelayMobilePanelsContainer<Left: View, Center: View, Right: View>: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHidden(controller.target == .center)
 
-                // 3. Left Workspaces Sidebar drawer (leading edge, min(340, 86% width))
+                // 3. Left Workspaces Sidebar drawer (leading edge, full-height matte depth)
                 if leftSidebarEnabled {
                     left
                         .frame(width: leftWidth, height: height)
                         .background(theme.surfaceSidebar.ignoresSafeArea(edges: .vertical))
                         .overlay(alignment: .trailing) {
                             Rectangle()
-                                .fill(theme.border)
-                                .frame(width: 1)
+                                .fill(theme.isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.08))
+                                .frame(width: 0.5)
                                 .ignoresSafeArea(edges: .vertical)
                                 .opacity(leftOpen > 0.01 ? 1 : 0)
                         }
                         .compositingGroup()
                         .shadow(
-                            color: Color.black.opacity(leftOpen > 0.01 ? 0.30 * Double(leftOpen) : 0),
-                            radius: 18,
-                            x: 4,
+                            color: Color.black.opacity(leftOpen > 0.01 ? 0.48 * Double(leftOpen) : 0),
+                            radius: 28,
+                            x: 8,
                             y: 0
                         )
                         .offset(x: -(leftWidth + safeLeading) * (1 - leftOpen))

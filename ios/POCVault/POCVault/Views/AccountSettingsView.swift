@@ -236,7 +236,7 @@ struct AccountSettingsView: View {
                 await refreshHarnessesForMachineState()
             }
         ))
-        .tint(theme.accentBright)
+        .tint(theme.isDark ? theme.accentBright : theme.accent)
         .relayThemeStore(themeStore)
     }
 
@@ -397,75 +397,75 @@ private struct AccountSettingsMainContent: View {
     private var theme: RelayThemePalette { themeStore.palette }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                AccountSettingsHostsSection(
-                    accountStore: accountStore,
-                    nodeStore: nodeStore,
-                    identityStore: identityStore,
-                    codexClient: codexClient,
-                    powerModel: powerModel,
-                    themeStore: themeStore,
-                    state: state,
-                    onSwitchHost: onSwitchHost,
-                    onRegisterMachine: onRegisterMachine,
-                    onLoadHarnesses: onLoadHarnesses
-                )
-                AccountSettingsAppearanceSection(themeStore: themeStore)
-                AccountSettingsChatSection(
-                    nodeStore: nodeStore,
-                    powerModel: powerModel,
-                    themeStore: themeStore,
-                    state: state,
-                    onLoadHarnesses: onLoadHarnesses
-                )
-                AccountSettingsAccountSection(
-                    accountStore: accountStore,
-                    computerLinkStore: computerLinkStore,
-                    themeStore: themeStore,
-                    state: state,
-                    pushService: pushService,
-                    onDismiss: onDismiss,
-                    onLoadLinkedComputer: onLoadLinkedComputer
-                )
-                AccountSettingsDiagnosticsSection(
-                    nodeStore: nodeStore,
-                    identityStore: identityStore,
-                    codexClient: codexClient,
-                    powerModel: powerModel,
-                    state: state,
-                    onOpenDiagnostics: onOpenDiagnostics,
-                    onOpenMachineMonitor: onOpenMachineMonitor
-                )
-                AccountSettingsAboutSection(themeStore: themeStore)
-            }
-            .frame(maxWidth: 720, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 32)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .refreshable {
-            await onRefreshAll()
-        }
-        .background(theme.surface0.ignoresSafeArea())
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if showsDismissButton {
-                ToolbarItem(placement: .topBarTrailing) {
-                    RelayToolbarIconButton(
-                        systemImage: "xmark",
-                        accessibilityLabel: "Back to workspace",
-                        iconSize: 15,
-                        weight: .medium,
-                        isMuted: true,
-                        action: onDismiss
-                    )
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("Settings")
+                    .font(RelayTheme.editorialSerif(32, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                Spacer(minLength: 12)
+                if showsDismissButton {
+                    RelayCloseButton(accessibilityLabel: "Back to workspace", action: onDismiss)
                 }
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    AccountSettingsHostsSection(
+                        accountStore: accountStore,
+                        nodeStore: nodeStore,
+                        identityStore: identityStore,
+                        codexClient: codexClient,
+                        powerModel: powerModel,
+                        themeStore: themeStore,
+                        state: state,
+                        onSwitchHost: onSwitchHost,
+                        onRegisterMachine: onRegisterMachine,
+                        onLoadHarnesses: onLoadHarnesses
+                    )
+                    AccountSettingsAppearanceSection(themeStore: themeStore)
+                    AccountSettingsChatSection(
+                        nodeStore: nodeStore,
+                        powerModel: powerModel,
+                        themeStore: themeStore,
+                        state: state,
+                        onLoadHarnesses: onLoadHarnesses
+                    )
+                    AccountSettingsAccountSection(
+                        accountStore: accountStore,
+                        computerLinkStore: computerLinkStore,
+                        themeStore: themeStore,
+                        state: state,
+                        pushService: pushService,
+                        onDismiss: onDismiss,
+                        onLoadLinkedComputer: onLoadLinkedComputer
+                    )
+                    AccountSettingsDiagnosticsSection(
+                        nodeStore: nodeStore,
+                        identityStore: identityStore,
+                        codexClient: codexClient,
+                        powerModel: powerModel,
+                        state: state,
+                        onOpenDiagnostics: onOpenDiagnostics,
+                        onOpenMachineMonitor: onOpenMachineMonitor
+                    )
+                    AccountSettingsAboutSection(themeStore: themeStore)
+                }
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 36)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .refreshable {
+                await onRefreshAll()
+            }
         }
+        .background(theme.surface0.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
@@ -628,7 +628,7 @@ private struct AccountSettingsSheetsModifier: ViewModifier {
             .overlay {
                 if accountStore.isWorking {
                     ZStack {
-                        Color.black.opacity(0.28).ignoresSafeArea()
+                        Color.black.opacity(theme.isDark ? 0.34 : 0.14).ignoresSafeArea()
                         ProgressView().tint(theme.accent)
                     }
                 }
@@ -815,7 +815,7 @@ private struct AccountSettingsHostsSection: View {
                         ForEach(Array(nodeStore.hosts.enumerated()), id: \.element.id) { index, host in
                             let isActive = host.nodeID == nodeStore.activeHostID
                             if index > 0 {
-                                RelaySettingsDivider().padding(.leading, 60)
+                                RelaySettingsDivider().padding(.leading, 68)
                             }
                             NavigationLink {
                                 AccountSettingsHostDetailView(
@@ -839,7 +839,7 @@ private struct AccountSettingsHostsSection: View {
                                     stateWord: stateWord(isActive: isActive)
                                 )
                             }
-                            .buttonStyle(RelaySettingsCardPressStyle(highlight: theme.interactionHighlight))
+                            .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                             .contextMenu {
                                 if !isActive {
                                     Button {
@@ -862,7 +862,7 @@ private struct AccountSettingsHostsSection: View {
                                 }
                             }
                         }
-                        RelaySettingsDivider().padding(.leading, 60)
+                        RelaySettingsDivider().padding(.leading, 68)
                     } else if AppConfiguration.hasConfiguredPersonalInstall {
                         NavigationLink {
                             AccountSettingsPersonalInstallDetailView(
@@ -877,28 +877,39 @@ private struct AccountSettingsHostsSection: View {
                         } label: {
                             AccountSettingsPersonalInstallHostCard(stateWord: stateWord(isActive: true))
                         }
-                        .buttonStyle(RelaySettingsCardPressStyle(highlight: theme.interactionHighlight))
-                        RelaySettingsDivider().padding(.leading, 60)
+                        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                        RelaySettingsDivider().padding(.leading, 68)
                     }
 
                     Button {
                         state.activeSheet = .pairing
                     } label: {
-                        HStack(spacing: RelaySpace.md) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .frame(width: 32, height: 32)
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle()
+                                    .fill(theme.accent.opacity(0.15))
+                                    .frame(width: 38, height: 38)
+                                    .overlay {
+                                        Circle()
+                                            .strokeBorder(theme.accent.opacity(0.30), lineWidth: 0.65)
+                                    }
+                                Image(systemName: "plus")
+                                    .font(.system(size: 17.5, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
+                            }
                             Text("Add a machine")
-                                .font(RelayTheme.uiFont(16))
+                                .font(RelayTheme.uiFont(15.5, weight: .medium))
                                 .foregroundStyle(theme.foreground)
                             Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(theme.foregroundExtraMuted)
                         }
-                        .padding(.horizontal, RelaySpace.lg)
-                        .frame(minHeight: 52)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 58)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(RelaySettingsCardPressStyle(highlight: theme.interactionHighlight))
+                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                     .accessibilityIdentifier("relay-settings-pair")
                 }
 
@@ -943,13 +954,20 @@ private struct AccountSettingsMachineRow: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(spacing: RelaySpace.md) {
-            RelayProjectIcon(
-                name: name,
-                colorIndex: colorIndex,
-                systemImage: isLocal ? "desktopcomputer" : "server.rack",
-                size: 32
-            )
+        let tintColor = colorIndex.map { RelayIdentityColor.color(at: $0) } ?? theme.accent
+        return HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(tintColor.opacity(0.15))
+                    .frame(width: 38, height: 38)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(tintColor.opacity(0.30), lineWidth: 0.65)
+                    }
+                Image(systemName: isLocal ? "desktopcomputer" : "server.rack")
+                    .font(.system(size: 17.5, weight: .medium))
+                    .foregroundStyle(tintColor)
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: RelaySpace.sm) {
@@ -965,7 +983,10 @@ private struct AccountSettingsMachineRow: View {
 
                 HStack(spacing: 5) {
                     if let address {
-                        Text(address)
+                        let displayAddress = (address == "127.0.0.1" || address == "localhost" || address == "::1")
+                            ? "Local"
+                            : address
+                        Text(displayAddress)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -982,7 +1003,7 @@ private struct AccountSettingsMachineRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(theme.foregroundExtraMuted)
         }
         .padding(.horizontal, RelaySpace.lg)
@@ -1085,18 +1106,28 @@ private struct AccountSettingsHostDetailView: View {
         .background(theme.surface0.ignoresSafeArea())
         .navigationTitle(liveHost.nodeName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 
     private func identitySection(liveHost: RelayPairedNode, isActive: Bool) -> some View {
         RelaySettingsSection("Host") {
             RelaySettingsCard {
-                HStack(spacing: 12) {
-                    RelayProjectIcon(
-                        name: liveHost.nodeName,
-                        seed: liveHost.nodeID,
-                        colorIndex: liveHost.colorIndex,
-                        size: 28
+                HStack(spacing: 14) {
+                    let hostTint = RelayIdentityColor.color(
+                        at: liveHost.colorIndex ?? RelayIdentityColor.index(for: liveHost.nodeID)
                     )
+                    ZStack {
+                        Circle()
+                            .fill(hostTint.opacity(0.15))
+                            .frame(width: 38, height: 38)
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(hostTint.opacity(0.32), lineWidth: 0.65)
+                            }
+                        Image(systemName: AccountSettingsHelpers.isLocalHost(liveHost.apiBaseURL) ? "desktopcomputer" : "server.rack")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(hostTint)
+                    }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(liveHost.nodeName)
@@ -1138,11 +1169,7 @@ private struct AccountSettingsHostDetailView: View {
                 RelaySettingsRow(
                     "Rename host",
                     subtitle: liveHost.nodeName,
-                    systemImage: "pencil",
-                    action: {
-                        state.renameHostDraft = liveHost.nodeName
-                        state.activeAlert = .renameHost(liveHost)
-                    }
+                    systemImage: "pencil"
                 ) {
                     RelayButton("Rename", variant: .outline, size: .sm) {
                         state.renameHostDraft = liveHost.nodeName
@@ -1159,11 +1186,12 @@ private struct AccountSettingsHostDetailView: View {
     }
 
     private var powerAndComputeSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             RelayFormHeader("Power & compute", info: "Control EC2 power, instance compute tier, and idle auto-stop directly from this phone.")
-                .font(RelayTheme.uiFont(13, weight: .medium))
+                .font(RelayTheme.uiFont(13, weight: .semibold))
+                .tracking(0.15)
                 .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 18)
 
             RelaySettingsCard {
                 RelayMachinePowerSwitch(
@@ -1216,7 +1244,7 @@ private struct AccountSettingsHostDetailView: View {
                         showsChevron: true
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
             }
         }
     }
@@ -1230,14 +1258,7 @@ private struct AccountSettingsHostDetailView: View {
                             ? "Sign in to connect this machine"
                             : "Connect this machine to your account",
                         subtitle: "Enables laptop handoff and push alerts for this host",
-                        systemImage: "person.badge.plus",
-                        action: {
-                            if accountStore.user == nil {
-                                state.activeSheet = .signIn
-                            } else {
-                                Task { await onRegisterMachine(liveHost) }
-                            }
-                        }
+                        systemImage: "person.badge.plus"
                     ) {
                         if state.isRegisteringMachine {
                             ProgressView().controlSize(.small)
@@ -1254,9 +1275,9 @@ private struct AccountSettingsHostDetailView: View {
                                 }
                             }
                             .disabled(state.isRegisteringMachine)
+                            .accessibilityIdentifier("relay-settings-register-machine")
                         }
                     }
-                    .accessibilityIdentifier("relay-settings-register-machine")
                 } else {
                     RelaySettingsRow(
                         "Connected to Relay account",
@@ -1346,7 +1367,7 @@ private struct AccountSettingsPersonalInstallDetailView: View {
                                 showsChevron: true
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                     }
                 }
 
@@ -1367,6 +1388,7 @@ private struct AccountSettingsPersonalInstallDetailView: View {
         .background(theme.surface0.ignoresSafeArea())
         .navigationTitle("Linked computer")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 }
 
@@ -1471,47 +1493,52 @@ private struct AccountSettingsAppearanceSection: View {
                             themeSwatchPill(themeID)
                         }
                     }
+                    .sensoryFeedback(.selection, trigger: themeStore.selectedTheme)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
 
-                RelaySettingsDivider()
+                RelaySettingsDivider().padding(.leading, 16)
 
                 // Interface text size (14 / 15 / 16)
                 HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         Text("Interface size")
-                            .font(RelayTheme.uiFont(15, weight: .regular))
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
-                        Text("Scales labels, lists and controls")
-                            .font(RelayTheme.uiFont(12, weight: .regular))
+                        Text("Labels, lists & controls")
+                            .font(RelayTheme.uiFont(13, weight: .regular))
                             .foregroundStyle(theme.foregroundMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     RelaySegmentedControl(
                         segments: RelayThemeStore.interfaceFontSizeOptions.map { .init(Int($0.rounded()), "\(Int($0.rounded()))") },
                         selection: Int(themeStore.interfaceFontSize.rounded()),
-                        height: 30
+                        height: 36,
+                        style: .pill
                     ) { size in
                         themeStore.interfaceFontSize = CGFloat(size)
                     }
-                    .frame(width: 138)
+                    .sensoryFeedback(.selection, trigger: themeStore.interfaceFontSize)
+                    .frame(width: 148)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 14)
 
-                RelaySettingsDivider()
+                RelaySettingsDivider().padding(.leading, 16)
 
                 // Code size (11...15)
                 HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         Text("Code size")
-                            .font(RelayTheme.uiFont(15, weight: .regular))
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
-                        Text("Diffs, files and terminal")
-                            .font(RelayTheme.uiFont(12, weight: .regular))
+                        Text("Diffs, files & terminal")
+                            .font(RelayTheme.uiFont(13, weight: .regular))
                             .foregroundStyle(theme.foregroundMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1523,20 +1550,22 @@ private struct AccountSettingsAppearanceSection: View {
                             )
                         } label: {
                             Image(systemName: "minus")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(theme.foreground)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 40, height: 36)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(themeStore.codeFontSize <= RelayThemeStore.codeFontSizeRange.lowerBound)
-                        .opacity(themeStore.codeFontSize <= RelayThemeStore.codeFontSizeRange.lowerBound ? 0.4 : 1)
+                        .opacity(themeStore.codeFontSize <= RelayThemeStore.codeFontSizeRange.lowerBound ? 0.35 : 1)
                         .accessibilityLabel("Decrease code size")
 
                         Text("\(Int(themeStore.codeFontSize.rounded()))pt")
-                            .font(RelayTheme.monoFont(12, weight: .medium))
+                            .font(RelayTheme.monoFont(14, weight: .semibold))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(theme.foreground)
-                            .frame(minWidth: 38)
+                            .frame(minWidth: 42)
 
                         Button {
                             themeStore.codeFontSize = min(
@@ -1545,27 +1574,33 @@ private struct AccountSettingsAppearanceSection: View {
                             )
                         } label: {
                             Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(theme.foreground)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 40, height: 36)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(themeStore.codeFontSize >= RelayThemeStore.codeFontSizeRange.upperBound)
-                        .opacity(themeStore.codeFontSize >= RelayThemeStore.codeFontSizeRange.upperBound ? 0.4 : 1)
+                        .opacity(themeStore.codeFontSize >= RelayThemeStore.codeFontSizeRange.upperBound ? 0.35 : 1)
                         .accessibilityLabel("Increase code size")
                     }
+                    .sensoryFeedback(.selection, trigger: themeStore.codeFontSize)
                     .padding(3)
-                    .frame(width: 138)
-                    .background(theme.segmentTrack, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 3, style: .continuous))
+                    .frame(width: 148)
+                    .background(theme.segmentTrack, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(theme.border.opacity(0.65), lineWidth: 0.55)
+                    }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 14)
             }
         }
     }
 
-    /// A theme drawn as a miniature of itself: its canvas, two lines of its
-    /// text, and its accent where a send button would be.
+    /// A theme drawn as a miniature of itself: its sidebar sliver, editorial
+    /// typography sample, and signature accent send control.
     private func themeSwatchPill(_ themeID: RelayThemeID) -> some View {
         let isSelected = themeStore.selectedTheme == themeID
         let preview = themeID.palette
@@ -1575,35 +1610,58 @@ private struct AccountSettingsAppearanceSection: View {
                 themeStore.selectedTheme = themeID
             }
         } label: {
-            VStack(spacing: RelaySpace.sm) {
-                RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous)
-                    .fill(preview.surface0)
-                    .frame(height: 52)
-                    .overlay(alignment: .topLeading) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Capsule().fill(preview.foreground.opacity(0.9)).frame(width: 26, height: 4)
-                            Capsule().fill(preview.foregroundMuted.opacity(0.8)).frame(width: 18, height: 4)
+            VStack(spacing: 7) {
+                HStack(spacing: 0) {
+                    // Mini sidebar sliver
+                    preview.surfaceSidebar
+                        .frame(width: 15)
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(preview.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))
+                                .frame(width: 0.5)
                         }
-                        .padding(8)
+                    // Mini chat canvas + editorial Aa + composer preview
+                    ZStack(alignment: .bottom) {
+                        preview.surface0
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Aa")
+                                .font(.system(size: 13, weight: .medium, design: .serif))
+                                .foregroundStyle(preview.foreground)
+                                .padding(.top, 1)
+                            Spacer(minLength: 2)
+                            HStack {
+                                Capsule()
+                                    .fill(preview.foregroundMuted.opacity(0.45))
+                                    .frame(width: 16, height: 2.5)
+                                Spacer()
+                                Circle()
+                                    .fill(preview.accent)
+                                    .frame(width: 10, height: 10)
+                            }
+                            .padding(.horizontal, 5)
+                            .frame(height: 16)
+                            .background(preview.surface2, in: Capsule())
+                        }
+                        .padding(6)
                     }
-                    .overlay(alignment: .bottomTrailing) {
-                        Circle()
-                            .fill(preview.accent)
-                            .frame(width: 12, height: 12)
-                            .padding(7)
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous)
-                            .strokeBorder(preview.borderAccent, lineWidth: 1)
-                    }
-                    .padding(3)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: RelayRadius.sm + 5, style: .continuous)
-                            .strokeBorder(isSelected ? theme.foreground : Color.clear, lineWidth: 2)
-                    }
+                }
+                .frame(height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(
+                            preview.isDark ? Color.white.opacity(0.15) : Color.black.opacity(0.11),
+                            lineWidth: 0.75
+                        )
+                }
+                .padding(3)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(isSelected ? theme.accent : Color.clear, lineWidth: 1.85)
+                }
 
                 Text(themeID.displayName)
-                    .font(RelayTheme.uiFont(12, weight: isSelected ? .semibold : .regular))
+                    .font(RelayTheme.uiFont(12.5, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -1647,10 +1705,10 @@ private struct AccountSettingsChatSection: View {
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Send while running")
-                            .font(RelayTheme.uiFont(15, weight: .regular))
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
                         Text(themeStore.sendWhileRunning.subtitle)
-                            .font(RelayTheme.uiFont(12, weight: .regular))
+                            .font(RelayTheme.uiFont(13, weight: .regular))
                             .foregroundStyle(theme.foregroundMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1658,16 +1716,18 @@ private struct AccountSettingsChatSection: View {
                     RelaySegmentedControl(
                         segments: RelaySendWhileRunningBehavior.allCases.map { .init($0, $0.title) },
                         selection: themeStore.sendWhileRunning,
-                        height: 32
+                        height: 38,
+                        style: .pill
                     ) { behavior in
                         themeStore.sendWhileRunning = behavior
                     }
+                    .sensoryFeedback(.selection, trigger: themeStore.sendWhileRunning)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
 
                 if nodeStore.hasMachine {
-                    RelaySettingsDivider()
+                    RelaySettingsDivider().padding(.leading, 16)
 
                     NavigationLink {
                         AccountSettingsCodingAgentsDestination(
@@ -1682,10 +1742,11 @@ private struct AccountSettingsChatSection: View {
                             "Coding agents & sign-ins",
                             subtitle: codingAgentsSummary,
                             systemImage: "terminal",
+                            iconColor: theme.accent,
                             showsChevron: true
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                     .accessibilityIdentifier("relay-settings-coding-agents")
                 }
             }
@@ -1722,6 +1783,7 @@ private struct AccountSettingsCodingAgentsDestination: View {
         .background(theme.surface0.ignoresSafeArea())
         .navigationTitle("Coding agents")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 }
 
@@ -1796,18 +1858,18 @@ private struct AccountSettingsCodingAgentsSection: View {
     private func harnessRow(_ harness: RelayHarnessStatus, showsTopDivider: Bool) -> some View {
         VStack(spacing: 0) {
             if showsTopDivider {
-                RelaySettingsDivider()
+                RelaySettingsDivider().padding(.leading, 48)
             }
 
             HStack(spacing: 12) {
-                RelayProviderMark(provider: harness.provider, size: 17)
+                RelayProviderMark(provider: harness.provider, size: 20)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(harness.provider.displayName)
                         .font(RelayTheme.uiFont(15, weight: .regular))
                         .foregroundStyle(harness.installed ? theme.foreground : theme.foregroundMuted)
                     if !harness.installed {
-                        Text(notInstalledSubtitle(for: harness.provider))
+                        Text(relayInlineMarkdown: notInstalledSubtitle(for: harness.provider))
                             .font(RelayTheme.uiFont(12, weight: .regular))
                             .foregroundStyle(theme.foregroundExtraMuted)
                     } else if harness.authRejection != nil {
@@ -1842,7 +1904,7 @@ private struct AccountSettingsCodingAgentsSection: View {
                             Text("Connected")
                                 .font(RelayTheme.uiFont(13, weight: .regular))
                             Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundStyle(theme.foregroundMuted)
                     }
@@ -1910,13 +1972,14 @@ private struct AccountSettingsAccountSection: View {
                             "Sign in to Relay",
                             subtitle: "Optional. Adds laptop handoff and alerts",
                             systemImage: "person.crop.circle",
+                            iconColor: theme.accent,
                             showsChevron: true,
                             action: { state.activeSheet = .signIn }
                         )
                         .accessibilityIdentifier("relay-settings-sign-in")
 
                         if let pushService {
-                            RelaySettingsDivider()
+                            RelaySettingsDivider().padding(.leading, 66)
                             pushNotificationsRow(pushService)
                         }
                     }
@@ -1937,9 +2000,9 @@ private struct AccountSettingsAccountSection: View {
         if let error = state.signedInPlacesError ?? computerLinkStore.errorMessage {
             HStack(spacing: RelaySpace.md) {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(theme.statusWarning)
-                    .frame(width: 22)
+                    .frame(width: 26)
                 Text(error)
                     .font(RelayTheme.subheadlineFont)
                     .foregroundStyle(theme.foregroundMuted)
@@ -1971,24 +2034,21 @@ private struct AccountSettingsAccountSection: View {
         RelaySettingsRow(
             user.preferredName,
             subtitle: user.email,
-            systemImage: "person.circle"
-        ) {
-            Button {
+            systemImage: "person.circle",
+            action: {
                 withAnimation(.easeOut(duration: 0.16)) {
                     state.showingAccountDetails.toggle()
                 }
-            } label: {
-                Image(systemName: state.showingAccountDetails ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(theme.foregroundExtraMuted)
-                    .frame(width: 28, height: 28)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Account details")
+        ) {
+            Image(systemName: state.showingAccountDetails ? "chevron.up" : "chevron.down")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(theme.foregroundExtraMuted)
+                .frame(width: 24, height: 24)
         }
 
         if state.showingAccountDetails {
-            RelaySettingsDivider()
+            RelaySettingsDivider().padding(.leading, 66)
             VStack(alignment: .leading, spacing: 8) {
                 if let username = user.username, !username.isEmpty {
                     detailPair("Username", value: username)
@@ -1999,7 +2059,7 @@ private struct AccountSettingsAccountSection: View {
             .padding(.vertical, 12)
         }
 
-        RelaySettingsDivider()
+        RelaySettingsDivider().padding(.leading, state.showingAccountDetails ? 16 : 66)
 
         if !computerLinkStore.hasLoaded && computerLinkStore.isLoading {
             HStack(spacing: RelaySpace.md) {
@@ -2016,12 +2076,12 @@ private struct AccountSettingsAccountSection: View {
 
             if let computer = computerLinkStore.computer {
                 linkedComputerRow(computer)
-                RelaySettingsDivider()
+                RelaySettingsDivider().padding(.leading, 66)
             }
 
             ForEach(state.browsers) { browser in
                 browserRow(browser)
-                RelaySettingsDivider()
+                RelaySettingsDivider().padding(.leading, 66)
             }
 
             RelaySettingsRow(
@@ -2036,11 +2096,11 @@ private struct AccountSettingsAccountSection: View {
         }
 
         if let pushService {
-            RelaySettingsDivider()
+            RelaySettingsDivider().padding(.leading, 66)
             pushNotificationsRow(pushService)
         }
 
-        RelaySettingsDivider()
+        RelaySettingsDivider().padding(.leading, 66)
 
         RelaySettingsRow(
             "Sign out",
@@ -2054,29 +2114,37 @@ private struct AccountSettingsAccountSection: View {
         )
         .disabled(accountStore.isWorking)
 
-        RelaySettingsDivider()
+        RelaySettingsDivider().padding(.leading, 66)
 
         // What deleting removes is said in the confirmation, where it is read.
         Button {
             state.deletionPassword = ""
             state.activeAlert = .deleteAccount
         } label: {
-            HStack(spacing: RelaySpace.md) {
-                Image(systemName: "trash")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(theme.statusDanger)
-                    .frame(width: 22)
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(theme.statusDangerTint)
+                        .frame(width: 36, height: 36)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(theme.statusDanger.opacity(0.28), lineWidth: 0.65)
+                        }
+                    Image(systemName: "trash")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(theme.statusDanger)
+                }
                 Text("Delete account…")
-                    .font(RelayTheme.uiFont(16))
+                    .font(RelayTheme.uiFont(15.5, weight: .medium))
                     .foregroundStyle(theme.statusDanger)
                 Spacer()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
-            .frame(minHeight: 52)
+            .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RelaySettingsCardPressStyle(highlight: theme.interactionHighlight))
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
         .disabled(accountStore.isWorking)
         .accessibilityIdentifier("relay-delete-account")
     }
@@ -2179,6 +2247,8 @@ private struct AccountSettingsDiagnosticsSection: View {
     var onOpenDiagnostics: (() -> Void)?
     var onOpenMachineMonitor: (() -> Void)?
 
+    @Environment(\.relayTheme) private var theme
+
     private var machineName: String {
         nodeStore.pairedNode?.nodeName ?? RelayMachineLabel.fallback
     }
@@ -2201,13 +2271,14 @@ private struct AccountSettingsDiagnosticsSection: View {
                 )
 
                 if nodeStore.hasMachine {
-                    RelaySettingsDivider()
+                    RelaySettingsDivider().padding(.leading, 66)
 
                     if let onOpenMachineMonitor {
                         RelaySettingsRow(
                             "Machine usage",
                             subtitle: "CPU, memory, disk and power",
                             systemImage: "cpu",
+                            iconColor: theme.accent,
                             showsChevron: true,
                             action: onOpenMachineMonitor
                         )
@@ -2225,10 +2296,11 @@ private struct AccountSettingsDiagnosticsSection: View {
                                 "Machine usage",
                                 subtitle: "CPU, memory, disk and power",
                                 systemImage: "cpu",
+                                iconColor: theme.accent,
                                 showsChevron: true
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                         .accessibilityIdentifier("relay-settings-machine-usage")
                     }
                 }
@@ -2268,23 +2340,24 @@ private struct AccountSettingsAboutSection: View {
 
     private func settingsLinkRow(_ title: String, url: String) -> some View {
         VStack(spacing: 0) {
-            RelaySettingsDivider()
+            RelaySettingsDivider().padding(.leading, 16)
             if let destination = URL(string: url) {
                 Link(destination: destination) {
                     HStack(spacing: 12) {
                         Text(title)
-                            .font(RelayTheme.uiFont(15, weight: .regular))
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
                         Spacer()
                         Image(systemName: "arrow.up.right")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(theme.foregroundExtraMuted)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 13)
-                    .frame(minHeight: 50)
+                    .frame(minHeight: 52)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
             }
         }
     }
@@ -2443,21 +2516,6 @@ fileprivate struct AgentsLoadTrigger: Equatable {
     var machine: Machine
 }
 
-private struct RelaySettingsCardPressStyle: ButtonStyle {
-    let highlight: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .overlay {
-                if configuration.isPressed {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(highlight)
-                }
-            }
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
-    }
-}
-
 // MARK: - Shared Machine Power & Resize Controls (used by Settings and Machine Monitor)
 
 struct RelayMachinePowerSwitch: View {
@@ -2489,9 +2547,9 @@ struct RelayMachinePowerSwitch: View {
                     .controlSize(.small)
             }
             powerControl
+                .animation(.default, value: model.status)
         }
         .accessibilityElement(children: .contain)
-        .animation(.default, value: model.status)
     }
 
     @ViewBuilder
@@ -2502,6 +2560,8 @@ struct RelayMachinePowerSwitch: View {
                 .foregroundStyle(
                     model.status == .unavailable ? theme.statusDanger : theme.foregroundMuted
                 )
+                .contentTransition(.identity)
+                .transaction { $0.animation = nil }
         }
     }
 
@@ -2689,7 +2749,7 @@ struct RelayMachineSizeControl: View {
                     get: { Double(selectedIndex) },
                     set: { selectedIndex = Int($0.rounded()) }
                 ), in: 0...Double(options.count - 1), step: 1)
-                .tint(theme.accentBright)
+                .tint(theme.isDark ? theme.accentBright : theme.accent)
                 .accessibilityLabel("Machine size")
                 .accessibilityValue(selectedType ?? "")
                 .accessibilityIdentifier("relay-instance-size-slider")
@@ -2714,7 +2774,7 @@ struct RelayMachineSizeControl: View {
                         if let currentMonthly, let selectedMonthly {
                             Text(monthlyDifference(selectedMonthly - currentMonthly))
                                 .font(RelayTheme.monoFont(12, weight: .medium))
-                                .foregroundStyle(theme.accentBright)
+                                .foregroundStyle(theme.isDark ? theme.accentBright : theme.accent)
                         }
                     }
                     .padding(.vertical, 2)
@@ -2806,12 +2866,14 @@ struct RelayMachineSizeControl: View {
 
 struct RelayResizeProgressPresenter: ViewModifier {
     @ObservedObject var model: RelayMachinePowerModel
+    @Environment(\.relayTheme) private var theme
     @State private var isPresented = false
 
     func body(content: Content) -> some View {
         content
             .fullScreenCover(isPresented: $isPresented) {
                 RelayMachineResizeProgressView(model: model)
+                    .environment(\.relayTheme, theme)
                     .interactiveDismissDisabled()
                     .presentationBackground(.ultraThinMaterial)
             }
@@ -2831,6 +2893,7 @@ private struct RelayMachineResizeProgressView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isAnimating = false
 
+    private var accentColor: Color { theme.isDark ? theme.accentBright : theme.accent }
     private var stage: String { model.resize?.stage ?? "requested" }
     private var target: String { model.resize?.targetType ?? model.requestedResizeType ?? "new size" }
     private var wasRunning: Bool { model.resize?.wasRunning != false }
@@ -2852,78 +2915,90 @@ private struct RelayMachineResizeProgressView: View {
     var body: some View {
         ZStack {
             theme.surface0.opacity(0.92).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                RelayCapsLabel(text: "Relay · Machine", color: theme.accentBright, size: 11)
-                Spacer(minLength: 28)
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        RelayCapsLabel(text: "Relay · Machine", color: accentColor, size: 11)
+                        Spacer(minLength: 24)
 
-                ZStack {
-                    Circle()
-                        .stroke(theme.accentBright.opacity(0.18), lineWidth: 2)
-                    Circle()
-                        .trim(from: 0.06, to: 0.31)
-                        .stroke(theme.accentBright, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(isAnimating ? 360 : 0))
-                        .animation(reduceMotion ? nil : .linear(duration: 1.8).repeatForever(autoreverses: false), value: isAnimating)
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(theme.foreground)
-                }
-                .frame(width: 94, height: 94)
-                .accessibilityHidden(true)
+                        ZStack {
+                            Circle()
+                                .stroke(accentColor.opacity(0.18), lineWidth: 2)
+                            Circle()
+                                .trim(from: 0.06, to: 0.31)
+                                .stroke(accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .rotationEffect(.degrees(isAnimating ? 360 : 0))
+                                .animation(reduceMotion ? nil : .linear(duration: 1.8).repeatForever(autoreverses: false), value: isAnimating)
+                            Image(systemName: "server.rack")
+                                .font(.system(size: 28, weight: .light))
+                                .foregroundStyle(theme.foreground)
+                        }
+                        .frame(width: 94, height: 94)
+                        .accessibilityHidden(true)
 
-                Text(stageTitle)
-                    .font(RelayTheme.uiFont(30, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                    .padding(.top, 30)
-                Text(isRecovering
-                     ? "The size change hit a problem. Relay is bringing your machine back."
-                     : "Moving to \(target). Your machine will be unavailable during this change.")
-                    .font(RelayTheme.uiFont(15, weight: .regular))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 9)
+                        Text(stageTitle)
+                            .font(RelayTheme.editorialSerif(30, weight: .medium))
+                            .foregroundStyle(theme.foreground)
+                            .padding(.top, 26)
+                        Text(isRecovering
+                             ? "The size change hit a problem. Relay is bringing your machine back."
+                             : "Moving to \(target). Your machine will be unavailable during this change.")
+                            .font(RelayTheme.uiFont(15, weight: .regular))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 9)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(steps.indices, id: \.self) { index in
-                        HStack(spacing: 17) {
-                            ZStack {
-                                Circle()
-                                    .stroke(index == activeStep ? theme.accentBright : theme.borderAccent, lineWidth: 1.5)
-                                    .frame(width: 28, height: 28)
-                                if index < activeStep {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(theme.foregroundMuted)
-                                } else if index == activeStep {
-                                    Circle()
-                                        .fill(theme.accentBright)
-                                        .frame(width: 7, height: 7)
+                        RelaySettingsCard {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(steps.indices, id: \.self) { index in
+                                    if index > 0 {
+                                        RelaySettingsDivider().padding(.leading, 56)
+                                    }
+                                    HStack(spacing: 14) {
+                                        ZStack {
+                                            Circle()
+                                                .stroke(index == activeStep ? accentColor : theme.borderAccent, lineWidth: 1.5)
+                                                .frame(width: 26, height: 26)
+                                            if index < activeStep {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(theme.foregroundMuted)
+                                            } else if index == activeStep {
+                                                Circle()
+                                                    .fill(accentColor)
+                                                    .frame(width: 7, height: 7)
+                                            }
+                                        }
+                                        Text(isRecovering && index == activeStep ? "Restoring power" : steps[index])
+                                            .font(RelayTheme.uiFont(15, weight: index == activeStep ? .medium : .regular))
+                                            .foregroundStyle(index == activeStep ? theme.foreground : theme.foregroundExtraMuted)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 52)
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(index == activeStep ? .updatesFrequently : [])
                                 }
                             }
-                            Text(isRecovering && index == activeStep ? "Restoring power" : steps[index])
-                                .font(RelayTheme.uiFont(15, weight: index == activeStep ? .medium : .regular))
-                                .foregroundStyle(index == activeStep ? theme.foreground : theme.foregroundExtraMuted)
-                            Spacer()
                         }
-                        .frame(height: 54)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(index == activeStep ? .updatesFrequently : [])
-                    }
-                }
-                .padding(.top, 28)
+                        .padding(.top, 24)
 
-                Spacer(minLength: 28)
-                Text("This usually takes a few minutes. Relay is checking the machine as it changes.")
-                    .font(RelayTheme.uiFont(13, weight: .regular))
-                    .foregroundStyle(theme.foregroundExtraMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 24)
+                        Text("This usually takes a few minutes. Relay is checking the machine as it changes.")
+                            .font(RelayTheme.uiFont(13, weight: .regular))
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 32)
+                    .padding(.bottom, 34)
+                    .frame(maxWidth: 480, minHeight: proxy.size.height, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 36)
-            .padding(.bottom, 38)
-            .frame(maxWidth: 480, maxHeight: .infinity, alignment: .leading)
         }
-        .tint(theme.accentBright)
+        .tint(accentColor)
         .preferredColorScheme(theme.colorScheme)
         .task(id: model.resize?.stage) {
             await model.waitForResize()

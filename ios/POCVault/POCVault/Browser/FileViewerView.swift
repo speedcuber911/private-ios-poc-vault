@@ -142,6 +142,7 @@ struct RelayDelimitedTable: Equatable {
 struct RelayDelimitedTableView: View {
     let text: String
     let delimiter: Character
+    @Environment(\.relayTheme) private var theme
 
     private var table: RelayDelimitedTable {
         RelayDelimitedTable.parse(text, delimiter: delimiter)
@@ -154,25 +155,25 @@ struct RelayDelimitedTableView: View {
                     HStack(spacing: 0) {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, value in
                             Text(value.isEmpty ? " " : value)
-                                .font(rowIndex == 0 ? AppTheme.uiFont(size: 12, weight: .semibold) : AppTheme.uiFont(size: 12))
-                                .foregroundStyle(AppTheme.textPrimary)
+                                .font(rowIndex == 0 ? RelayTheme.uiFont(12, weight: .semibold) : RelayTheme.uiFont(12))
+                                .foregroundStyle(theme.foreground)
                                 .lineLimit(4)
                                 .frame(width: 170, alignment: .leading)
                                 .padding(9)
-                                .background(rowIndex == 0 ? AppTheme.accent.opacity(0.12) : Color.clear)
+                                .background(rowIndex == 0 ? theme.accent.opacity(theme.isDark ? 0.14 : 0.10) : Color.clear)
                                 .overlay(alignment: .trailing) {
-                                    Rectangle().fill(AppTheme.hairline).frame(width: 0.5)
+                                    Rectangle().fill(theme.border).frame(width: 0.5)
                                 }
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        Rectangle().fill(AppTheme.hairline).frame(height: 0.5)
+                        Rectangle().fill(theme.border).frame(height: 0.5)
                     }
                 }
                 if table.isTruncated {
                     Text("Showing the first 500 rows and 50 columns.")
-                        .font(AppTheme.uiFont(size: 12))
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(RelayTheme.uiFont(12))
+                        .foregroundStyle(theme.foregroundMuted)
                         .padding(12)
                 }
             }
@@ -191,16 +192,16 @@ enum RelaySyntaxTokenKind: String, Hashable {
     case property
     case annotation
 
-    fileprivate var color: Color {
+    fileprivate func color(in theme: RelayThemePalette) -> Color {
         switch self {
-        case .keyword: return Color(red: 0.78, green: 0.56, blue: 0.92)
-        case .string: return Color(red: 0.81, green: 0.57, blue: 0.47)
-        case .comment: return Color(red: 0.42, green: 0.62, blue: 0.36)
-        case .number: return Color(red: 0.71, green: 0.81, blue: 0.66)
-        case .type: return Color(red: 0.31, green: 0.79, blue: 0.69)
-        case .function: return Color(red: 0.86, green: 0.86, blue: 0.67)
-        case .property: return Color(red: 0.61, green: 0.86, blue: 0.98)
-        case .annotation: return Color(red: 0.82, green: 0.68, blue: 0.87)
+        case .keyword: return theme.syntaxKeyword
+        case .string: return theme.syntaxString
+        case .comment: return theme.syntaxComment
+        case .number: return theme.syntaxNumber
+        case .type: return theme.syntaxType
+        case .function: return theme.syntaxFunction
+        case .property: return theme.syntaxProperty
+        case .annotation: return theme.syntaxOperator
         }
     }
 }
@@ -217,18 +218,43 @@ struct RelaySyntaxToken: Hashable {
 /// It recognizes the token classes that carry most of a code file's visual structure,
 /// while keeping the original text byte-for-byte intact for selection and copying.
 enum RelayCodeSyntax {
-    static func highlighted(_ text: String, fileName: String) -> AttributedString {
+    static func highlighted(
+        _ text: String,
+        fileName: String,
+        theme: RelayThemePalette = RelayThemeRuntime.palette
+    ) -> AttributedString {
         var value = AttributedString(text)
-        value.foregroundColor = AppTheme.textPrimary
+        value.foregroundColor = theme.foreground
+        value.uiKit.foregroundColor = UIColor(theme.foreground)
         for token in tokens(in: text, fileName: fileName) {
             guard let stringRange = Range(token.range, in: text),
                   let lower = AttributedString.Index(stringRange.lowerBound, within: value),
                   let upper = AttributedString.Index(stringRange.upperBound, within: value) else {
                 continue
             }
-            value[lower..<upper].foregroundColor = token.kind.color
+            let color = token.kind.color(in: theme)
+            value[lower..<upper].foregroundColor = color
+            value[lower..<upper].uiKit.foregroundColor = UIColor(color)
         }
         return value
+    }
+
+    static func highlightedNSAttributed(
+        _ text: String,
+        fileName: String,
+        theme: RelayThemePalette,
+        baseAttributes: [NSAttributedString.Key: Any]
+    ) -> NSAttributedString {
+        var initial = baseAttributes
+        initial[.foregroundColor] = UIColor(theme.foreground)
+        let mutable = NSMutableAttributedString(string: text, attributes: initial)
+        let totalLength = mutable.length
+        for token in tokens(in: text, fileName: fileName) {
+            let range = token.range
+            guard range.location >= 0, NSMaxRange(range) <= totalLength else { continue }
+            mutable.addAttribute(.foregroundColor, value: UIColor(token.kind.color(in: theme)), range: range)
+        }
+        return mutable
     }
 
     static func tokens(in text: String, fileName: String) -> [RelaySyntaxToken] {
@@ -569,7 +595,7 @@ final class FileViewerViewModel: ObservableObject {
         var gitUnavailable = false
         while !Task.isCancelled {
             if gitUnavailable {
-                await reloadBytesIfChanged()
+                _ = await reloadBytesIfChanged()
             } else {
                 switch await refreshGitStatus() {
                 case .cancelled:
@@ -747,6 +773,7 @@ struct FileViewerView: View {
     @State private var wrapsText = true
     @State private var showsRawMarkdown = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.relayTheme) private var theme
 
     init(client: CodexClient, identityStore: ClientIdentityStore, entry: CodexWorkspaceDirectoryEntry) {
         _viewModel = StateObject(wrappedValue: FileViewerViewModel(client: client, entry: entry))
@@ -776,11 +803,11 @@ struct FileViewerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(AppTheme.canvasGradient.ignoresSafeArea())
+        .background(theme.surface0.ignoresSafeArea())
         .navigationTitle(viewModel.entry.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
-        .toolbarBackground(AppTheme.canvasBottom, for: .navigationBar)
+        .toolbarBackground(theme.surface0, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .task {
             await viewModel.loadIfNeeded()
@@ -806,7 +833,7 @@ struct FileViewerView: View {
     private var content: some View {
         if viewModel.data.isEmpty, viewModel.isLoading {
             ProgressView()
-                .tint(AppTheme.accent)
+                .tint(theme.accent)
         } else if viewModel.data.isEmpty, let error = viewModel.errorMessage {
             errorState(error)
         } else {
@@ -833,8 +860,8 @@ struct FileViewerView: View {
             inlineErrorBanner
             if viewModel.text.isEmpty {
                 Text("This file is empty.")
-                    .font(AppTheme.monoFont(size: 12))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(RelayTheme.monoFont(12))
+                    .foregroundStyle(theme.foregroundExtraMuted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
             } else {
@@ -905,8 +932,8 @@ struct FileViewerView: View {
                 .resizable()
                 .frame(width: pixelWidth * displayScale, height: pixelHeight * displayScale)
             Text(imageMetadataLabel(pixelWidth: pixelWidth, pixelHeight: pixelHeight))
-                .font(AppTheme.uiFont(size: 12))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(12))
+                .foregroundStyle(theme.foregroundMuted)
         }
         .frame(maxWidth: .infinity)
     }
@@ -924,42 +951,44 @@ struct FileViewerView: View {
             RelayQuickLookPreview(fileURL: shareURL)
         } else {
             VStack(spacing: 14) {
-            Image(systemName: viewModel.entry.browserGlyph)
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(AppTheme.accent)
-
-            Text(viewModel.entry.displayName)
-                .font(AppTheme.uiFont(size: 20, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
-                .multilineTextAlignment(.center)
-
-            VStack(spacing: 5) {
-                Text("No inline preview for this file type.")
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.textSecondary)
-                Text(viewModel.entry.path)
-                    .font(AppTheme.monoFont(size: 11))
-                    .foregroundStyle(AppTheme.textTertiary)
-                    .lineLimit(2)
-                    .truncationMode(.head)
-                    .multilineTextAlignment(.center)
-            }
-
-            if let shareURL = viewModel.shareURL {
-                ShareLink(item: shareURL) {
-                    Label("Share file", systemImage: "square.and.arrow.up")
-                        .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .overlay(Capsule().stroke(AppTheme.hairlineStrong, lineWidth: 1))
+                ZStack {
+                    Circle()
+                        .fill(theme.surface2)
+                        .frame(width: 60, height: 60)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(theme.border.opacity(0.75), lineWidth: 0.65)
+                        }
+                    Image(systemName: viewModel.entry.browserGlyph)
+                        .font(.system(size: 24, weight: .regular))
+                        .foregroundStyle(theme.accent)
                 }
-                .buttonStyle(.plain)
-            }
 
-            if let error = viewModel.errorMessage {
-                FileViewerErrorBanner(text: error)
-            }
+                Text(viewModel.entry.displayName)
+                    .font(RelayTheme.editorialSerif(22, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .multilineTextAlignment(.center)
+
+                VStack(spacing: 5) {
+                    Text(
+                        viewModel.entry.readDenied
+                            ? "This file is protected and cannot be read from the phone."
+                            : "No inline preview for this file type."
+                    )
+                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .multilineTextAlignment(.center)
+                    Text(viewModel.entry.path)
+                        .font(RelayTheme.monoFont(11.5))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .lineLimit(2)
+                        .truncationMode(.head)
+                        .multilineTextAlignment(.center)
+                }
+
+                if let error = viewModel.errorMessage {
+                    FileViewerErrorBanner(text: error)
+                }
             }
             .padding(.horizontal, 28)
         }
@@ -983,19 +1012,19 @@ struct FileViewerView: View {
         if viewModel.hasMoreBytes {
             VStack(spacing: 8) {
                 Text(viewModel.truncationLabel)
-                    .font(AppTheme.uiFont(size: 12))
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(RelayTheme.uiFont(12))
+                    .foregroundStyle(theme.foregroundMuted)
                 Button {
                     Task { await viewModel.loadMore() }
                 } label: {
                     if viewModel.isLoadingMore {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(AppTheme.accent)
+                            .tint(theme.accent)
                     } else {
                         Text("Load more")
-                            .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                            .foregroundStyle(AppTheme.accent)
+                            .font(RelayTheme.uiFont(14, weight: .semibold))
+                            .foregroundStyle(theme.accent)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1005,7 +1034,7 @@ struct FileViewerView: View {
             .padding(.vertical, 16)
             .overlay(alignment: .top) {
                 Rectangle()
-                    .fill(AppTheme.hairline)
+                    .fill(theme.border)
                     .frame(height: 0.5)
             }
         }
@@ -1014,23 +1043,19 @@ struct FileViewerView: View {
     private func errorState(_ message: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(AppTheme.statusError)
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(theme.statusDanger)
             Text("Could not open this file")
-                .font(AppTheme.uiFont(size: 16, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(22, weight: .medium))
+                .foregroundStyle(theme.foreground)
             Text(message)
-                .font(AppTheme.uiFont(size: 13))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(14, weight: .regular))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
-            Button {
+            RelayButton("Try again", variant: .secondary, size: .sm) {
                 Task { await viewModel.load() }
-            } label: {
-                Text("Try again")
-                    .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                    .foregroundStyle(AppTheme.accent)
             }
-            .buttonStyle(.plain)
+            .padding(.top, 4)
         }
         .padding(.horizontal, 32)
     }
@@ -1042,13 +1067,13 @@ struct FileViewerView: View {
         ToolbarItem(placement: .principal) {
             VStack(spacing: 1) {
                 Text(viewModel.entry.displayName)
-                    .font(AppTheme.uiFont(size: 16, weight: .semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.uiFont(16, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                 if let metadata = metadataLine {
                     Text(metadata)
-                        .font(AppTheme.monoFont(size: 10))
-                        .foregroundStyle(AppTheme.textTertiary)
+                        .font(RelayTheme.monoFont(10.5))
+                        .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(1)
                 }
             }
@@ -1069,6 +1094,7 @@ struct FileViewerView: View {
                     }
                 } label: {
                     Image(systemName: "textformat")
+                        .foregroundStyle(theme.foreground)
                 }
                 .accessibilityLabel(wrapsText ? "Text layout, wrapped" : "Text layout, horizontal scrolling")
                 .accessibilityIdentifier("relay-viewer-wrap-toggle")
@@ -1081,6 +1107,7 @@ struct FileViewerView: View {
                     showsRawMarkdown.toggle()
                 } label: {
                     Image(systemName: showsRawMarkdown ? "doc.richtext" : "curlybraces")
+                        .foregroundStyle(theme.foreground)
                 }
                 .accessibilityLabel(showsRawMarkdown ? "Show rendered markdown" : "Show raw markdown")
                 .accessibilityIdentifier("relay-viewer-raw-toggle")
@@ -1101,6 +1128,7 @@ struct FileViewerView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(theme.foreground)
             }
             .accessibilityLabel("File options")
         }
@@ -1125,15 +1153,17 @@ struct RelayGitStatusBar: View {
     let added: Int
     let deleted: Int
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         HStack(spacing: 0) {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(AppTheme.textTertiary)
+                .foregroundStyle(theme.accent)
                 .padding(.trailing, 6)
             Text(branch)
                 .font(RelayTheme.uiFont(13, weight: .medium))
-                .foregroundStyle(AppTheme.textSecondary)
+                .foregroundStyle(theme.foregroundMuted)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .layoutPriority(-1)
@@ -1145,10 +1175,10 @@ struct RelayGitStatusBar: View {
             }
         }
         .padding(.horizontal, RelaySpace.lg)
-        .frame(height: 32)
-        .background(AppTheme.canvasBottom)
+        .frame(height: 34)
+        .background(theme.surface0)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(AppTheme.hairline).frame(height: 0.5)
+            Rectangle().fill(theme.border.opacity(0.6)).frame(height: 0.5)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("relay-git-status")
@@ -1213,6 +1243,7 @@ struct RelayNumberedCodeView: UIViewRepresentable {
     let wraps: Bool
     var addedLines: [[Int]] = []
     var removedAt: [Int] = []
+    @Environment(\.relayTheme) private var theme
 
     func makeUIView(context: Context) -> RelayCodeCanvasView {
         let view = RelayCodeCanvasView()
@@ -1222,7 +1253,8 @@ struct RelayNumberedCodeView: UIViewRepresentable {
             highlight: highlight,
             wraps: wraps,
             addedLines: addedLines,
-            removedAt: removedAt
+            removedAt: removedAt,
+            theme: theme
         )
         return view
     }
@@ -1234,7 +1266,8 @@ struct RelayNumberedCodeView: UIViewRepresentable {
             highlight: highlight,
             wraps: wraps,
             addedLines: addedLines,
-            removedAt: removedAt
+            removedAt: removedAt,
+            theme: theme
         )
     }
 
@@ -1255,16 +1288,17 @@ final class RelayCodeCanvasView: UIView, UITextViewDelegate {
     private var appliedFileName = ""
     private var appliedHighlight = false
     private var appliedWraps = true
+    private var appliedThemeID: RelayThemeID?
     private var addedLines: [[Int]] = []
     private var removedAt: [Int] = []
 
     private let codeFont = UIFont(name: "DMMono-Regular", size: 12) ?? UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private let gutterFont = UIFont(name: "DMMono-Regular", size: 11) ?? UIFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-    private let ink = UIColor(red: 237 / 255, green: 232 / 255, blue: 223 / 255, alpha: 1)
-    private let gutterInk = UIColor(red: 237 / 255, green: 232 / 255, blue: 223 / 255, alpha: 0.38)
-    private let additionInk = UIColor(red: 0.62, green: 0.75, blue: 0.56, alpha: 1)
-    private let deletionInk = UIColor(red: 217 / 255, green: 119 / 255, blue: 107 / 255, alpha: 1)
-    private let hairline = UIColor(red: 237 / 255, green: 232 / 255, blue: 223 / 255, alpha: 0.10)
+    private var ink = UIColor(RelayThemeRuntime.palette.foreground)
+    private var gutterInk = UIColor(RelayThemeRuntime.palette.foregroundExtraMuted)
+    private var additionInk = UIColor(RelayThemeRuntime.palette.diffAddition)
+    private var deletionInk = UIColor(RelayThemeRuntime.palette.diffDeletion)
+    private var hairline = UIColor(RelayThemeRuntime.palette.border)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1331,12 +1365,17 @@ final class RelayCodeCanvasView: UIView, UITextViewDelegate {
         highlight: Bool,
         wraps: Bool,
         addedLines: [[Int]],
-        removedAt: [Int]
+        removedAt: [Int],
+        theme: RelayThemePalette = RelayThemeRuntime.palette
     ) {
         let marksChanged = self.addedLines != addedLines || self.removedAt != removedAt
+        let themeChanged = appliedThemeID != theme.id
         self.addedLines = addedLines
         self.removedAt = removedAt
-        if appliedText == text, appliedFileName == fileName, appliedHighlight == highlight, appliedWraps == wraps {
+        if themeChanged {
+            applyTheme(theme)
+        }
+        if appliedText == text, appliedFileName == fileName, appliedHighlight == highlight, appliedWraps == wraps, !themeChanged {
             if marksChanged {
                 updateGutterWidth()
                 gutter.setNeedsDisplay()
@@ -1349,9 +1388,10 @@ final class RelayCodeCanvasView: UIView, UITextViewDelegate {
         appliedFileName = fileName
         appliedHighlight = highlight
         appliedWraps = wraps
+        appliedThemeID = theme.id
 
         configureWrap(wraps)
-        textView.attributedText = attributed(text: text, fileName: fileName, highlight: highlight, wraps: wraps)
+        textView.attributedText = attributed(text: text, fileName: fileName, highlight: highlight, wraps: wraps, theme: theme)
         lineStarts = RelaySourceLineIndex.starts(in: text)
         updateGutterWidth()
         if hadText {
@@ -1360,6 +1400,16 @@ final class RelayCodeCanvasView: UIView, UITextViewDelegate {
             textView.setContentOffset(CGPoint(x: offset.x, y: min(offset.y, maxOffset)), animated: false)
         }
         gutter.setNeedsDisplay()
+    }
+
+    private func applyTheme(_ theme: RelayThemePalette) {
+        ink = UIColor(theme.foreground)
+        gutterInk = UIColor(theme.foregroundExtraMuted)
+        additionInk = UIColor(theme.diffAddition)
+        deletionInk = UIColor(theme.diffDeletion)
+        hairline = UIColor(theme.border)
+        textView.tintColor = UIColor(theme.accent)
+        textView.indicatorStyle = theme.isDark ? .white : .black
     }
 
     private func updateGutterWidth() {
@@ -1448,7 +1498,13 @@ final class RelayCodeCanvasView: UIView, UITextViewDelegate {
         textView.showsHorizontalScrollIndicator = !wraps
     }
 
-    private func attributed(text: String, fileName: String, highlight: Bool, wraps: Bool) -> NSAttributedString {
+    private func attributed(
+        text: String,
+        fileName: String,
+        highlight: Bool,
+        wraps: Bool,
+        theme: RelayThemePalette
+    ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         paragraph.lineBreakMode = wraps ? .byWordWrapping : .byClipping
@@ -1457,9 +1513,12 @@ final class RelayCodeCanvasView: UIView, UITextViewDelegate {
             .paragraphStyle: paragraph,
         ]
         if highlight {
-            let mutable = NSMutableAttributedString(RelayCodeSyntax.highlighted(text, fileName: fileName))
-            mutable.addAttributes(rangeAttributes, range: NSRange(location: 0, length: mutable.length))
-            return mutable
+            return RelayCodeSyntax.highlightedNSAttributed(
+                text,
+                fileName: fileName,
+                theme: theme,
+                baseAttributes: rangeAttributes
+            )
         }
         var plain = rangeAttributes
         plain[.foregroundColor] = ink

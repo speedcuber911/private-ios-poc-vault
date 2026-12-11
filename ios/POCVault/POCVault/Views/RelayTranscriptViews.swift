@@ -274,17 +274,16 @@ struct RelayJumpToLatestButton: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
             Image(systemName: "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(theme.foreground)
-                .frame(width: 36, height: 36)
-                .background(theme.surface2, in: Circle())
-                .overlay { Circle().strokeBorder(theme.borderAccent, lineWidth: 1) }
-                .compositingGroup()
-                .shadow(color: Color.black.opacity(theme.isDark ? 0.35 : 0.12), radius: 8, y: 4)
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .relayFloatingChrome(in: Circle(), fillOpacity: 0.94, shadowRadius: 12)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Jump to latest")
@@ -295,7 +294,7 @@ struct RelayJumpToLatestButton: View {
 /// Shared transcript metrics and typography tokens preserved for compatibility
 /// with sibling views (`RelayApprovalCard`, etc.).
 enum RelayTranscriptStyle {
-    static let gutter: CGFloat = RelaySpace.gutter
+    static let gutter: CGFloat = 22
     static var raised: Color { RelayThemeRuntime.palette.surface2 }
     static var chevron: Color { AppTheme.textTertiary }
     static let small = Font.subheadline
@@ -315,9 +314,9 @@ struct RelayRowChevron: View {
 
     var body: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.foregroundExtraMuted)
-            .frame(width: 12, height: 12)
+            .frame(width: 16, height: 16)
             .accessibilityHidden(true)
     }
 }
@@ -326,7 +325,7 @@ struct RelayHairline: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        Rectangle().fill(theme.border).frame(height: 1)
+        Rectangle().fill(theme.border.opacity(0.75)).frame(height: 0.5)
     }
 }
 
@@ -338,17 +337,17 @@ struct RelayTurnByline: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             if let provider {
-                RelayProviderMark(provider: provider, size: 14)
+                RelayProviderMark(provider: provider, size: 16)
                 Text(provider.relayPresentation.title)
             } else {
                 Text("Relay")
             }
         }
-        .font(RelayTheme.uiFont(13, weight: .medium))
+        .font(RelayTheme.uiFont(13.5, weight: .medium))
         .foregroundStyle(theme.foregroundMuted)
-        .frame(minHeight: 20)
+        .frame(minHeight: 22)
     }
 }
 
@@ -397,21 +396,22 @@ struct RelayToolStepRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
                 leadingGlyph
-                    .frame(width: 16, height: 16, alignment: .center)
+                    .frame(width: 22, height: 22, alignment: .center)
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(verb)
-                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .font(RelayTheme.uiFont(14.5, weight: .medium))
                         .foregroundStyle(isFailed ? theme.statusDanger : theme.foregroundMuted)
                         .lineLimit(1)
-                        .fixedSize()
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
 
                     if let target, !target.isEmpty {
                         Text(target)
-                            .font(RelayTheme.uiFont(14, weight: .regular))
-                            .foregroundStyle(isFailed ? theme.statusDanger.opacity(0.85) : theme.foregroundMuted.opacity(0.82))
+                            .font(RelayTheme.uiFont(14.5, weight: .regular))
+                            .foregroundStyle(isFailed ? theme.statusDanger.opacity(0.88) : theme.foregroundExtraMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -423,20 +423,20 @@ struct RelayToolStepRow: View {
                 } else if isRunning, let since = step.startedAt {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(RelayStepClock.clock(context.date.timeIntervalSince(since)))
-                            .font(RelayTheme.monoFont(11, weight: .regular))
+                            .font(RelayTheme.monoFont(12, weight: .regular))
                             .foregroundStyle(theme.foregroundExtraMuted)
                             .monospacedDigit()
                     }
                     .fixedSize()
                 } else if isFailed, let exitCode = step.exitCode, exitCode != 0 {
                     Text("exit \(exitCode)")
-                        .font(RelayTheme.monoFont(11, weight: .regular))
+                        .font(RelayTheme.monoFont(12, weight: .regular))
                         .foregroundStyle(theme.statusDanger)
                         .fixedSize()
                 }
             }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -449,15 +449,15 @@ struct RelayToolStepRow: View {
     @ViewBuilder
     private var leadingGlyph: some View {
         if isRunning {
-            RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
+            RelayStatusRing(isActive: true, size: 14, lineWidth: 1.6, showsCenterDot: true)
         } else if isFailed {
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: RelayIconSize.sm, weight: .medium))
                 .foregroundStyle(theme.statusDanger)
                 .accessibilityHidden(true)
         } else {
             Image(systemName: step.kind.paseoSymbol)
-                .font(.system(size: 12.5, weight: .regular))
+                .font(.system(size: RelayIconSize.sm, weight: .medium))
                 .foregroundStyle(theme.foregroundExtraMuted)
                 .accessibilityHidden(true)
         }
@@ -517,22 +517,22 @@ struct RelayReasoningStepRow: View {
             }
 
             if isExpanded, let thought = combinedThought {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     Rectangle()
-                        .fill(theme.borderAccent)
-                        .frame(width: 2)
+                        .fill(theme.accent.opacity(0.45))
+                        .frame(width: 2.5)
                         .clipShape(Capsule())
 
                     Text(thought)
-                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .font(RelayTheme.uiFont(14.5, weight: .regular))
                         .foregroundStyle(theme.foregroundMuted)
-                        .lineSpacing(3)
+                        .lineSpacing(4)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, 6)
-                .padding(.bottom, 6)
+                .padding(.leading, 9)
+                .padding(.bottom, 8)
                 .transition(.opacity)
             }
         }
@@ -540,27 +540,27 @@ struct RelayReasoningStepRow: View {
     }
 
     private func headerLabel(expandable: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
             Group {
                 if isRunning {
-                    RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
+                    RelayStatusRing(isActive: true, size: 14, lineWidth: 1.6, showsCenterDot: true)
                 } else {
                     Image(systemName: expandable ? (isExpanded ? "chevron.down" : "chevron.right") : "ellipsis")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 }
             }
-            .frame(width: 16, height: 16, alignment: .center)
+            .frame(width: 22, height: 22, alignment: .center)
 
             Text(headerTitle)
-                .font(RelayTheme.uiFont(14, weight: .regular))
-                .foregroundStyle(theme.foregroundExtraMuted)
+                .font(RelayTheme.uiFont(14.5, weight: .medium))
+                .foregroundStyle(theme.foregroundMuted)
                 .lineLimit(1)
 
             if isRunning, let since = earliestStart {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(RelayStepClock.clock(context.date.timeIntervalSince(since)))
-                        .font(RelayTheme.monoFont(11, weight: .regular))
+                        .font(RelayTheme.monoFont(12, weight: .regular))
                         .foregroundStyle(theme.foregroundExtraMuted)
                         .monospacedDigit()
                 }
@@ -569,8 +569,8 @@ struct RelayReasoningStepRow: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -596,11 +596,11 @@ struct RelayActivityRow: View {
     }
 
     private func label(showsChevron: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .regular))
+                .font(.system(size: RelayIconSize.sm, weight: .medium))
                 .foregroundStyle(theme.foregroundExtraMuted)
-                .frame(width: 16, height: 16, alignment: .center)
+                .frame(width: 22, height: 22, alignment: .center)
                 .accessibilityHidden(true)
             Text(summary)
                 .foregroundStyle(theme.foregroundMuted)
@@ -616,9 +616,9 @@ struct RelayActivityRow: View {
             Spacer(minLength: 0)
             if showsChevron { RelayRowChevron().layoutPriority(1) }
         }
-        .font(RelayTheme.uiFont(14, weight: .regular))
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .font(RelayTheme.uiFont(14.5, weight: .regular))
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(failedCount > 0 ? "\(summary), \(failedCount) failed" : summary)
@@ -647,20 +647,20 @@ struct RelayLiveRowLabel: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 8) {
-            RelayStatusRing(isActive: true, size: 12, lineWidth: 1.5, showsCenterDot: true)
-                .frame(width: 16, height: 16, alignment: .center)
+        HStack(spacing: 10) {
+            RelayStatusRing(isActive: true, size: 14, lineWidth: 1.6, showsCenterDot: true)
+                .frame(width: 22, height: 22, alignment: .center)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(word)
-                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .font(RelayTheme.uiFont(14.5, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                         .fixedSize()
                     if let since {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             Text(RelayStepClock.clock(context.date.timeIntervalSince(since)))
-                                .font(RelayTheme.monoFont(11, weight: .regular))
+                                .font(RelayTheme.monoFont(12, weight: .regular))
                                 .foregroundStyle(theme.foregroundExtraMuted)
                                 .monospacedDigit()
                         }
@@ -669,7 +669,7 @@ struct RelayLiveRowLabel: View {
                 }
                 if let detail, !detail.isEmpty {
                     Text(detail)
-                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .font(RelayTheme.uiFont(14.5, weight: .regular))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(2)
                         .truncationMode(.tail)
@@ -681,8 +681,8 @@ struct RelayLiveRowLabel: View {
                 RelayRowChevron()
             }
         }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -727,22 +727,23 @@ struct RelayTimelineBlocks: View {
             ForEach(timeline.blocks) { block in
                 switch block.content {
                 case .user(let text, let status):
-                    VStack(alignment: .trailing, spacing: 4) {
+                    VStack(alignment: .trailing, spacing: 5) {
                         Text(text)
-                            .font(RelayTheme.contentFont(16))
+                            .font(RelayTheme.contentFont(16.5))
                             .foregroundStyle(theme.foreground)
+                            .lineSpacing(3)
                             .textSelection(.enabled)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
+                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         if status != "sent" {
                             Text(status == "failed" ? "Delivery not confirmed" : "Sending…")
-                                .font(RelayTheme.uiFont(12, weight: .regular))
+                                .font(RelayTheme.uiFont(12.5, weight: .regular))
                                 .foregroundStyle(status == "failed" ? theme.statusDanger : theme.foregroundMuted)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 10)
 
                 case .prose(let text):
                     RelayTurnProse(
@@ -796,18 +797,18 @@ struct RelayTimelineBlocks: View {
                         _ = expandedBurstBlockIDs.insert(block.id)
                     }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.foregroundExtraMuted)
-                            .frame(width: 16, height: 16, alignment: .center)
+                            .frame(width: 22, height: 22, alignment: .center)
                         Text(hiddenCount == 1 ? "1 more step" : "\(hiddenCount) more steps")
-                            .font(RelayTheme.uiFont(13.5, weight: .regular))
-                            .foregroundStyle(theme.foregroundExtraMuted)
+                            .font(RelayTheme.uiFont(14, weight: .medium))
+                            .foregroundStyle(theme.foregroundMuted)
                         Spacer(minLength: 0)
                     }
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -911,7 +912,7 @@ struct RelayTurnActionStrip: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(theme.foregroundMuted)
                     .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
@@ -920,7 +921,7 @@ struct RelayTurnActionStrip: View {
             .accessibilityIdentifier("relay-turn-fork")
         }
         // Full 44pt targets; the first glyph still lines up with the text above.
-        .padding(.leading, -14)
+        .padding(.leading, -13)
     }
 }
 
@@ -939,14 +940,15 @@ struct RelayCopyButton: View {
         } label: {
             if iconOnly {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(copied ? theme.foreground : theme.foregroundMuted)
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(copied ? theme.accent : theme.foregroundMuted)
                     .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
                     .contentTransition(.symbolEffect(.replace))
             } else {
                 Label(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .foregroundStyle(copied ? theme.foreground : theme.foregroundMuted)
+                    .font(RelayTheme.uiFont(15, weight: .medium))
+                    .foregroundStyle(copied ? theme.accent : theme.foregroundMuted)
                     .frame(minWidth: 64, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -966,25 +968,39 @@ struct RelayTextSelectionSheet: View {
     var monospaced = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.relayTheme) private var theme
+    @State private var copiedAll = false
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            RelaySheetHeader("Select text", onClose: { dismiss() }) {
+                Button {
+                    UIPasteboard.general.string = text
+                    copiedAll = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Label(copiedAll ? "Copied" : "Copy all", systemImage: copiedAll ? "checkmark" : "doc.on.doc")
+                        .font(RelayTheme.uiFont(14, weight: .medium))
+                        .foregroundStyle(copiedAll ? theme.accent : theme.foreground.opacity(0.86))
+                        .lineLimit(1)
+                        .padding(.horizontal, 13)
+                        .frame(height: 38)
+                        .relayFloatingChrome(in: Capsule(), fillOpacity: 0.88, shadowRadius: 6)
+                        .frame(minHeight: RelayHitTarget.minimum)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copiedAll ? "Copied" : "Copy all")
+                .task(id: copiedAll) {
+                    guard copiedAll else { return }
+                    try? await Task.sleep(for: .seconds(1.8))
+                    copiedAll = false
+                }
+            }
+            Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
             RelaySelectableMessageText(text: text, monospaced: monospaced)
                 .background(theme.surface0)
-                .navigationTitle("Select text")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { RelayCopyButton(text: text, label: "Copy all") }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { dismiss() }
-                            .foregroundStyle(theme.foreground)
-                    }
-                }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(theme.surface0)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.large])
     }
 }
 
@@ -1037,9 +1053,9 @@ struct RelayTurnFooter: View {
                 RelayTurnActionStrip(text: text, onFork: onFork, selectingText: $selectingText)
             }
 
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 if job.status.isActive, let start = job.startedAt ?? job.createdAt {
-                    RelayStatusRing(isActive: true, size: 11, lineWidth: 1.4)
+                    RelayStatusRing(isActive: true, size: 13.5, lineWidth: 1.6)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
                             .monospacedDigit()
@@ -1065,12 +1081,12 @@ struct RelayTurnFooter: View {
             Spacer(minLength: RelaySpace.sm)
 
             Button(action: onFullLog) {
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     Text("Activity")
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .font(RelayTheme.uiFont(14, weight: .medium))
+                .font(RelayTheme.uiFont(14.5, weight: .medium))
                 .foregroundStyle(theme.foregroundMuted)
                 .frame(minHeight: RelayHitTarget.minimum)
                 // Widens the target toward the empty middle of the row, so the

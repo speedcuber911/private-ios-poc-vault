@@ -76,6 +76,16 @@ class SimulatorVaultServer(ThreadingHTTPServer):
         self.sim_git_repos: dict[str, dict] = init_sim_git_repos()
         self.sim_worktrees: dict[str, list[dict]] = init_sim_worktrees(self.sim_git_repos)
         self.sim_commit_counter = 0
+        self.sim_deleted_threads: set[str] = set()
+        self.sim_computer_connected: bool = True
+        self.sim_browsers: list[dict] = init_sim_browsers()
+        self.sim_pager_incidents: dict[str, dict] = init_sim_pager_incidents()
+        self.sim_pager_events: dict[str, list[dict]] = init_sim_pager_events()
+        self.sim_pager_silences: dict[str, dict] = init_sim_pager_silences()
+        self.sim_pager_rules: dict[str, dict] = init_sim_pager_rules()
+        self.sim_pager_devices: dict[str, dict] = init_sim_pager_devices()
+        self.sim_pager_counter: int = 10
+        self.sim_power: dict[str, dict] = init_sim_power_state()
         self.fixture_lock = threading.Lock()
 
 
@@ -94,7 +104,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"user": simulator_account_user()})
             return
         if path == "/v1/auth/device/link":
-            self.send_json({"computer": simulator_computer_link()})
+            with self.server.fixture_lock:
+                connected = self.server.sim_computer_connected
+            self.send_json({
+                "computer": simulator_computer_link() if connected else None,
+                "foldersAvailable": connected,
+            })
+            return
+        if path == "/v1/auth/places":
+            with self.server.fixture_lock:
+                connected = self.server.sim_computer_connected
+                browsers = [dict(b) for b in self.server.sim_browsers]
+            self.send_json({
+                "computer": simulator_computer_link() if connected else None,
+                "browsers": browsers,
+                "foldersAvailable": connected,
+            })
             return
         if path == "/v1/handoffs":
             self.send_json({"handoffs": [simulator_handoff(self.server.handoff_job_id)]})
@@ -110,8 +135,42 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/harness":
             self.send_json({"harnesses": simulator_harnesses()})
             return
+        if path == "/v1/harness/ops":
+            self.send_json({"ops": [], "items": []})
+            return
         if path == "/v1/machine/stats":
             self.send_json(simulator_machine_stats())
+            return
+        if path == "/v1/machine/stats/stream":
+            self.serve_machine_stats_stream()
+            return
+        if path == "/v1/power/credential":
+            self.send_json({
+                "v": 1,
+                "nodeId": "sim-node-1",
+                "wakeToken": "sim-wake-token-0000000000000000",
+            })
+            return
+        power_match = re.fullmatch(r"/v1/power/([^/]+)", path)
+        if power_match:
+            self.send_json({"ok": True, "power": sim_power_payload(self.server, power_match.group(1))})
+            return
+        if path == "/v1/pager/status":
+            self.send_json(sim_pager_status(self.server))
+            return
+        if path == "/v1/pager/incidents":
+            self.send_json(sim_pager_list_incidents(self.server, parse_qs(query)))
+            return
+        pager_inc_match = re.fullmatch(r"/v1/pager/incidents/([^/]+)", path)
+        if pager_inc_match:
+            detail = sim_pager_incident_detail(self.server, pager_inc_match.group(1))
+            if detail is None:
+                self.send_json_error(404, "incident not found")
+            else:
+                self.send_json(detail)
+            return
+        if path == "/v1/pager/rules":
+            self.send_json({"rules": sim_pager_list_rules(self.server)})
             return
         if path.startswith("/v1/codex/"):
             self.serve_codex_fixture(path, query)
@@ -126,12 +185,15 @@ class Handler(BaseHTTPRequestHandler):
             self.serve_poc(path)
             return
 
+        if path.startswith(("/v1/", "/api/")):
+            self.send_json_error(404, "not found")
+            return
         self.send_error(404)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
-        if path in {"/api/auth/sign-up/email", "/api/auth/sign-in/username"}:
+        if path in {"/api/auth/sign-up/email", "/api/auth/sign-in/username", "/api/auth/sign-in/social"}:
             self.read_json_body()
             self.send_json({"token": "relay-simulator-session", "user": simulator_account_user()})
             return
@@ -140,6 +202,59 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/auth/delete-user":
             self.send_json({"success": True, "message": "Simulator account deleted."})
+            return
+        if path == "/v1/auth/device/inspect":
+            self.read_json_body()
+            now_ms = int(time.time() * 1000)
+            self.send_json({
+                "machineName": "Demo Mac",
+                "platform": "macos",
+                "createdAt": now_ms - 5_000,
+                "expiresAt": now_ms + 300_000,
+                "client": "cli",
+            })
+            return
+        if path == "/v1/auth/device/approve":
+            self.read_json_body()
+            with self.server.fixture_lock:
+                self.server.sim_computer_connected = True
+            self.send_json({"ok": True})
+            return
+        if path == "/v1/nodes":
+            body = self.read_json_body()
+            self.send_json({"id": str(body.get("id") or "sim-node-1"), "ok": True})
+            return
+        if path == "/v1/devices":
+            self.read_json_body()
+            self.send_json({"ok": True})
+            return
+        power_action_match = re.fullmatch(r"/v1/power/([^/]+)/(start|stop|resize|autostop)", path)
+        if power_action_match:
+            status, payload = sim_power_mutate(
+                self.server,
+                power_action_match.group(1),
+                power_action_match.group(2),
+                self.read_json_body(),
+            )
+            self.send_json(payload, status=status)
+            return
+        if path == "/v1/pager/test":
+            status, payload = sim_pager_send_test(self.server, self.read_json_body())
+            self.send_json(payload, status=status)
+            return
+        if path == "/v1/pager/silences":
+            status, payload = sim_pager_create_silence(self.server, self.read_json_body())
+            self.send_json(payload, status=status)
+            return
+        pager_action_match = re.fullmatch(r"/v1/pager/incidents/([^/]+)/(ack|snooze|resolve)", path)
+        if pager_action_match:
+            status, payload = sim_pager_mutate_incident(
+                self.server,
+                pager_action_match.group(1),
+                pager_action_match.group(2),
+                self.read_json_body(),
+            )
+            self.send_json(payload, status=status)
             return
         if path == "/v1/handoffs/sim-handoff-4f89a2c1/continue":
             with self.server.fixture_lock:
@@ -373,8 +488,67 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.dynamic_workspaces[workspace["id"]] = workspace
             self.send_json(workspace)
             return
+        msg_match = re.fullmatch(r"/v1/codex/jobs/([^/]+)/messages", path)
+        if msg_match:
+            body = self.read_json_body()
+            job_id = msg_match.group(1)
+            scripted = sim_job_for(self.server, job_id)
+            if scripted is not None:
+                text = str(body.get("text") or "").strip()
+                if text:
+                    with self.server.fixture_lock:
+                        scripted.timeline.append({
+                            "type": "text",
+                            "id": f"steer-{len(scripted.timeline) + 1}",
+                            "delta": f"\n\nNoted follow-up instruction: {text}\n",
+                        })
+                self.send_json(sim_job_payload(self.server, scripted))
+                return
+            if job_id == "sim-job-linear":
+                self.send_json(codex_fixture_job())
+                return
+            if job_id == "sim-job-handoff":
+                self.send_json(codex_fixture_handoff_job())
+                return
+            if job_id == "sim-job-approval":
+                self.send_json(codex_fixture_approval_job(self.server))
+                return
+            self.send_json_error(404, "job not found")
+            return
         if path == "/v1/codex/workspaces/create":
             self.send_json(codex_fixture_workspace(id="sim-new-workspace", name="New Workspace", path="/srv/codex-workspaces/new-workspace"))
+            return
+        if path.startswith(("/v1/", "/api/")):
+            self.send_json_error(404, "not found")
+            return
+        self.send_error(404)
+
+    def do_PUT(self) -> None:
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        if path == "/v1/pager/device":
+            body = self.read_json_body()
+            token = str(body.get("apnsToken") or "").strip() or "sim-apns-token-01"
+            with self.server.fixture_lock:
+                self.server.sim_pager_devices[token] = {
+                    "apnsToken": token,
+                    "apnsEnvironment": str(body.get("apnsEnvironment") or "development"),
+                    "label": body.get("label") or "iPhone Simulator",
+                    "criticalAlerts": bool(body.get("criticalAlerts", True)),
+                }
+            self.send_json({"ok": True})
+            return
+        if path == "/v1/pager/rules":
+            status, payload = sim_pager_upsert_rule(self.server, self.read_json_body())
+            self.send_json(payload, status=status)
+            return
+        power_push_match = re.fullmatch(r"/v1/power/([^/]+)/push", path)
+        if power_push_match:
+            self.read_json_body()
+            self.send_json({"ok": True, "power": sim_power_payload(self.server, power_push_match.group(1))})
+            return
+        if path.startswith(("/v1/", "/api/")):
+            self.send_json_error(404, "not found")
             return
         self.send_error(404)
 
@@ -382,6 +556,51 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         if path == "/v1/auth/device/link":
+            with self.server.fixture_lock:
+                self.server.sim_computer_connected = False
+            self.send_json({"ok": True})
+            return
+        browser_match = re.fullmatch(r"/v1/auth/places/browsers/([^/]+)", path)
+        if browser_match:
+            target_id = browser_match.group(1)
+            with self.server.fixture_lock:
+                self.server.sim_browsers = [b for b in self.server.sim_browsers if b["id"] != target_id]
+            self.send_json({"ok": True})
+            return
+        if path == "/v1/pager/device":
+            body = self.read_json_body()
+            token = str(body.get("apnsToken") or "").strip()
+            with self.server.fixture_lock:
+                if token:
+                    self.server.sim_pager_devices.pop(token, None)
+            self.send_json({"ok": True})
+            return
+        silence_match = re.fullmatch(r"/v1/pager/silences/([^/]+)", path)
+        if silence_match:
+            silence_id = silence_match.group(1)
+            with self.server.fixture_lock:
+                removed = self.server.sim_pager_silences.pop(silence_id, None)
+            if removed is None:
+                self.send_json_error(404, "silence not found")
+            else:
+                self.send_json({"ok": True})
+            return
+        rule_match = re.fullmatch(r"/v1/pager/rules/(.+)", path)
+        if rule_match:
+            alarm_key = rule_match.group(1)
+            with self.server.fixture_lock:
+                self.server.sim_pager_rules.pop(alarm_key, None)
+            self.send_json({"ok": True})
+            return
+        power_push_match = re.fullmatch(r"/v1/power/([^/]+)/push", path)
+        if power_push_match:
+            self.read_json_body()
+            self.send_json({"ok": True, "power": sim_power_payload(self.server, power_push_match.group(1))})
+            return
+        thread_match = re.fullmatch(r"/v1/codex/threads/([^/]+)", path)
+        if thread_match:
+            with self.server.fixture_lock:
+                self.server.sim_deleted_threads.add(thread_match.group(1))
             self.send_json({"ok": True})
             return
         if path == "/v1/codex/worktrees":
@@ -393,6 +612,9 @@ class Handler(BaseHTTPRequestHandler):
                 body["force"] = params["force"][0].lower() in {"1", "true", "yes"}
             status, payload = sim_worktree_remove(self.server, body)
             self.send_json(payload, status=status)
+            return
+        if path.startswith(("/v1/", "/api/")):
+            self.send_json_error(404, "not found")
             return
         self.send_error(404)
 
@@ -493,12 +715,20 @@ class Handler(BaseHTTPRequestHandler):
             threads = [codex_fixture_thread(), codex_fixture_chat_thread(), codex_fixture_scoped_chat_thread()]
             if self.server.handoff_job_id:
                 threads.append(codex_fixture_handoff_thread())
+            with self.server.fixture_lock:
+                deleted = set(self.server.sim_deleted_threads)
+            threads = [t for t in threads if t.get("id") not in deleted]
             if workspace_id:
                 # Workspace filters merge task and chat threads for that folder;
                 # legacy null-workspace chats stay global-only.
                 threads = [t for t in threads if t.get("workspaceId") == workspace_id]
             threads.sort(key=lambda t: t.get("updatedAt") or "", reverse=True)
             self.send_json({"threads": threads})
+            return
+        subagent_match = re.fullmatch(r"/v1/codex/threads/([^/]+)/subagents/([^/]+)", path)
+        if subagent_match:
+            provider = parse_qs(query).get("provider", ["claude"])[0]
+            self.send_json(codex_fixture_subagent_detail(subagent_match.group(1), subagent_match.group(2), provider))
             return
         if path == "/v1/codex/threads/sim-thread-linear":
             self.send_json(codex_fixture_thread_detail())
@@ -570,7 +800,30 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.fixture_lock:
                 self.send_json({"terminal": dict(record["terminal"])})
             return
-        self.send_error(404)
+        self.send_json_error(404, "not found")
+
+    def serve_machine_stats_stream(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def emit(event: str, payload: dict) -> None:
+            self.wfile.write(f"event: {event}\n".encode("utf-8"))
+            self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode("utf-8"))
+            self.wfile.flush()
+
+        tick = 0
+        try:
+            emit("snapshot", simulator_machine_stats())
+            while True:
+                time.sleep(2.0)
+                tick += 1
+                emit("sample", simulator_machine_stats_sample(tick))
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
 
     def serve_codex_terminal_stream(self, terminal_id: str) -> None:
         record = self.server.terminals.get(terminal_id)
@@ -812,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve_codex_fs_file(self, query: dict, head_only: bool = False) -> None:
         requested = (query.get("path", [""])[0] or "").strip()
-        node = sim_fs_node(requested)
+        node = sim_fs_resolve_node(requested)
         if node is None or node.get("kind") != "file":
             self.send_json_error(404, "file was not found")
             return
@@ -1112,6 +1365,16 @@ def simulator_machine_stats() -> dict:
             }
         )
     latest = history[-1]
+    core_count = 4
+    core_history = []
+    for core_idx in range(core_count):
+        series = []
+        for step in range(30):
+            base = latest["cpuPercent"] + (core_idx - 1.5) * 4.5
+            wobble = 6.0 * math.sin((step + core_idx * 5) / 4.2)
+            series.append(round(max(1.0, min(98.0, base + wobble)), 1))
+        core_history.append(series)
+    cores = [series[-1] for series in core_history]
     return {
         "ok": True,
         "sampledAt": latest["ts"],
@@ -1123,10 +1386,12 @@ def simulator_machine_stats() -> dict:
         },
         "cpu": {
             "usedPercent": latest["cpuPercent"],
-            "count": 4,
+            "count": core_count,
             "load1": 0.42,
             "load5": 0.38,
             "load15": 0.31,
+            "cores": cores,
+            "coreHistory": core_history,
         },
         "memory": {
             "usedPercent": latest["memoryUsedPercent"],
@@ -1158,6 +1423,587 @@ def simulator_machine_stats() -> dict:
             {"kind": "disk", "state": "ok"},
         ],
         "history": history,
+        "processes": simulator_machine_processes(0),
+    }
+
+
+def simulator_machine_processes(tick: int) -> list[dict]:
+    specs = [
+        (4120, "claude", 8.4, 512 * 1024 * 1024),
+        (3815, "codex", 4.7, 368 * 1024 * 1024),
+        (1042, "relayd", 1.8, 124 * 1024 * 1024),
+        (2910, "node", 1.2, 245 * 1024 * 1024),
+        (892, "nginx", 0.3, 38 * 1024 * 1024),
+    ]
+    rows = []
+    for idx, (pid, name, base_cpu, mem_bytes) in enumerate(specs):
+        hist = [
+            round(max(0.1, base_cpu + (1.4 if idx < 2 else 0.4) * math.sin((tick + step + idx * 3) / 3.5)), 1)
+            for step in range(16)
+        ]
+        rows.append({
+            "pid": pid,
+            "name": name,
+            "cpuPercent": hist[-1],
+            "memBytes": mem_bytes,
+            "history": hist,
+        })
+    return rows
+
+
+def simulator_machine_stats_sample(tick: int) -> dict:
+    now = datetime.now(timezone.utc)
+    ts = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    cpu = round(16.8 + 3.2 * math.sin(tick / 3.5), 1)
+    memory = round(41.0 + 0.6 * math.sin(tick / 5.0), 1)
+    disk = 67.0
+    net_in = int(1_150 + 480 * abs(math.sin(tick / 4.0)))
+    net_out = int(460 + 190 * abs(math.cos(tick / 3.0)))
+    disk_read = int(12_400 + 4_200 * abs(math.sin(tick / 3.5)))
+    disk_write = int(7_600 + 2_100 * abs(math.cos(tick / 2.5)))
+    cores = [
+        round(max(1.0, min(98.0, cpu + (idx - 1.5) * 4.5 + 5.0 * math.sin((tick + idx * 4) / 3.2))), 1)
+        for idx in range(4)
+    ]
+    point = {
+        "ts": ts,
+        "cpuPercent": cpu,
+        "memoryUsedPercent": memory,
+        "diskUsedPercent": disk,
+        "netRxBytesPerSec": net_in,
+        "netTxBytesPerSec": net_out,
+        "diskReadBytesPerSec": disk_read,
+        "diskWriteBytesPerSec": disk_write,
+    }
+    return {
+        "ok": True,
+        "sampledAt": ts,
+        "host": {
+            "hostname": "relay-ec2",
+            "platform": "linux",
+            "arch": "x64",
+            "uptimeSec": 356400 + tick * 2,
+        },
+        "cpu": {
+            "usedPercent": cpu,
+            "count": 4,
+            "load1": round(0.42 + 0.06 * math.sin(tick / 4.0), 2),
+            "load5": 0.38,
+            "load15": 0.31,
+            "cores": cores,
+        },
+        "memory": {
+            "usedPercent": memory,
+            "usedBytes": int(8589934592 * memory / 100.0),
+            "totalBytes": 8589934592,
+            "availableBytes": int(8589934592 * (100.0 - memory) / 100.0),
+        },
+        "disk": {
+            "usedPercent": disk,
+            "usedBytes": 57409536000,
+            "totalBytes": 85899345920,
+            "freeBytes": 28489809920,
+            "path": "/",
+        },
+        "jobs": {"active": 1, "queued": 0},
+        "network": {
+            "rxBytesPerSec": net_in,
+            "txBytesPerSec": net_out,
+        },
+        "io": {
+            "readBytesPerSec": disk_read,
+            "writeBytesPerSec": disk_write,
+            "readOpsPerSec": 3,
+            "writeOpsPerSec": 1,
+        },
+        "alerts": [
+            {"kind": "cpu", "state": "ok"},
+            {"kind": "memory", "state": "ok"},
+            {"kind": "disk", "state": "ok"},
+        ],
+        "history": [point],
+        "processes": simulator_machine_processes(tick),
+    }
+
+
+def init_sim_browsers() -> list[dict]:
+    now_ms = int(time.time() * 1000)
+    return [
+        {
+            "id": "sim-browser-safari",
+            "name": "Safari on MacBook Pro",
+            "platform": "macos",
+            "createdAt": now_ms - 86_400_000,
+        },
+    ]
+
+
+def init_sim_power_state() -> dict[str, dict]:
+    return {
+        "sim-node-1": {
+            "nodeId": "sim-node-1",
+            "instanceId": "i-0simrelay00000001",
+            "region": "us-east-1",
+            "instanceState": "running",
+            "instanceType": "t3.large",
+            "resizeOptions": ["t3.medium", "t3.large", "t3.xlarge", "t3.2xlarge"],
+            "resize": None,
+            "pricing": {
+                "currency": "USD",
+                "hoursPerMonth": 730,
+                "checkedAt": "2026-08-14T11:00:00Z",
+                "hourlyUSD": {
+                    "t3.medium": 0.0416,
+                    "t3.large": 0.0832,
+                    "t3.xlarge": 0.1664,
+                    "t3.2xlarge": 0.3328,
+                },
+            },
+            "autoStopEnabled": True,
+        }
+    }
+
+
+def sim_power_payload(server: SimulatorVaultServer, node_id: str) -> dict:
+    with server.fixture_lock:
+        record = server.sim_power.get(node_id)
+        if record is None:
+            base = dict(server.sim_power["sim-node-1"])
+            base["nodeId"] = node_id
+            server.sim_power[node_id] = base
+            record = base
+        return dict(record)
+
+
+def sim_power_mutate(server: SimulatorVaultServer, node_id: str, action: str, body: dict) -> tuple[int, dict]:
+    with server.fixture_lock:
+        record = server.sim_power.get(node_id)
+        if record is None:
+            record = dict(server.sim_power["sim-node-1"])
+            record["nodeId"] = node_id
+            server.sim_power[node_id] = record
+        if action == "start":
+            record["instanceState"] = "running"
+        elif action == "stop":
+            record["instanceState"] = "stopped"
+        elif action == "resize":
+            target = str(body.get("targetType") or "").strip()
+            expected = str(body.get("expectedType") or "").strip()
+            if expected and record.get("instanceType") and expected != record["instanceType"]:
+                return (409, {"error": "instance_type_changed"})
+            if target not in record.get("resizeOptions", []):
+                return (400, {"error": "invalid_size"})
+            record["instanceType"] = target
+            record["resize"] = {
+                "targetType": target,
+                "stage": "complete",
+                "error": None,
+                "wasRunning": record["instanceState"] == "running",
+            }
+        elif action == "autostop":
+            record["autoStopEnabled"] = bool(body.get("enabled", True))
+        return (200, {"ok": True, "power": dict(record)})
+
+
+def init_sim_pager_incidents() -> dict[str, dict]:
+    now_ms = int(time.time() * 1000)
+    return {
+        "sim-inc-1": {
+            "id": "sim-inc-1",
+            "dedupKey": "cw:us-east-1:maya-prod-alb-5xx-high",
+            "service": "maya",
+            "source": "cloudwatch",
+            "severity": "p1",
+            "status": "triggered",
+            "title": "Maya API 5xx error rate elevated",
+            "summary": "ALB target 5xx rate reached 4.2% (threshold 1.0%) over 3 consecutive minutes in us-east-1.",
+            "region": "us-east-1",
+            "alarmName": "maya-prod-alb-5xx-high",
+            "consoleUrl": "https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#alarmsV2:",
+            "runbookPath": "runbooks/maya-alb-5xx.md",
+            "occurrenceCount": 3,
+            "triggeredAt": now_ms - 180_000,
+            "lastEventAt": now_ms - 45_000,
+            "ackedAt": None,
+            "ackedBy": None,
+            "snoozedUntil": None,
+            "resolvedAt": None,
+            "resolvedBy": None,
+            "escalationStep": 1,
+            "nextPageAt": now_ms + 300_000,
+        },
+        "sim-inc-2": {
+            "id": "sim-inc-2",
+            "dedupKey": "cw:us-west-2:rocketizer-queue-lag-p2",
+            "service": "rocketizer",
+            "source": "cloudwatch",
+            "severity": "p2",
+            "status": "acknowledged",
+            "title": "Rocketizer worker queue lag > 120s",
+            "summary": "SQS oldest message age climbed to 148s on worker-pool-b after batch import spike.",
+            "region": "us-west-2",
+            "alarmName": "rocketizer-queue-lag-p2",
+            "consoleUrl": "https://us-west-2.console.aws.amazon.com/cloudwatch/home?region=us-west-2#alarmsV2:",
+            "runbookPath": "runbooks/rocketizer-queue-lag.md",
+            "occurrenceCount": 2,
+            "triggeredAt": now_ms - 1_200_000,
+            "lastEventAt": now_ms - 420_000,
+            "ackedAt": now_ms - 420_000,
+            "ackedBy": "relay-demo",
+            "snoozedUntil": None,
+            "resolvedAt": None,
+            "resolvedBy": None,
+            "escalationStep": 0,
+            "nextPageAt": None,
+        },
+        "sim-inc-3": {
+            "id": "sim-inc-3",
+            "dedupKey": "cw:us-east-1:aws-cost-daily-forecast",
+            "service": "cost",
+            "source": "budgets",
+            "severity": "p3",
+            "status": "resolved",
+            "title": "Daily spend crossed $40 forecast",
+            "summary": "Projected daily AWS spend normalized after batch evaluation job completed.",
+            "region": "us-east-1",
+            "alarmName": "aws-cost-daily-forecast",
+            "consoleUrl": None,
+            "runbookPath": None,
+            "occurrenceCount": 1,
+            "triggeredAt": now_ms - 7_200_000,
+            "lastEventAt": now_ms - 3_600_000,
+            "ackedAt": now_ms - 6_900_000,
+            "ackedBy": "relay-demo",
+            "snoozedUntil": None,
+            "resolvedAt": now_ms - 3_600_000,
+            "resolvedBy": "relay-demo",
+            "escalationStep": 0,
+            "nextPageAt": None,
+        },
+    }
+
+
+def init_sim_pager_events() -> dict[str, list[dict]]:
+    now_ms = int(time.time() * 1000)
+    return {
+        "sim-inc-1": [
+            {
+                "id": "sim-ev-101",
+                "kind": "triggered",
+                "actor": "cloudwatch",
+                "detail": "Alarm maya-prod-alb-5xx-high transitioned to ALARM (4.2% >= 1.0%).",
+                "createdAt": now_ms - 180_000,
+            },
+            {
+                "id": "sim-ev-102",
+                "kind": "paged",
+                "actor": "relay-pager",
+                "detail": "Sent critical alert push to 1 registered device.",
+                "createdAt": now_ms - 45_000,
+            },
+        ],
+        "sim-inc-2": [
+            {
+                "id": "sim-ev-201",
+                "kind": "triggered",
+                "actor": "cloudwatch",
+                "detail": "Alarm rocketizer-queue-lag-p2 transitioned to ALARM (148s > 120s).",
+                "createdAt": now_ms - 1_200_000,
+            },
+            {
+                "id": "sim-ev-202",
+                "kind": "acknowledged",
+                "actor": "relay-demo",
+                "detail": "Acknowledged from Relay iOS.",
+                "createdAt": now_ms - 420_000,
+            },
+        ],
+        "sim-inc-3": [
+            {
+                "id": "sim-ev-301",
+                "kind": "triggered",
+                "actor": "budgets",
+                "detail": "Daily forecast exceeded $40 threshold.",
+                "createdAt": now_ms - 7_200_000,
+            },
+            {
+                "id": "sim-ev-302",
+                "kind": "resolved",
+                "actor": "relay-demo",
+                "detail": "Marked resolved after batch run completed.",
+                "createdAt": now_ms - 3_600_000,
+            },
+        ],
+    }
+
+
+def init_sim_pager_silences() -> dict[str, dict]:
+    return {}
+
+
+def init_sim_pager_rules() -> dict[str, dict]:
+    now_ms = int(time.time() * 1000)
+    return {
+        "maya-prod-alb-5xx-high": {
+            "alarmKey": "maya-prod-alb-5xx-high",
+            "severity": "p1",
+            "updatedAt": now_ms - 86_400_000,
+            "updatedBy": "relay-demo",
+        },
+        "rocketizer-queue-lag-p2": {
+            "alarmKey": "rocketizer-queue-lag-p2",
+            "severity": "p2",
+            "updatedAt": now_ms - 43_200_000,
+            "updatedBy": "relay-demo",
+        },
+    }
+
+
+def init_sim_pager_devices() -> dict[str, dict]:
+    return {
+        "sim-apns-token-01": {
+            "apnsToken": "sim-apns-token-01",
+            "apnsEnvironment": "development",
+            "label": "iPhone Simulator",
+            "criticalAlerts": True,
+        }
+    }
+
+
+def _sim_pager_counts_unlocked(server: SimulatorVaultServer) -> dict:
+    triggered = 0
+    acknowledged = 0
+    resolved = 0
+    p1_open = 0
+    for inc in server.sim_pager_incidents.values():
+        st = inc["status"]
+        if st == "triggered":
+            triggered += 1
+            if inc["severity"] == "p1":
+                p1_open += 1
+        elif st == "acknowledged":
+            acknowledged += 1
+            if inc["severity"] == "p1":
+                p1_open += 1
+        elif st == "resolved":
+            resolved += 1
+    return {
+        "triggered": triggered,
+        "acknowledged": acknowledged,
+        "resolved": resolved,
+        "open": triggered + acknowledged,
+        "p1Open": p1_open,
+    }
+
+
+def _sim_pager_active_silences_unlocked(server: SimulatorVaultServer) -> list[dict]:
+    now_ms = int(time.time() * 1000)
+    active = [dict(s) for s in server.sim_pager_silences.values() if s["endsAt"] > now_ms]
+    active.sort(key=lambda s: s["createdAt"], reverse=True)
+    return active
+
+
+def sim_pager_status(server: SimulatorVaultServer) -> dict:
+    with server.fixture_lock:
+        devices = list(server.sim_pager_devices.values())
+        return {
+            "enabled": True,
+            "authorized": True,
+            "counts": _sim_pager_counts_unlocked(server),
+            "activeSilences": _sim_pager_active_silences_unlocked(server),
+            "deviceCount": len(devices),
+            "criticalAlertsEnabled": any(d.get("criticalAlerts") for d in devices),
+            "allowedTopicsCount": 3,
+        }
+
+
+def sim_pager_list_incidents(server: SimulatorVaultServer, query: dict) -> dict:
+    status_filter = (query.get("status", ["open"])[0] or "open").lower()
+    service_filter = (query.get("service", ["all"])[0] or "all").lower()
+    limit = bounded_int(query.get("limit", ["50"])[0], 50, 1, 200)
+    with server.fixture_lock:
+        items = list(server.sim_pager_incidents.values())
+        if status_filter == "open":
+            items = [i for i in items if i["status"] in {"triggered", "acknowledged"}]
+        elif status_filter in {"triggered", "acknowledged", "resolved"}:
+            items = [i for i in items if i["status"] == status_filter]
+        if service_filter != "all":
+            items = [i for i in items if i["service"].lower() == service_filter]
+        items.sort(key=lambda i: (0 if i["status"] == "triggered" else 1, -i["lastEventAt"]))
+        return {
+            "incidents": [dict(i) for i in items[:limit]],
+            "counts": _sim_pager_counts_unlocked(server),
+        }
+
+
+def sim_pager_incident_detail(server: SimulatorVaultServer, incident_id: str) -> dict | None:
+    with server.fixture_lock:
+        inc = server.sim_pager_incidents.get(incident_id)
+        if inc is None:
+            return None
+        events = [dict(e) for e in server.sim_pager_events.get(incident_id, [])]
+        return {"incident": dict(inc), "events": events}
+
+
+def sim_pager_mutate_incident(server: SimulatorVaultServer, incident_id: str, action: str, body: dict) -> tuple[int, dict]:
+    now_ms = int(time.time() * 1000)
+    with server.fixture_lock:
+        inc = server.sim_pager_incidents.get(incident_id)
+        if inc is None:
+            return (404, {"error": "incident not found"})
+        server.sim_pager_counter += 1
+        ev_id = f"sim-ev-{server.sim_pager_counter}"
+        if action == "ack":
+            inc["status"] = "acknowledged"
+            inc["ackedAt"] = now_ms
+            inc["ackedBy"] = "relay-demo"
+            inc["lastEventAt"] = now_ms
+            inc["nextPageAt"] = None
+            detail = "Acknowledged from Relay simulator."
+        elif action == "snooze":
+            minutes = bounded_int(body.get("minutes"), 15, 1, 1440)
+            inc["status"] = "acknowledged"
+            inc["ackedAt"] = inc["ackedAt"] or now_ms
+            inc["ackedBy"] = inc["ackedBy"] or "relay-demo"
+            inc["snoozedUntil"] = now_ms + minutes * 60_000
+            inc["lastEventAt"] = now_ms
+            inc["nextPageAt"] = inc["snoozedUntil"]
+            detail = f"Snoozed for {minutes}m from Relay simulator."
+        elif action == "resolve":
+            inc["status"] = "resolved"
+            inc["resolvedAt"] = now_ms
+            inc["resolvedBy"] = "relay-demo"
+            inc["lastEventAt"] = now_ms
+            inc["nextPageAt"] = None
+            inc["snoozedUntil"] = None
+            detail = "Resolved from Relay simulator."
+        else:
+            return (400, {"error": "unknown pager action"})
+        server.sim_pager_events.setdefault(incident_id, []).append({
+            "id": ev_id,
+            "kind": action,
+            "actor": "relay-demo",
+            "detail": detail,
+            "createdAt": now_ms,
+        })
+        return (200, {"incident": dict(inc), "counts": _sim_pager_counts_unlocked(server)})
+
+
+def sim_pager_send_test(server: SimulatorVaultServer, body: dict) -> tuple[int, dict]:
+    severity = str(body.get("severity") or "p2").lower()
+    if severity not in {"p1", "p2", "p3"}:
+        severity = "p2"
+    now_ms = int(time.time() * 1000)
+    with server.fixture_lock:
+        server.sim_pager_counter += 1
+        inc_id = f"sim-inc-test-{server.sim_pager_counter}"
+        inc = {
+            "id": inc_id,
+            "dedupKey": f"test:{inc_id}",
+            "service": "maya",
+            "source": "test",
+            "severity": severity,
+            "status": "triggered",
+            "title": f"Test {severity.upper()} pager alert",
+            "summary": "Synthetic simulator test alert triggered from Relay Pager controls.",
+            "region": "us-east-1",
+            "alarmName": f"relay-test-{severity}",
+            "consoleUrl": None,
+            "runbookPath": None,
+            "occurrenceCount": 1,
+            "triggeredAt": now_ms,
+            "lastEventAt": now_ms,
+            "ackedAt": None,
+            "ackedBy": None,
+            "snoozedUntil": None,
+            "resolvedAt": None,
+            "resolvedBy": None,
+            "escalationStep": 0,
+            "nextPageAt": now_ms + 300_000,
+        }
+        server.sim_pager_incidents[inc_id] = inc
+        server.sim_pager_events[inc_id] = [{
+            "id": f"sim-ev-{server.sim_pager_counter}",
+            "kind": "triggered",
+            "actor": "relay-demo",
+            "detail": f"Triggered {severity.upper()} simulator test page.",
+            "createdAt": now_ms,
+        }]
+        return (201, {"incident": dict(inc), "counts": _sim_pager_counts_unlocked(server)})
+
+
+def sim_pager_create_silence(server: SimulatorVaultServer, body: dict) -> tuple[int, dict]:
+    now_ms = int(time.time() * 1000)
+    match_prefix = str(body.get("matchPrefix") or "*").strip() or "*"
+    duration_minutes = bounded_int(body.get("durationMinutes"), 30, 1, 10080)
+    reason = body.get("reason")
+    with server.fixture_lock:
+        server.sim_pager_counter += 1
+        silence_id = f"sim-silence-{server.sim_pager_counter}"
+        silence = {
+            "id": silence_id,
+            "matchPrefix": match_prefix,
+            "reason": str(reason) if isinstance(reason, str) and reason.strip() else None,
+            "startsAt": now_ms,
+            "endsAt": now_ms + duration_minutes * 60_000,
+            "createdBy": "relay-demo",
+            "createdAt": now_ms,
+        }
+        server.sim_pager_silences[silence_id] = silence
+        return (201, {"silence": dict(silence)})
+
+
+def sim_pager_list_rules(server: SimulatorVaultServer) -> list[dict]:
+    with server.fixture_lock:
+        rules = [dict(r) for r in server.sim_pager_rules.values()]
+    rules.sort(key=lambda r: r["alarmKey"])
+    return rules
+
+
+def sim_pager_upsert_rule(server: SimulatorVaultServer, body: dict) -> tuple[int, dict]:
+    alarm_key = str(body.get("alarmKey") or "").strip()
+    severity = str(body.get("severity") or "p2").strip().lower()
+    if not alarm_key:
+        return (400, {"error": "alarmKey is required"})
+    now_ms = int(time.time() * 1000)
+    rule = {
+        "alarmKey": alarm_key,
+        "severity": severity,
+        "updatedAt": now_ms,
+        "updatedBy": "relay-demo",
+    }
+    with server.fixture_lock:
+        server.sim_pager_rules[alarm_key] = rule
+    return (200, {"rule": dict(rule)})
+
+
+def codex_fixture_subagent_detail(parent_session_id: str, agent_id: str, provider: str) -> dict:
+    now = sim_now_iso()
+    return {
+        "thread": {
+            "id": agent_id,
+            "provider": provider or "claude",
+            "workspaceId": "poc-vault",
+            "title": f"Subagent {agent_id}",
+            "preview": "Audited workspace files and verified simulator fixture routes.",
+            "updatedAt": now,
+            "createdAt": now,
+            "messageCount": 2,
+            "kind": "task",
+        },
+        "messages": [
+            {
+                "role": "user",
+                "text": f"Inspect simulator routes for parent thread {parent_session_id}.",
+                "timestamp": now,
+            },
+            {
+                "role": "assistant",
+                "text": "Checked all workspace files and verified pricing.ts and launch-checklist.html.",
+                "timestamp": now,
+            },
+        ],
+        "jobs": [],
     }
 
 
@@ -1372,6 +2218,16 @@ _SIM_FS_TREE = {
                 "build.log": {"kind": "file", "content_fn": _sim_big_log,
                               "mime": "text/plain; charset=utf-8", "isText": True},
             }},
+            "ops": {"kind": "dir", "children": {
+                "deploy-poc": {"kind": "file", "content": b"#!/usr/bin/env python3\n# Simulator deploy script stub\nprint('deploy-poc ok')\n",
+                               "mime": "text/x-python; charset=utf-8", "isText": True},
+            }},
+            "pocs": {"kind": "dir", "children": {
+                "launch-checklist": {"kind": "dir", "children": {
+                    "index.html": {"kind": "file", "content": _SIM_LIVE_PREVIEW,
+                                   "mime": "text/html; charset=utf-8", "isText": True},
+                }},
+            }},
         },
     },
     "scratch": {"kind": "dir", "children": {
@@ -1379,7 +2235,18 @@ _SIM_FS_TREE = {
                       "mime": "text/plain; charset=utf-8", "isText": True},
     }},
     "sigiq": {"kind": "dir", "children": {
-        "ai-tutor": {"kind": "dir", "children": {}},
+        "ai-tutor": {"kind": "dir", "children": {
+            "readme.md": {"kind": "file", "content": b"# AI Tutor\n\nSimulator workspace sample.\n",
+                          "mime": "text/markdown; charset=utf-8", "isText": True},
+        }},
+        "leap-workbench": {"kind": "dir", "children": {
+            "readme.md": {"kind": "file", "content": b"# Leap Workbench\n\nSimulator workspace sample.\n",
+                          "mime": "text/markdown; charset=utf-8", "isText": True},
+        }},
+        "data-readiness": {"kind": "dir", "children": {
+            "readme.md": {"kind": "file", "content": b"# Data Readiness\n\nSimulator workspace sample.\n",
+                          "mime": "text/markdown; charset=utf-8", "isText": True},
+        }},
     }},
 }
 
@@ -1404,6 +2271,20 @@ def sim_fs_node(requested: str) -> dict | None:
             return None
         node = children[segment]
     return node
+
+
+def sim_fs_resolve_node(requested: str) -> dict | None:
+    node = sim_fs_node(requested)
+    if node is not None:
+        return node
+    target = _sim_norm_path(requested)
+    if "/.relay/worktrees/" in target:
+        prefix, _, rest = target.partition("/.relay/worktrees/")
+        parts = [p for p in rest.split("/") if p]
+        if len(parts) >= 2:
+            mapped = f"{prefix}/{'/'.join(parts[1:])}"
+            return sim_fs_node(mapped)
+    return None
 
 
 def sim_fs_content(node: dict) -> bytes:
@@ -1453,7 +2334,7 @@ def codex_fixture_fs_list(requested: str, query: dict) -> dict | None:
                 "modifiedAt": "2026-08-09T00:00:00.000Z",
                 "workspaceId": workspace_id,
                 "workspaceName": workspace_name,
-                "hasGit": name == "ai-tutor",
+                "hasGit": child_rel in {"poc-vault", "sigiq", "sigiq/ai-tutor", "sigiq/leap-workbench"},
                 "isRegistered": child_rel in registered,
             })
         else:

@@ -248,6 +248,7 @@ struct RelayPreviewsView: View {
     @StateObject private var model: RelayPreviewsModel
     @State private var artifactRequest: CodexJobArtifact?
     @State private var remotePreviewRequest: RelayRemotePreviewRequest?
+    @Environment(\.relayTheme) private var theme
 
     init(
         identityStore: ClientIdentityStore,
@@ -268,12 +269,14 @@ struct RelayPreviewsView: View {
 
     var body: some View {
         workspaceResults
-        .background(AppTheme.bgCanvas.ignoresSafeArea())
+        .background(theme.surface0.ignoresSafeArea())
         .fullScreenCover(item: $artifactRequest) { artifact in
             RelayArtifactViewer(artifact: artifact, client: client, identityStore: identityStore)
+                .environment(\.relayTheme, theme)
         }
         .fullScreenCover(item: $remotePreviewRequest) { request in
             RelayRemotePreviewViewer(request: request, client: client, identityStore: identityStore)
+                .environment(\.relayTheme, theme)
         }
         // Runs on every visit to the tab. With a cached result that is a quiet
         // revalidation, not a spinner.
@@ -294,32 +297,34 @@ struct RelayPreviewsView: View {
     private var workspaceResults: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
+                HStack(spacing: 10) {
                     Text("Previews")
-                        .font(AppTheme.uiFont(size: 24, weight: .semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(RelayTheme.editorialSerif(28, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                     RelayInfoButton(
                         title: "Previews",
                         message: "Review files and live app links produced by sessions on your connected machine. Each output stays linked to the workspace that created it. Showing outputs found in the latest 100 jobs. Live app links work while the app is running on the connected machine."
                     )
                     Spacer()
-                    Button { Task { await model.refresh() } } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(model.isLoading ? AppTheme.textFaint : AppTheme.textSecondary)
-                    .disabled(model.isLoading || !workspaceAccessIsAvailable)
-                    .accessibilityLabel("Refresh workspace results")
-                    .accessibilityIdentifier("relay-workspace-previews-refresh")
-                    if let onClose {
-                        Button(action: onClose) {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                                .background(AppTheme.textPrimary.opacity(0.07), in: Circle())
+                    RelayGlassGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button { Task { await model.refresh() } } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(model.isLoading ? theme.foregroundExtraMuted : theme.foreground)
+                                    .frame(width: 38, height: 38)
+                                    .relayFloatingChrome(in: Circle(), fillOpacity: 0.92, shadowRadius: 8)
+                                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.isLoading || !workspaceAccessIsAvailable)
+                            .accessibilityLabel("Refresh workspace results")
+                            .accessibilityIdentifier("relay-workspace-previews-refresh")
+                            if let onClose {
+                                RelayCloseButton(accessibilityLabel: "Back to chat", action: onClose)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .accessibilityLabel("Back to chat")
                     }
                 }
 
@@ -329,12 +334,14 @@ struct RelayPreviewsView: View {
                     loadedContent(results)
                 } else if let failure = model.failure, !model.isLoading {
                     StatusCard(symbol: failureSymbol(failure), title: failure.title, message: failure.message)
-                    Button("Try again") { Task { await model.refresh() } }
-                        .buttonStyle(RelayPrimaryButtonStyle())
-                        .accessibilityIdentifier("relay-previews-retry")
+                    RelayButton("Try again", variant: .primary, isFullWidth: true) {
+                        Task { await model.refresh() }
+                    }
+                    .accessibilityIdentifier("relay-previews-retry")
                 } else {
                     ProgressView("Loading workspace results…")
-                        .tint(AppTheme.accent)
+                        .tint(theme.accent)
+                        .foregroundStyle(theme.foregroundMuted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 28)
                 }
@@ -357,13 +364,19 @@ struct RelayPreviewsView: View {
         if !results.isEmpty || model.isLoading || model.failure != nil {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 if !results.isEmpty {
-                    RelayCapsLabel(text: "Recent workspace outputs")
+                    Text("Recent workspace outputs")
+                        .font(RelayTheme.sectionFont)
+                        .foregroundStyle(theme.foregroundMuted)
                 }
                 Spacer(minLength: 0)
                 if model.isLoading {
-                    RelayCapsLabel(text: "Updating")
+                    Text("Updating")
+                        .font(RelayTheme.footnoteFont)
+                        .foregroundStyle(theme.foregroundExtraMuted)
                 } else if model.failure != nil {
-                    RelayCapsLabel(text: "Not updated", color: AppTheme.statusWarn)
+                    Text("Not updated")
+                        .font(RelayTheme.footnoteFont)
+                        .foregroundStyle(theme.statusWarning)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -372,19 +385,19 @@ struct RelayPreviewsView: View {
         if let failure = model.failure, !model.isLoading {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(failure.title). \(failure.message)")
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.foregroundMuted)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Try again") { Task { await model.refresh() } }
-                    .buttonStyle(RelayOutlineButtonStyle())
-                    .accessibilityIdentifier("relay-previews-retry")
+                RelayButton("Try again", variant: .outline, isFullWidth: true) {
+                    Task { await model.refresh() }
+                }
+                .accessibilityIdentifier("relay-previews-retry")
             }
         }
 
         if results.isEmpty {
             StatusCard(symbol: "doc.richtext", title: "No preview outputs yet", message: "Files and live app links produced by your sessions will appear here. Start a session in a workspace and ask for an output or app preview.")
-            Button("Open Workspaces", action: onOpenWorkspaces)
-                .buttonStyle(RelayPrimaryButtonStyle())
+            RelayButton("Open Workspaces", variant: .primary, isFullWidth: true, action: onOpenWorkspaces)
                 .accessibilityIdentifier("relay-previews-open-workspaces")
         } else {
             LazyVStack(alignment: .leading, spacing: 24) {
@@ -398,72 +411,105 @@ struct RelayPreviewsView: View {
     }
 
     private func resultCard(_ result: WorkspacePreviewResult) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(result.workspaceLabel)
-                    .font(AppTheme.uiFont(size: 12, weight: .medium))
-                    .foregroundStyle(AppTheme.accent)
-                Text(result.title)
-                    .font(AppTheme.uiFont(size: 16, weight: .medium))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(2)
-                if let date = result.job.completedAt ?? result.job.updatedAt ?? result.job.createdAt {
-                    Text(date.formatted(date: .abbreviated, time: .shortened))
-                        .font(AppTheme.uiFont(size: 12))
-                        .foregroundStyle(AppTheme.textTertiary)
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(result.workspaceLabel)
+                            .font(RelayTheme.uiFont(12.5, weight: .semibold))
+                            .foregroundStyle(theme.accent)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        if let date = result.job.completedAt ?? result.job.updatedAt ?? result.job.createdAt {
+                            Text(date.formatted(date: .abbreviated, time: .shortened))
+                                .font(RelayTheme.footnoteFont)
+                                .foregroundStyle(theme.foregroundExtraMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                    Text(result.title)
+                        .font(RelayTheme.uiFont(16, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(2)
                 }
-            }
-            ForEach(result.job.artifacts) { artifact in
-                Button { artifactRequest = artifact } label: {
-                    outputRow(
-                        title: artifact.title?.trimmedNonEmpty ?? artifact.filename,
-                        subtitle: artifact.filename,
-                        symbol: "doc.richtext"
-                    )
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+
+                ForEach(result.job.artifacts) { artifact in
+                    RelaySettingsDivider().padding(.leading, 16)
+                    Button { artifactRequest = artifact } label: {
+                        outputRow(
+                            title: artifact.title?.trimmedNonEmpty ?? artifact.filename,
+                            subtitle: artifact.filename,
+                            symbol: "doc.richtext"
+                        )
+                    }
+                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                    .accessibilityLabel("Open output \(artifact.title?.trimmedNonEmpty ?? artifact.filename)")
+                    .accessibilityIdentifier("relay-workspace-preview-artifact-\(artifact.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open output \(artifact.title?.trimmedNonEmpty ?? artifact.filename)")
-                .accessibilityIdentifier("relay-workspace-preview-artifact-\(artifact.id)")
-            }
-            ForEach(result.liveURLs, id: \.absoluteString) { url in
-                Button {
-                    remotePreviewRequest = RelayRemotePreviewRequest(jobID: result.job.id, sourceURL: url)
-                } label: {
-                    outputRow(title: "Open live app", subtitle: url.absoluteString, symbol: "safari")
+
+                ForEach(result.liveURLs, id: \.absoluteString) { url in
+                    RelaySettingsDivider().padding(.leading, 16)
+                    Button {
+                        remotePreviewRequest = RelayRemotePreviewRequest(jobID: result.job.id, sourceURL: url)
+                    } label: {
+                        outputRow(title: "Open live app", subtitle: url.absoluteString, symbol: "safari")
+                    }
+                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                    .accessibilityIdentifier("relay-workspace-preview-live-\(result.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("relay-workspace-preview-live-\(result.id)")
-            }
-            Button { onOpenJob(result.job) } label: {
-                Label("View source job", systemImage: "bubble.left.and.text.bubble.right")
-                    .font(AppTheme.uiFont(size: 13, weight: .medium))
-                    .foregroundStyle(AppTheme.textSecondary)
+
+                RelaySettingsDivider().padding(.leading, 16)
+                Button { onOpenJob(result.job) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bubble.left.and.text.bubble.right")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text("View source job")
+                            .font(RelayTheme.uiFont(13.5, weight: .medium))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                    }
+                    .foregroundStyle(theme.foregroundMuted)
+                    .padding(.horizontal, 16)
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                .accessibilityIdentifier("relay-workspace-preview-source-\(result.id)")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("relay-workspace-preview-source-\(result.id)")
-            Divider().overlay(AppTheme.hairline)
         }
         .accessibilityIdentifier("relay-workspace-preview-result-\(result.id)")
     }
 
     private func outputRow(title: String, subtitle: String, symbol: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 24)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(AppTheme.uiFont(size: 14, weight: .medium))
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(theme.accent)
+                .frame(width: 32, height: 32)
+                .background(theme.accent.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(RelayTheme.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(2)
                 Text(subtitle)
-                    .font(AppTheme.uiFont(size: 12))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.foregroundExtraMuted)
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
             Spacer(minLength: 8)
             Image(systemName: "arrow.up.right")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(theme.foregroundExtraMuted)
         }
-        .foregroundStyle(AppTheme.textPrimary)
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        .background(AppTheme.textPrimary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -473,21 +519,25 @@ struct StatusCard: View {
     let title: String
     let message: String
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(AppTheme.textSecondary)
-            Text(title)
-                .font(AppTheme.uiFont(size: 15, weight: .medium))
-                .foregroundStyle(AppTheme.textPrimary)
-            Text(message)
-                .font(AppTheme.uiFont(size: 13))
-                .foregroundStyle(AppTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    @Environment(\.relayTheme) private var theme
 
+    var body: some View {
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(theme.accent)
+                Text(title)
+                    .font(RelayTheme.editorialSerif(20, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                Text(message)
+                    .font(RelayTheme.uiFont(14, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(2)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

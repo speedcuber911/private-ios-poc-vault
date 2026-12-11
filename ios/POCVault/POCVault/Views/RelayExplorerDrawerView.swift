@@ -207,10 +207,9 @@ struct RelayExplorerDrawerView: View {
 
     // MARK: - Top Header Bar
 
-    /// Three views of the workspace as one segmented control, with the count
-    /// each one holds; the close button sits apart on the trailing edge.
+    /// Apple-style floating capsule segmented switcher paired with a floating circular close control.
     private var topHeaderBar: some View {
-        HStack(spacing: RelaySpace.sm) {
+        HStack(alignment: .center, spacing: 10) {
             RelaySegmentedControl(
                 segments: RelayExplorerTab.allCases.map { tab in
                     let count = count(for: tab)
@@ -221,7 +220,9 @@ struct RelayExplorerDrawerView: View {
                         accessibilityIdentifier: "relay-explorer-tab-\(tab.rawValue)"
                     )
                 },
-                selection: selectedTab
+                selection: selectedTab,
+                height: 38,
+                style: .pill
             ) { tab in
                 selectedTab = tab
             }
@@ -233,13 +234,12 @@ struct RelayExplorerDrawerView: View {
             }
             .accessibilityIdentifier("relay-explorer-close")
         }
-        .padding(.leading, RelaySpace.md)
-        .padding(.trailing, RelaySpace.xs)
-        .frame(height: 56)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .frame(minHeight: 54, alignment: .center)
         .background(theme.surface0)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
     }
 
     private func count(for tab: RelayExplorerTab) -> Int {
@@ -531,7 +531,7 @@ private struct RelayExplorerFilesTab: View {
                     Task { await viewModel.navigate(to: parent.path) }
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(theme.foreground)
                         .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                         .contentShape(Rectangle())
@@ -540,38 +540,44 @@ private struct RelayExplorerFilesTab: View {
                 .accessibilityLabel("Back to \(parent.title)")
             }
 
-            Menu {
-                ForEach(Array(crumbs.dropLast().reversed())) { crumb in
-                    Button {
-                        Task { await viewModel.navigate(to: crumb.path) }
-                    } label: {
-                        Label(crumb.title, systemImage: "folder")
-                    }
+            let folderLabel = HStack(spacing: 9) {
+                if isRoot {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 19.5, weight: .regular))
+                        .foregroundStyle(theme.accent.opacity(0.92))
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    if isRoot {
-                        Image(systemName: "folder")
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(theme.foregroundMuted)
-                    }
-                    Text(current?.title ?? "Workspace")
-                        .font(RelayTheme.uiFont(15, weight: .semibold))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if !isRoot {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(theme.foregroundExtraMuted)
-                    }
+                Text(current?.title ?? "Workspace")
+                    .font(RelayTheme.uiFont(16.5, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !isRoot {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.foregroundMuted)
                 }
-                .frame(minHeight: RelayHitTarget.minimum)
-                .contentShape(Rectangle())
             }
-            .disabled(isRoot)
-            .padding(.leading, isRoot ? RelaySpace.lg : 0)
-            .accessibilityLabel("Folder: \(current?.title ?? "Workspace")")
+            .frame(minHeight: RelayHitTarget.minimum)
+            .contentShape(Rectangle())
+
+            if isRoot {
+                folderLabel
+                    .padding(.leading, RelaySpace.lg)
+                    .accessibilityLabel("Folder: \(current?.title ?? "Workspace")")
+            } else {
+                Menu {
+                    ForEach(Array(crumbs.dropLast().reversed())) { crumb in
+                        Button {
+                            Task { await viewModel.navigate(to: crumb.path) }
+                        } label: {
+                            Label(crumb.title, systemImage: "folder")
+                        }
+                    }
+                } label: {
+                    folderLabel
+                }
+                .accessibilityLabel("Folder: \(current?.title ?? "Workspace")")
+            }
 
             Spacer(minLength: RelaySpace.sm)
 
@@ -579,9 +585,9 @@ private struct RelayExplorerFilesTab: View {
                 showsHiddenFolders.toggle()
             } label: {
                 Image(systemName: showsHiddenFolders ? "eye" : "eye.slash")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(showsHiddenFolders ? theme.foreground : theme.foregroundMuted)
-                    .frame(width: 40, height: RelayHitTarget.minimum)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(showsHiddenFolders ? theme.accent : theme.foreground.opacity(0.80))
+                    .frame(width: 44, height: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -591,9 +597,9 @@ private struct RelayExplorerFilesTab: View {
                 Task { await viewModel.refresh() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 40, height: RelayHitTarget.minimum)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(theme.foreground.opacity(0.80))
+                    .frame(width: 44, height: RelayHitTarget.minimum)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -602,14 +608,14 @@ private struct RelayExplorerFilesTab: View {
             .accessibilityLabel("Refresh folder")
             .padding(.trailing, RelaySpace.xs)
         }
-        .frame(height: 48)
+        .frame(height: 52)
         .background(theme.surface0)
     }
 
     private var searchBar: some View {
-        HStack(spacing: RelaySpace.sm) {
+        HStack(spacing: RelaySpace.sm + 2) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .regular))
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(filterFocused ? theme.foreground : theme.foregroundMuted)
             TextField(
                 "Filter",
@@ -626,21 +632,28 @@ private struct RelayExplorerFilesTab: View {
             if !viewModel.searchText.isEmpty {
                 Button { viewModel.searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
+                        .font(.system(size: 17))
                         .foregroundStyle(theme.foregroundExtraMuted)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear filter")
             }
         }
-        .padding(.leading, RelaySpace.md)
-        .padding(.trailing, RelaySpace.xs)
-        .frame(height: 40)
-        .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
+        .padding(.leading, RelaySpace.md + 2)
+        .padding(.trailing, viewModel.searchText.isEmpty ? RelaySpace.md : RelaySpace.xs)
+        .frame(height: 38)
+        .background(theme.fieldFill, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(
+                    filterFocused ? theme.accent.opacity(0.45) : theme.border.opacity(0.65),
+                    lineWidth: 0.65
+                )
+        }
         .padding(.horizontal, RelaySpace.lg)
-        .padding(.bottom, RelaySpace.sm)
+        .padding(.bottom, RelaySpace.md)
     }
 
     private var filesList: some View {
@@ -658,8 +671,8 @@ private struct RelayExplorerFilesTab: View {
                         Button("Retry") {
                             Task { await viewModel.refresh() }
                         }
-                        .font(RelayTheme.uiFont(12, weight: .medium))
-                        .foregroundStyle(theme.accentBright)
+                        .font(RelayTheme.uiFont(12, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                     }
                     .padding(12)
                     .background(theme.statusDangerTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -676,9 +689,34 @@ private struct RelayExplorerFilesTab: View {
                         emptyFolderState
                     }
                 } else {
-                    ForEach(displayedEntries) { entry in
-                        fileRow(entry)
+                    let listShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    VStack(spacing: 0) {
+                        ForEach(Array(displayedEntries.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(theme.border.opacity(0.65))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, 57)
+                            }
+                            fileRow(entry)
+                        }
                     }
+                    .background(theme.surface1, in: listShape)
+                    .clipShape(listShape)
+                    .overlay {
+                        listShape.strokeBorder(
+                            LinearGradient(
+                                colors: theme.isDark
+                                    ? [Color.white.opacity(0.08), Color.white.opacity(0.015)]
+                                    : [Color.black.opacity(0.05), Color.black.opacity(0.09)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                    }
+                    .padding(.horizontal, RelaySpace.lg)
+                    .padding(.top, 2)
 
                     if !showsHiddenFolders && viewModel.searchText.trimmedNonEmpty == nil && viewModel.hiddenFolderCount > 0 {
                         Button {
@@ -706,8 +744,8 @@ private struct RelayExplorerFilesTab: View {
                                     ProgressView().controlSize(.small).tint(theme.foregroundMuted)
                                 } else {
                                     Text("Load more files")
-                                        .font(RelayTheme.uiFont(13, weight: .medium))
-                                        .foregroundStyle(theme.accentBright)
+                                        .font(RelayTheme.uiFont(13.5, weight: .semibold))
+                                        .foregroundStyle(theme.accent)
                                 }
                             }
                             .frame(maxWidth: .infinity)
@@ -737,14 +775,14 @@ private struct RelayExplorerFilesTab: View {
                 onSelectFile(entry)
             }
         } label: {
-            HStack(spacing: RelaySpace.md) {
+            HStack(spacing: 13) {
                 Image(systemName: icon.symbol)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(icon.color)
-                    .frame(width: 24)
+                    .frame(width: 28)
 
                 Text(entry.displayName)
-                    .font(RelayTheme.uiFont(15, weight: .regular))
+                    .font(RelayTheme.uiFont(15.5, weight: .regular))
                     .foregroundStyle(entry.readDenied ? theme.foregroundExtraMuted : theme.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -753,16 +791,16 @@ private struct RelayExplorerFilesTab: View {
                 if entry.isDirectory {
                     if entry.hasGit {
                         Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.foregroundExtraMuted)
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(theme.foregroundMuted)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 } else if entry.readDenied {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
                 } else if let sizeLabel = entry.sizeLabel {
                     Text(sizeLabel)
                         .font(RelayTheme.footnoteFont)
@@ -771,8 +809,8 @@ private struct RelayExplorerFilesTab: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, RelaySpace.lg)
-            .frame(minHeight: 48)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
             .contentShape(Rectangle())
             .opacity(entry.readDenied ? 0.55 : 1)
         }
@@ -799,24 +837,20 @@ private struct RelayExplorerFilesTab: View {
     }
 
     private var emptyFolderState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: viewModel.searchText.trimmedNonEmpty != nil ? "magnifyingglass" : "folder")
-                .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(theme.foregroundExtraMuted)
-            Text(viewModel.searchText.trimmedNonEmpty != nil ? "No matching files" : "Empty folder")
-                .font(RelayTheme.uiFont(15, weight: .medium))
-                .foregroundStyle(theme.foreground)
-            if viewModel.searchText.trimmedNonEmpty == nil && !showsHiddenFolders && viewModel.hiddenFolderCount > 0 {
-                Button("Show hidden folders") {
-                    showsHiddenFolders = true
-                }
-                .font(RelayTheme.uiFont(13, weight: .medium))
-                .foregroundStyle(theme.accentBright)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 64)
-        .padding(.horizontal, 28)
+        let isSearching = viewModel.searchText.trimmedNonEmpty != nil
+        let canRevealHidden = !isSearching && !showsHiddenFolders && viewModel.hiddenFolderCount > 0
+        return RelayEmptyStateView(
+            isSearching ? "No matching files" : "Empty folder",
+            detail: isSearching
+                ? "Nothing here matches \u{201C}\(viewModel.searchText)\u{201D}."
+                : (canRevealHidden
+                    ? (viewModel.hiddenFolderCount == 1 ? "1 hidden folder is concealed." : "\(viewModel.hiddenFolderCount) hidden folders are concealed.")
+                    : nil),
+            systemImage: isSearching ? "magnifyingglass" : "folder",
+            actionTitle: canRevealHidden ? "Show hidden folders" : nil,
+            action: canRevealHidden ? { showsHiddenFolders = true } : nil
+        )
+        .padding(.top, 44)
     }
 }
 
@@ -843,12 +877,12 @@ private enum RelayFileIconResolver {
     static func resolve(for entry: CodexWorkspaceDirectoryEntry, theme: RelayThemePalette) -> Icon {
         if entry.isDirectory {
             return Icon(
-                symbol: "folder",
-                color: entry.isHiddenFolder ? theme.foregroundExtraMuted : theme.foregroundMuted
+                symbol: "folder.fill",
+                color: entry.isHiddenFolder ? theme.foregroundExtraMuted : theme.accent.opacity(0.85)
             )
         }
         if entry.readDenied {
-            return Icon(symbol: "lock.doc", color: theme.foregroundExtraMuted)
+            return Icon(symbol: "doc.text", color: theme.foregroundExtraMuted)
         }
         return resolve(fileName: entry.displayName, category: entry.fileCategory, theme: theme)
     }
@@ -919,7 +953,7 @@ struct RelayWorkspaceFileSheet: View {
 
     private static let chunkByteCount: Int64 = 512 * 1024
     private static let gutterWidth: CGFloat = 44
-    private static let lineHeight: CGFloat = 21
+    private static let lineHeight: CGFloat = 22
     private static let sliceSize = 60
 
     var body: some View {
@@ -928,7 +962,7 @@ struct RelayWorkspaceFileSheet: View {
             sheetBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(theme.surface0.ignoresSafeArea())
+        .relaySheetChrome(detents: [.large])
         .task(id: target.path) {
             guard !target.isWebRendered && !target.readDenied else { return }
             await loadFile()
@@ -939,131 +973,106 @@ struct RelayWorkspaceFileSheet: View {
     }
 
     private var sheetHeader: some View {
-        let icon = RelayFileIconResolver.resolve(fileName: target.displayName, theme: theme)
-        return VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: icon.symbol)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(icon.color)
-                    .frame(width: 22)
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                target.displayName,
+                subtitle: target.relativePath,
+                onClose: { dismiss() }
+            )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(target.displayName)
-                        .font(RelayTheme.uiFont(15, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                    Text(target.relativePath)
-                        .font(RelayTheme.monoFont(11))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                        .background(theme.surface2, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close file")
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-
-            // Action strip
-            HStack(spacing: 8) {
-                Button {
-                    let ref = RelayExplorerDrawerView.formatChatFileReference(
-                        target.relativePath.trimmedNonEmpty ?? target.displayName
-                    )
-                    dismiss()
-                    if !ref.isEmpty {
-                        onAttachToChat(ref)
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus.bubble")
-                            .font(.system(size: 12, weight: .medium))
-                        Text("Add to chat")
-                            .font(RelayTheme.uiFont(12, weight: .medium))
-                    }
-                    .foregroundStyle(theme.accentForeground)
-                    .padding(.horizontal, 11)
-                    .frame(height: 30)
-                    .background(theme.accent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("relay-file-sheet-add-to-chat")
-
-                if !text.isEmpty {
+            // Floating Liquid Glass capsule action strip
+            RelayGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
                     Button {
-                        UIPasteboard.general.string = text
-                        didCopy = true
-                        copyResetTask?.cancel()
-                        copyResetTask = Task {
-                            try? await Task.sleep(for: .seconds(1.5))
-                            guard !Task.isCancelled else { return }
-                            didCopy = false
+                        let ref = RelayExplorerDrawerView.formatChatFileReference(
+                            target.relativePath.trimmedNonEmpty ?? target.displayName
+                        )
+                        dismiss()
+                        if !ref.isEmpty {
+                            onAttachToChat(ref)
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(didCopy ? theme.statusSuccess : theme.foregroundMuted)
-                            Text(didCopy ? "Copied" : "Copy")
-                                .font(RelayTheme.uiFont(12, weight: .medium))
-                                .foregroundStyle(theme.foreground)
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.bubble")
+                                .font(.system(size: 16, weight: .medium))
+                            Text("Add to chat")
+                                .font(RelayTheme.uiFont(14, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(theme.surface2, in: Capsule())
+                        .foregroundStyle(theme.accentForeground)
+                        .padding(.horizontal, 15)
+                        .frame(height: 38)
+                        .background(theme.accent, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                }
+                    .accessibilityIdentifier("relay-file-sheet-add-to-chat")
 
-                Spacer(minLength: 4)
-
-                if target.isMarkdown && !text.isEmpty {
-                    Button {
-                        showRawMarkdown.toggle()
-                    } label: {
-                        Image(systemName: showRawMarkdown ? "doc.richtext" : "curlybraces")
-                            .font(.system(size: 13))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .frame(width: 30, height: 30)
-                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    if !text.isEmpty {
+                        Button {
+                            UIPasteboard.general.string = text
+                            didCopy = true
+                            copyResetTask?.cancel()
+                            copyResetTask = Task {
+                                try? await Task.sleep(for: .seconds(1.5))
+                                guard !Task.isCancelled else { return }
+                                didCopy = false
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundStyle(didCopy ? theme.accent : theme.foregroundMuted)
+                                Text(didCopy ? "Copied" : "Copy")
+                                    .font(RelayTheme.uiFont(14, weight: .medium))
+                                    .foregroundStyle(theme.foreground)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 15)
+                            .frame(height: 38)
+                            .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 6)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(showRawMarkdown ? "Show rendered markdown" : "Show raw markdown")
-                }
 
-                if !target.isImage && !target.isWebRendered && (!target.isMarkdown || showRawMarkdown) {
-                    Button {
-                        wrapLines.toggle()
-                    } label: {
-                        Image(systemName: "arrow.turn.down.left")
-                            .font(.system(size: 13))
-                            .foregroundStyle(wrapLines ? theme.foreground : theme.foregroundMuted)
-                            .frame(width: 30, height: 30)
-                            .background(
-                                wrapLines ? theme.interactionHighlight : theme.surface2,
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
+                    Spacer(minLength: 4)
+
+                    if target.isMarkdown && !text.isEmpty {
+                        Button {
+                            showRawMarkdown.toggle()
+                        } label: {
+                            Image(systemName: showRawMarkdown ? "doc.richtext" : "curlybraces")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(showRawMarkdown ? theme.accent : theme.foregroundMuted)
+                                .frame(width: 38, height: 38)
+                                .relayFloatingChrome(in: Circle(), fillOpacity: 0.90, shadowRadius: 6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showRawMarkdown ? "Show rendered markdown" : "Show raw markdown")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(wrapLines ? "Disable line wrap" : "Wrap long lines")
+
+                    if !target.isImage && !target.isWebRendered && (!target.isMarkdown || showRawMarkdown) {
+                        Button {
+                            wrapLines.toggle()
+                        } label: {
+                            Image(systemName: "arrow.turn.down.left")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(wrapLines ? theme.accent : theme.foregroundMuted)
+                                .frame(width: 38, height: 38)
+                                .relayFloatingChrome(in: Circle(), fillOpacity: 0.90, shadowRadius: 6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(wrapLines ? "Disable line wrap" : "Wrap long lines")
+                    }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
         }
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
+            Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
         }
     }
 
@@ -1097,11 +1106,10 @@ struct RelayWorkspaceFileSheet: View {
                     .font(RelayTheme.uiFont(13))
                     .foregroundStyle(theme.foregroundMuted)
                     .multilineTextAlignment(.center)
-                Button("Try again") {
+                RelayButton("Try again", variant: .secondary, size: .sm) {
                     Task { await loadFile() }
                 }
-                .font(RelayTheme.uiFont(13, weight: .medium))
-                .foregroundStyle(theme.accentBright)
+                .padding(.top, 4)
             }
             .padding(28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1163,12 +1171,18 @@ struct RelayWorkspaceFileSheet: View {
                                     .font(RelayTheme.monoFont(12))
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.leading, 6)
+                                    .padding(.leading, 8)
                                     .padding(.trailing, 12)
                                     .padding(.vertical, 2)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .frame(minHeight: Self.lineHeight)
+                            .overlay(alignment: .leading) {
+                                Rectangle()
+                                    .fill(theme.border.opacity(0.65))
+                                    .frame(width: 0.5)
+                                    .padding(.leading, Self.gutterWidth - 0.5)
+                            }
                         }
                     } else {
                         let slices = chunkIndices(count: lines.count, size: Self.sliceSize)
@@ -1186,7 +1200,7 @@ struct RelayWorkspaceFileSheet: View {
                                 }
                                 .frame(width: Self.gutterWidth)
                                 .overlay(alignment: .trailing) {
-                                    Rectangle().fill(theme.border).frame(width: 1)
+                                    Rectangle().fill(theme.border.opacity(0.65)).frame(width: 0.5)
                                 }
 
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1229,8 +1243,8 @@ struct RelayWorkspaceFileSheet: View {
                         ProgressView().controlSize(.small).tint(theme.foregroundMuted)
                     } else {
                         Text("Load more")
-                            .font(RelayTheme.uiFont(13, weight: .medium))
-                            .foregroundStyle(theme.accentBright)
+                            .font(RelayTheme.uiFont(13.5, weight: .semibold))
+                            .foregroundStyle(theme.accent)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1239,7 +1253,7 @@ struct RelayWorkspaceFileSheet: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .overlay(alignment: .top) {
-                Rectangle().fill(theme.border).frame(height: 1)
+                Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
             }
         }
     }
@@ -1420,24 +1434,15 @@ private struct RelayExplorerPreviewsTab: View {
                         }
                     }
                 } else if let failure = model.failure, !model.isLoading {
-                    VStack(spacing: 12) {
-                        emptyState(
-                            symbol: failure.isUnreachable ? "desktopcomputer.trianglebadge.exclamationmark" : "exclamationmark.triangle",
-                            title: failure.title,
-                            message: failure.message
-                        )
-                        Button {
-                            Task { await model.refresh() }
-                        } label: {
-                            Text("Try again")
-                                .font(RelayTheme.uiFont(13, weight: .medium))
-                                .foregroundStyle(theme.foreground)
-                                .padding(.horizontal, 16)
-                                .frame(height: 36)
-                                .background(theme.surface2, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
+                    RelayEmptyStateView(
+                        failure.title,
+                        detail: failure.message,
+                        systemImage: failure.isUnreachable ? "desktopcomputer.trianglebadge.exclamationmark" : "exclamationmark.triangle",
+                        actionTitle: "Try again"
+                    ) {
+                        Task { await model.refresh() }
                     }
+                    .padding(.top, 52)
                 } else {
                     VStack(spacing: 10) {
                         ProgressView().tint(theme.foregroundMuted)
@@ -1511,10 +1516,10 @@ private struct RelayExplorerPreviewsTab: View {
     /// A run that produced something to look at: what was asked, when, and the
     /// things it left behind, each one tap from opening.
     private func previewCard(_ result: WorkspacePreviewResult) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        RelaySettingsCard {
             VStack(alignment: .leading, spacing: 4) {
                 Text(result.title)
-                    .font(RelayTheme.uiFont(15, weight: .semibold))
+                    .font(RelayTheme.uiFont(15.5, weight: .semibold))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1535,12 +1540,13 @@ private struct RelayExplorerPreviewsTab: View {
             .padding(.bottom, RelaySpace.md)
 
             ForEach(result.job.artifacts) { artifact in
-                Rectangle().fill(theme.border).frame(height: 1).padding(.leading, RelaySpace.lg)
+                RelaySettingsDivider().padding(.leading, 66)
                 Button {
                     activeCover = .artifact(artifact)
                 } label: {
                     previewRow(
                         symbol: "doc.richtext",
+                        tint: theme.accent,
                         title: artifact.title?.trimmedNonEmpty ?? artifact.filename,
                         subtitle: artifact.filename
                     )
@@ -1549,12 +1555,13 @@ private struct RelayExplorerPreviewsTab: View {
             }
 
             ForEach(result.liveURLs, id: \.absoluteString) { url in
-                Rectangle().fill(theme.border).frame(height: 1).padding(.leading, RelaySpace.lg)
+                RelaySettingsDivider().padding(.leading, 66)
                 Button {
                     activeCover = .remotePreview(RelayRemotePreviewRequest(jobID: result.job.id, sourceURL: url))
                 } label: {
                     previewRow(
                         symbol: "safari",
+                        tint: theme.accent,
                         title: "Open running app",
                         subtitle: url.host().map { host in url.port.map { "\(host):\($0)" } ?? host } ?? url.absoluteString
                     )
@@ -1562,86 +1569,78 @@ private struct RelayExplorerPreviewsTab: View {
                 .buttonStyle(RelayExplorerRowButtonStyle(highlight: theme.interactionHighlight))
             }
 
-            Rectangle().fill(theme.border).frame(height: 1).padding(.leading, RelaySpace.lg)
+            RelaySettingsDivider().padding(.leading, 66)
             Button {
                 onOpenJob(result.job)
             } label: {
-                HStack(spacing: RelaySpace.md) {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 15))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 24)
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(theme.surface2)
+                            .frame(width: 36, height: 36)
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(theme.border.opacity(0.65), lineWidth: 0.6)
+                            }
+                        Image(systemName: "bubble.left")
+                            .font(.system(size: 16.5, weight: .medium))
+                            .foregroundStyle(theme.foregroundMuted)
+                    }
                     Text("Open the chat that made it")
-                        .font(RelayTheme.uiFont(15))
+                        .font(RelayTheme.uiFont(15.5, weight: .medium))
                         .foregroundStyle(theme.foreground)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(theme.foregroundExtraMuted)
                 }
-                .padding(.horizontal, RelaySpace.lg)
-                .frame(minHeight: 48)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 56)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RelayExplorerRowButtonStyle(highlight: theme.interactionHighlight))
         }
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
     }
 
-    private func previewRow(symbol: String, title: String, subtitle: String) -> some View {
-        HStack(spacing: RelaySpace.md) {
-            Image(systemName: symbol)
-                .font(.system(size: 15))
-                .foregroundStyle(theme.foregroundMuted)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
+    private func previewRow(symbol: String, tint: Color? = nil, title: String, subtitle: String) -> some View {
+        let iconTint = tint ?? theme.foregroundMuted
+        return HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(iconTint.opacity(0.15))
+                    .frame(width: 36, height: 36)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(iconTint.opacity(0.30), lineWidth: 0.65)
+                    }
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(iconTint)
+            }
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
-                    .font(RelayTheme.uiFont(15, weight: .regular))
+                    .font(RelayTheme.uiFont(15.5, weight: .medium))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(RelayTheme.monoFont(12))
+                    .font(RelayTheme.monoFont(12.5))
                     .foregroundStyle(theme.foregroundMuted)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "arrow.up.right")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(theme.foregroundExtraMuted)
         }
-        .padding(.horizontal, RelaySpace.lg)
-        .padding(.vertical, RelaySpace.md)
-        .frame(minHeight: 56)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(minHeight: 60)
         .contentShape(Rectangle())
     }
 
     private func emptyState(symbol: String, title: String, message: String) -> some View {
-        VStack(spacing: RelaySpace.sm) {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(theme.foregroundMuted)
-                .frame(width: 48, height: 48)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
-                .padding(.bottom, RelaySpace.xs)
-            Text(title)
-                .font(RelayTheme.headlineFont)
-                .foregroundStyle(theme.foreground)
-                .multilineTextAlignment(.center)
-            Text(message)
-                .font(RelayTheme.subheadlineFont)
-                .foregroundStyle(theme.foregroundMuted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: 300)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 72)
-        .padding(.horizontal, RelaySpace.xl)
+        RelayEmptyStateView(title, detail: message, systemImage: symbol)
+            .padding(.top, 52)
     }
 }

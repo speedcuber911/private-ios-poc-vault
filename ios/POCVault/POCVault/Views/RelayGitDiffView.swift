@@ -573,15 +573,15 @@ struct RelayGitDiffView: View {
                 activeSheet = .branchSwitcher
                 Task { await viewModel.loadBranches() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 18.5, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                     Text(viewModel.activeBranchName ?? (viewModel.isLoadingStatus ? "Loading…" : "HEAD"))
-                        .font(RelayTheme.uiFont(15, weight: .semibold))
+                        .font(RelayTheme.uiFont(16, weight: .semibold))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(.middle)
                     if let status = viewModel.status, status.ahead > 0 || status.behind > 0 {
                         HStack(spacing: 3) {
                             if status.ahead > 0 {
@@ -591,7 +591,7 @@ struct RelayGitDiffView: View {
                                 Text("↓\(status.behind)")
                             }
                         }
-                        .font(RelayTheme.monoFont(11, weight: .regular))
+                        .font(RelayTheme.monoFont(12, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                         .fixedSize()
                     }
@@ -609,10 +609,10 @@ struct RelayGitDiffView: View {
         }
         .padding(.leading, RelaySpace.md)
         .padding(.trailing, RelaySpace.lg)
-        .frame(height: 52)
+        .frame(height: 50)
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
+            Rectangle().fill(theme.border.opacity(0.55)).frame(height: 0.5)
         }
     }
 
@@ -632,15 +632,15 @@ struct RelayGitDiffView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: prIconName(for: pr.state))
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 16.5, weight: .medium))
                             .foregroundStyle(prTint(for: pr.state))
                         Text(pr.shortLabel)
-                            .font(RelayTheme.uiFont(14, weight: .medium))
+                            .font(RelayTheme.uiFont(14.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
+                    .padding(.horizontal, 13)
+                    .frame(height: 38)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -649,23 +649,23 @@ struct RelayGitDiffView: View {
                 Button {
                     activeSheet = .commit(pushDefault: false)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         if viewModel.isPerformingAction {
                             ProgressView()
                                 .controlSize(.mini)
                                 .tint(theme.foreground)
                         } else {
                             Image(systemName: "checkmark.circle")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(theme.foregroundMuted)
                         }
                         Text("Commit")
-                            .font(RelayTheme.uiFont(14, weight: .medium))
+                            .font(RelayTheme.uiFont(14.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
+                    .padding(.horizontal, 13)
+                    .frame(height: 38)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -675,8 +675,8 @@ struct RelayGitDiffView: View {
             }
 
             Rectangle()
-                .fill(theme.borderAccent)
-                .frame(width: 1, height: 20)
+                .fill(theme.border.opacity(0.85))
+                .frame(width: 0.5, height: 18)
 
             Menu {
                 if let pr {
@@ -725,14 +725,15 @@ struct RelayGitDiffView: View {
                 }
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 36, height: 38)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("More git actions")
         }
-        .background(theme.surface2, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
+        .padding(.horizontal, 2)
+        .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 6)
         .fixedSize()
     }
 
@@ -780,17 +781,21 @@ struct RelayGitDiffView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Text(viewModel.scope.title)
-                        .font(RelayTheme.uiFont(14, weight: .medium))
-                        .foregroundStyle(theme.foregroundMuted)
+                        .font(RelayTheme.uiFont(14.5, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: true, vertical: false)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.foregroundMuted)
                 }
-                .padding(.vertical, 6)
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 6)
+                .contentShape(Capsule())
             }
             .accessibilityLabel("Diff scope: \(viewModel.scope.title)")
 
@@ -840,13 +845,10 @@ struct RelayGitDiffView: View {
                 }
             }
         }
-        .padding(.leading, RelaySpace.lg)
+        .padding(.leading, RelaySpace.md + 2)
         .padding(.trailing, RelaySpace.sm)
         .frame(height: 44)
         .background(theme.surface0)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
     }
 
     private func toolbarIconButton(
@@ -858,28 +860,24 @@ struct RelayGitDiffView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(isActive ? theme.foreground : theme.foregroundMuted)
-                .frame(width: 38, height: 38)
-                .background(
-                    isActive ? theme.interactionHighlight : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-                .contentShape(Rectangle())
+                .font(.system(size: 19.5, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? theme.accent : theme.foreground.opacity(0.80))
+                .frame(width: 38, height: 42)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.4 : 1)
+        .opacity(isDisabled ? 0.35 : 1)
         .accessibilityLabel(accessibilityLabel)
     }
 
     private func actionNoticeBar(_ text: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle" : "checkmark.circle")
-                .font(.system(size: 12, weight: .medium))
+        HStack(spacing: 10) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 16.5, weight: .medium))
                 .foregroundStyle(isError ? theme.statusDanger : theme.statusSuccess)
             Text(text)
-                .font(RelayTheme.uiFont(12, weight: .regular))
+                .font(RelayTheme.uiFont(13.5, weight: .medium))
                 .foregroundStyle(theme.foreground)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -887,17 +885,17 @@ struct RelayGitDiffView: View {
                 viewModel.dismissNotice()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .background(isError ? theme.statusDangerTint : theme.statusSuccessTint)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
+            Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
         }
     }
 
@@ -1042,17 +1040,22 @@ struct RelayGitDiffView: View {
             )
         } else {
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(viewModel.commits) { commit in
+                RelaySettingsCard {
+                    ForEach(Array(viewModel.commits.enumerated()), id: \.element.id) { index, commit in
+                        if index > 0 {
+                            RelaySettingsDivider().padding(.leading, 16)
+                        }
                         Button {
                             activeSheet = .commitDiff(commit)
                         } label: {
                             commitRow(commit)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                     }
                 }
-                .padding(.bottom, 24)
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
             }
             .refreshable {
                 await viewModel.refresh()
@@ -1061,18 +1064,18 @@ struct RelayGitDiffView: View {
     }
 
     private func commitRow(_ commit: RelayGitCommit) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             Text(commit.shortSha)
-                .font(RelayTheme.monoFont(11, weight: .medium))
-                .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 6)
+                .font(RelayTheme.monoFont(11.5, weight: .medium))
+                .foregroundStyle(theme.accent)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(theme.surface2, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(theme.surface2, in: Capsule())
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(commit.subject.trimmedNonEmpty ?? "(no commit message)")
-                    .font(RelayTheme.uiFont(14, weight: .regular))
+                    .font(RelayTheme.uiFont(15, weight: .medium))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -1090,22 +1093,19 @@ struct RelayGitDiffView: View {
                             .lineLimit(1)
                     }
                 }
-                .font(RelayTheme.uiFont(12, weight: .regular))
+                .font(RelayTheme.footnoteFont)
                 .foregroundStyle(theme.foregroundMuted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(theme.foregroundExtraMuted)
                 .padding(.top, 4)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
         .contentShape(Rectangle())
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
     }
 
     private func emptyState(
@@ -1115,45 +1115,40 @@ struct RelayGitDiffView: View {
         primaryAction: (String, () -> Void)?,
         secondaryAction: (String, () -> Void)?
     ) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(theme.foregroundExtraMuted)
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(theme.surface1)
+                    .frame(width: 66, height: 66)
+                    .overlay {
+                        Circle().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.65)
+                    }
+                Image(systemName: icon)
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(theme.foregroundMuted)
+            }
 
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 Text(title)
-                    .font(RelayTheme.uiFont(15, weight: .medium))
+                    .font(RelayTheme.editorialSerif(22, weight: .medium))
                     .foregroundStyle(theme.foreground)
                     .multilineTextAlignment(.center)
                 Text(message)
-                    .font(RelayTheme.uiFont(13, weight: .regular))
+                    .font(RelayTheme.uiFont(14.5, weight: .regular))
                     .foregroundStyle(theme.foregroundMuted)
                     .multilineTextAlignment(.center)
+                    .lineSpacing(2)
             }
 
             if primaryAction != nil || secondaryAction != nil {
-                HStack(spacing: 8) {
-                    if let primaryAction {
-                        Button(action: primaryAction.1) {
-                            Text(primaryAction.0)
-                                .font(RelayTheme.uiFont(13, weight: .medium))
-                                .foregroundStyle(theme.foreground)
-                                .padding(.horizontal, 14)
-                                .frame(height: 34)
-                                .background(theme.surface2, in: Capsule())
+                RelayGlassGroup(spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            emptyStateButtons(primary: primaryAction, secondary: secondaryAction)
                         }
-                        .buttonStyle(.plain)
-                    }
-                    if let secondaryAction {
-                        Button(action: secondaryAction.1) {
-                            Text(secondaryAction.0)
-                                .font(RelayTheme.uiFont(13, weight: .medium))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .padding(.horizontal, 14)
-                                .frame(height: 34)
-                                .overlay(Capsule().stroke(theme.borderAccent, lineWidth: 1))
+                        VStack(spacing: 10) {
+                            emptyStateButtons(primary: primaryAction, secondary: secondaryAction)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.top, 4)
@@ -1161,6 +1156,39 @@ struct RelayGitDiffView: View {
         }
         .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func emptyStateButtons(
+        primary: (String, () -> Void)?,
+        secondary: (String, () -> Void)?
+    ) -> some View {
+        if let primary {
+            Button(action: primary.1) {
+                Text(primary.0)
+                    .font(RelayTheme.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 18)
+                    .frame(height: 40)
+                    .relayFloatingChrome(in: Capsule(), fillOpacity: 0.92, shadowRadius: 6)
+            }
+            .buttonStyle(.plain)
+        }
+        if let secondary {
+            Button(action: secondary.1) {
+                Text(secondary.0)
+                    .font(RelayTheme.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 18)
+                    .frame(height: 40)
+                    .relayFloatingChrome(in: Capsule(), fillOpacity: 0.85, shadowRadius: 6)
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 
@@ -1187,23 +1215,42 @@ private struct RelayUnifiedDiffDocumentView: View {
     @State private var isReportingHorizontalDrag = false
 
     private static let gutterWidth: CGFloat = 42
-    private static let lineHeight: CGFloat = 21
+    private static let lineHeight: CGFloat = 22
     private static let horizontalChunkSize = 60
 
     var body: some View {
         GeometryReader { geometry in
-            let codeMinWidth = max(120, geometry.size.width - Self.gutterWidth)
+            let codeMinWidth = max(120, geometry.size.width - 24 - Self.gutterWidth)
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(files) { file in
-                            Section {
-                                if !collapsedFiles.contains(file.path) {
-                                    fileBody(file, codeMinWidth: codeMinWidth)
-                                }
-                            } header: {
+                            let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            VStack(alignment: .leading, spacing: 0) {
                                 fileHeader(file)
                                     .id(fileAnchorID(file.path))
+                                if !collapsedFiles.contains(file.path) {
+                                    Rectangle()
+                                        .fill(theme.border.opacity(0.7))
+                                        .frame(height: 0.5)
+                                    fileBody(file, codeMinWidth: codeMinWidth)
+                                        .background(theme.isDark ? theme.surfaceSidebar : theme.surface0, in: Rectangle())
+                                }
+                            }
+                            .background(theme.surface1, in: Rectangle())
+                            .compositingGroup()
+                            .clipShape(cardShape)
+                            .overlay {
+                                cardShape.strokeBorder(
+                                    LinearGradient(
+                                        colors: theme.isDark
+                                            ? [Color.white.opacity(0.08), Color.white.opacity(0.02)]
+                                            : [Color.black.opacity(0.05), Color.black.opacity(0.09)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.75
+                                )
                             }
                         }
 
@@ -1211,6 +1258,8 @@ private struct RelayUnifiedDiffDocumentView: View {
                             truncatedBanner
                         }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
                     .padding(.bottom, 32)
                 }
                 .refreshable {
@@ -1260,32 +1309,35 @@ private struct RelayUnifiedDiffDocumentView: View {
 
     private func fileHeader(_ file: RelayGitDiffFile) -> some View {
         let isCollapsed = collapsedFiles.contains(file.path)
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Button {
                 onToggleCollapse(file.path)
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .frame(width: 12)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .frame(width: 16)
 
-                    Text(file.fileName)
-                        .font(RelayTheme.uiFont(13, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-
-                    if let dir = file.directoryPath {
-                        Text(dir)
-                            .font(RelayTheme.uiFont(12, weight: .regular))
-                            .foregroundStyle(theme.foregroundMuted)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(file.fileName)
+                            .font(RelayTheme.uiFont(14.5, weight: .semibold))
+                            .foregroundStyle(theme.foreground)
                             .lineLimit(1)
-                            .truncationMode(.tail)
+                            .truncationMode(.middle)
+
+                        if let dir = file.directoryPath {
+                            Text(dir)
+                                .font(RelayTheme.uiFont(11.5, weight: .regular))
+                                .foregroundStyle(theme.foregroundExtraMuted)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                        }
                     }
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1323,23 +1375,17 @@ private struct RelayUnifiedDiffDocumentView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(theme.foregroundMuted)
-                    .frame(width: 28, height: 32)
-                    .contentShape(Rectangle())
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
             }
             .accessibilityLabel("File actions for \(file.fileName)")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .frame(height: 38)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(minHeight: 48)
         .background(theme.surface1)
-        .overlay(alignment: .top) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
     }
 
     // MARK: File Hunks & Lines
@@ -1353,7 +1399,6 @@ private struct RelayUnifiedDiffDocumentView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface0)
         } else if file.hunks.isEmpty {
             Text(file.status.lowercased() == "renamed" ? "File renamed without content changes" : "No textual diff available")
                 .font(RelayTheme.monoFont(11, weight: .regular))
@@ -1361,7 +1406,6 @@ private struct RelayUnifiedDiffDocumentView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface0)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(file.hunks.enumerated()), id: \.offset) { hunkIndex, hunk in
@@ -1411,7 +1455,7 @@ private struct RelayUnifiedDiffDocumentView: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.diffHunkBg)
+        .background(theme.diffHunkBg, in: Rectangle())
     }
 
     private func unwrappedDiffSlice(
@@ -1490,7 +1534,6 @@ private struct RelayUnifiedDiffDocumentView: View {
                 resetHorizontalDragIfNeeded()
             }
         }
-        .background(theme.surface0)
     }
 
     private func wrappedDiffLineRow(
@@ -1521,27 +1564,28 @@ private struct RelayUnifiedDiffDocumentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: Self.lineHeight)
-            .background(rowBackground(for: line))
+            .background(rowBackground(for: line), in: Rectangle())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     private var truncatedBanner: some View {
-        HStack(spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return HStack(spacing: 8) {
             Image(systemName: "info.circle")
-                .font(.system(size: 13))
+                .font(.system(size: 14))
                 .foregroundStyle(theme.foregroundMuted)
             Text("Some large files were omitted to keep diff rendering fast.")
-                .font(RelayTheme.uiFont(12))
+                .font(RelayTheme.uiFont(12.5))
                 .foregroundStyle(theme.foregroundMuted)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface1)
-        .overlay(alignment: .top) {
-            Rectangle().fill(theme.border).frame(height: 1)
+        .background(theme.surface1, in: shape)
+        .overlay {
+            shape.strokeBorder(theme.border.opacity(0.65), lineWidth: 0.65)
         }
     }
 
@@ -1588,130 +1632,84 @@ private struct RelayDiffReviewCommentSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sheet Header
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Comment on \(URL(fileURLWithPath: target.filePath).lastPathComponent)")
-                        .font(RelayTheme.uiFont(15, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                    Text("\(target.filePath) · \(target.lineLabel)")
-                        .font(RelayTheme.monoFont(11, weight: .regular))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                        .background(theme.surface2, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.border).frame(height: 1)
-            }
-
-            // Quoted line context
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(target.line.isAddition ? theme.diffAddition : (target.line.isDeletion ? theme.diffDeletion : theme.borderAccent))
-                    .frame(width: 3)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(RelaySyntaxHighlighter.highlight(line: target.line.text, filePath: target.filePath, theme: theme))
-                        .font(RelayTheme.monoFont(12))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                }
-            }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(theme.border, lineWidth: 1)
+            RelaySheetHeader(
+                "Review comment",
+                subtitle: "\(target.filePath) · \(target.lineLabel)",
+                onClose: { dismiss() }
             )
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
 
-            // Comment input
-            ZStack(alignment: .topLeading) {
-                if commentText.isEmpty {
-                    Text("Ask the agent to adjust or explain this change…")
-                        .font(RelayTheme.uiFont(15))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .allowsHitTesting(false)
+            ScrollView {
+                VStack(spacing: 14) {
+                    // Quoted line context
+                    RelaySettingsCard {
+                        HStack(spacing: 0) {
+                            Rectangle()
+                                .fill(target.line.isAddition ? theme.diffAddition : (target.line.isDeletion ? theme.diffDeletion : theme.accent))
+                                .frame(width: 3)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                Text(RelaySyntaxHighlighter.highlight(line: target.line.text, filePath: target.filePath, theme: theme))
+                                    .font(RelayTheme.monoFont(12.5))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                            }
+                        }
+                        .background(
+                            target.line.isAddition
+                                ? theme.diffAdditionBg
+                                : (target.line.isDeletion ? theme.diffDeletionBg : Color.clear)
+                        )
+                    }
+
+                    // Comment input
+                    RelaySettingsCard {
+                        ZStack(alignment: .topLeading) {
+                            if commentText.isEmpty {
+                                Text("Ask the agent to adjust or explain this change…")
+                                    .font(RelayTheme.uiFont(15.5))
+                                    .foregroundStyle(theme.foregroundExtraMuted)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 14)
+                                    .allowsHitTesting(false)
+                            }
+                            TextEditor(text: $commentText)
+                                .font(RelayTheme.uiFont(15.5))
+                                .foregroundStyle(theme.foreground)
+                                .scrollContentBackground(.hidden)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .focused($isFocused)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                    }
                 }
-                TextEditor(text: $commentText)
-                    .font(RelayTheme.uiFont(15))
-                    .foregroundStyle(theme.foreground)
-                    .scrollContentBackground(.hidden)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .focused($isFocused)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
             }
-            .frame(maxWidth: .infinity, minHeight: 110)
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(theme.border, lineWidth: 1)
-            )
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-
-            Spacer(minLength: 12)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
 
             // Action footer
-            HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    Text("Cancel")
-                        .font(RelayTheme.uiFont(14, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(theme.surface3, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    let trimmed = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { return }
-                    let snippet = target.line.text.trimmingCharacters(in: .newlines)
-                    let formatted = """
-                    Regarding `\(target.locationHeader)` (\(target.lineLabel)):
-                    ```
-                    \(snippet)
-                    ```
-                    \(trimmed)
-                    """
-                    onSend(formatted)
-                    dismiss()
-                } label: {
-                    Text("Send to chat")
-                        .font(RelayTheme.uiFont(14, weight: .medium))
-                        .foregroundStyle(theme.accentForeground)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(theme.accent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .opacity(canSend ? 1 : 0.5)
+            RelayButton("Send to chat", variant: .primary, systemImage: "arrow.up", isFullWidth: true, isDisabled: !canSend) {
+                let trimmed = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                let snippet = target.line.text.trimmingCharacters(in: .newlines)
+                let formatted = """
+                Regarding `\(target.locationHeader)` (\(target.lineLabel)):
+                ```
+                \(snippet)
+                ```
+                \(trimmed)
+                """
+                onSend(formatted)
+                dismiss()
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .overlay(alignment: .top) {
-                Rectangle().fill(theme.border).frame(height: 1)
-            }
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
-        .background(theme.surface0.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .relaySheetChrome(detents: [.medium, .large])
         .onAppear {
             isFocused = true
         }
@@ -1763,58 +1761,54 @@ private struct RelayBranchSwitcherSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Switch branch")
-                    .font(RelayTheme.uiFont(16, weight: .medium))
-                    .foregroundStyle(theme.foreground)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                        .background(theme.surface2, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.border).frame(height: 1)
-            }
+            RelaySheetHeader(
+                "Switch branch",
+                subtitle: currentBranch,
+                onClose: { dismiss() }
+            )
 
-            // Search / new branch field
-            HStack(spacing: 8) {
+            // Frosted capsule search / new branch field
+            HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(theme.foregroundMuted)
-                TextField("Find or create branch…", text: $searchText)
-                    .font(RelayTheme.uiFont(14))
-                    .foregroundStyle(theme.foreground)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                TextField(
+                    "",
+                    text: $searchText,
+                    prompt: Text("Find or create branch…").foregroundStyle(theme.foregroundExtraMuted)
+                )
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foreground)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
                 if !searchText.isEmpty {
                     Button { searchText = "" } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
+                            .font(.system(size: 16))
                             .foregroundStyle(theme.foregroundExtraMuted)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear branch search")
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
+            .padding(.leading, 16)
+            .padding(.trailing, searchText.isEmpty ? 16 : 6)
+            .frame(height: 42)
+            .background(theme.fieldFill, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+            }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 12)
 
             if let errorMessage {
                 Text(errorMessage)
-                    .font(RelayTheme.uiFont(12))
+                    .font(RelayTheme.uiFont(13))
                     .foregroundStyle(theme.statusDanger)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.bottom, 8)
             }
 
@@ -1822,80 +1816,81 @@ private struct RelayBranchSwitcherSheet: View {
                 VStack(spacing: 10) {
                     ProgressView().tint(theme.foregroundMuted)
                     Text("Loading branches…")
-                        .font(RelayTheme.uiFont(13))
+                        .font(RelayTheme.uiFont(14))
                         .foregroundStyle(theme.foregroundMuted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if canCreateBranchFromQuery {
-                            Button {
-                                performCheckout(branch: trimmedQuery, create: true)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "plus.circle")
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(theme.accent)
-                                    Text("Create branch \"\(trimmedQuery)\"")
-                                        .font(RelayTheme.uiFont(14, weight: .medium))
-                                        .foregroundStyle(theme.foreground)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if switchingBranch == trimmedQuery {
-                                        ProgressView().controlSize(.small)
+                            RelaySettingsCard {
+                                Button {
+                                    performCheckout(branch: trimmedQuery, create: true)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "plus.circle.fill")
+                                            .font(.system(size: 18, weight: .medium))
+                                            .foregroundStyle(theme.accent)
+                                        Text("Create branch \"\(trimmedQuery)\"")
+                                            .font(RelayTheme.uiFont(15.5, weight: .medium))
+                                            .foregroundStyle(theme.foreground)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if switchingBranch == trimmedQuery {
+                                            ProgressView().controlSize(.small)
+                                        }
                                     }
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 54)
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 16)
-                                .frame(minHeight: 46)
-                                .contentShape(Rectangle())
+                                .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                                .disabled(switchingBranch != nil)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(switchingBranch != nil)
-                            Rectangle().fill(theme.border).frame(height: 1)
                         }
 
                         if !filteredLocal.isEmpty {
-                            sectionHeader("Local")
-                            ForEach(filteredLocal) { branch in
-                                branchRow(branch)
+                            RelaySettingsSection("Local", flush: true) {
+                                RelaySettingsCard {
+                                    ForEach(Array(filteredLocal.enumerated()), id: \.element.id) { idx, branch in
+                                        if idx > 0 {
+                                            RelaySettingsDivider().padding(.leading, 50)
+                                        }
+                                        branchRow(branch)
+                                    }
+                                }
                             }
                         }
 
                         if !filteredRemote.isEmpty {
-                            sectionHeader("Remote")
-                            ForEach(filteredRemote) { branch in
-                                branchRow(branch)
+                            RelaySettingsSection("Remote", flush: true) {
+                                RelaySettingsCard {
+                                    ForEach(Array(filteredRemote.enumerated()), id: \.element.id) { idx, branch in
+                                        if idx > 0 {
+                                            RelaySettingsDivider().padding(.leading, 50)
+                                        }
+                                        branchRow(branch)
+                                    }
+                                }
                             }
                         }
 
                         if filteredLocal.isEmpty && filteredRemote.isEmpty && !canCreateBranchFromQuery {
-                            Text("No matching branches")
-                                .font(RelayTheme.uiFont(13))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 40)
+                            RelayEmptyStateView("No matching branches", systemImage: "arrow.triangle.branch")
                         }
                     }
-                    .padding(.bottom, 24)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 28)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .refreshable {
                     await onReload()
                 }
             }
         }
-        .background(theme.surface0.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(RelayTheme.uiFont(12, weight: .medium))
-            .foregroundStyle(theme.foregroundMuted)
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 
     private func branchRow(_ branch: RelayGitBranch) -> some View {
@@ -1908,19 +1903,20 @@ private struct RelayBranchSwitcherSheet: View {
             }
             performCheckout(branch: branch.name, create: false)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isCurrent ? theme.foreground : theme.foregroundMuted)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(isCurrent ? theme.accent : theme.foregroundMuted)
+                    .frame(width: 22)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(branch.name)
-                        .font(RelayTheme.monoFont(13, weight: isCurrent ? .medium : .regular))
+                        .font(RelayTheme.monoFont(14, weight: isCurrent ? .semibold : .regular))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
                     if let upstream = branch.upstream {
                         Text(upstream)
-                            .font(RelayTheme.monoFont(11))
+                            .font(RelayTheme.monoFont(11.5))
                             .foregroundStyle(theme.foregroundExtraMuted)
                             .lineLimit(1)
                     }
@@ -1929,10 +1925,10 @@ private struct RelayBranchSwitcherSheet: View {
 
                 if isBase {
                     Text("base")
-                        .font(RelayTheme.monoFont(10, weight: .medium))
+                        .font(RelayTheme.monoFont(11, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
                         .background(theme.surface2, in: Capsule())
                 }
 
@@ -1940,20 +1936,17 @@ private struct RelayBranchSwitcherSheet: View {
                     ProgressView().controlSize(.small)
                 } else if isCurrent {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.foreground)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                 }
             }
             .padding(.horizontal, 16)
-            .frame(minHeight: 46)
-            .background(isCurrent ? theme.surface1 : Color.clear)
+            .padding(.vertical, 10)
+            .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
         .disabled(switchingBranch != nil)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
     }
 
     private func performCheckout(branch: String, create: Bool) {
@@ -2010,163 +2003,114 @@ private struct RelayGitCommitSheet: View {
         !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
     }
 
+    private var headerSubtitle: String? {
+        var parts: [String] = []
+        if let branchName { parts.append(branchName) }
+        if changedFileCount > 0 {
+            parts.append("\(changedFileCount) \(changedFileCount == 1 ? "file" : "files")")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(pushAfterCommit ? "Commit & push" : "Commit changes")
-                        .font(RelayTheme.uiFont(16, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                    HStack(spacing: 6) {
-                        if let branchName {
-                            Text(branchName)
-                                .font(RelayTheme.monoFont(11))
-                                .foregroundStyle(theme.foregroundMuted)
-                        }
-                        if changedFileCount > 0 {
-                            Text("· \(changedFileCount) \(changedFileCount == 1 ? "file" : "files")")
-                                .font(RelayTheme.uiFont(12))
-                                .foregroundStyle(theme.foregroundMuted)
-                        }
-                        if added > 0 || deleted > 0 {
-                            RelayDiffStatView(additions: added, deletions: deleted)
-                        }
-                    }
+            RelaySheetHeader(
+                pushAfterCommit ? "Commit & push" : "Commit changes",
+                subtitle: headerSubtitle,
+                onClose: { dismiss() }
+            ) {
+                if added > 0 || deleted > 0 {
+                    RelayDiffStatView(additions: added, deletions: deleted)
+                        .padding(.trailing, 4)
                 }
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                        .background(theme.surface2, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.border).frame(height: 1)
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Commit message")
-                            .font(RelayTheme.uiFont(13, weight: .medium))
-                            .foregroundStyle(theme.foregroundMuted)
-
-                        ZStack(alignment: .topLeading) {
-                            if message.isEmpty {
-                                Text("Summarize your changes…")
-                                    .font(RelayTheme.uiFont(15))
-                                    .foregroundStyle(theme.foregroundExtraMuted)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                                    .allowsHitTesting(false)
+                VStack(alignment: .leading, spacing: 18) {
+                    RelaySettingsSection("Message", flush: true) {
+                        RelaySettingsCard {
+                            ZStack(alignment: .topLeading) {
+                                if message.isEmpty {
+                                    Text("Summarize your changes…")
+                                        .font(RelayTheme.uiFont(15.5))
+                                        .foregroundStyle(theme.foregroundExtraMuted)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 14)
+                                        .allowsHitTesting(false)
+                                }
+                                TextEditor(text: $message)
+                                    .font(RelayTheme.uiFont(15.5))
+                                    .foregroundStyle(theme.foreground)
+                                    .scrollContentBackground(.hidden)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .focused($messageFocused)
                             }
-                            TextEditor(text: $message)
-                                .font(RelayTheme.uiFont(15))
-                                .foregroundStyle(theme.foreground)
-                                .scrollContentBackground(.hidden)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .focused($messageFocused)
+                            .frame(minHeight: 108)
                         }
-                        .frame(minHeight: 96)
-                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(theme.border, lineWidth: 1)
-                        )
                     }
 
-                    VStack(spacing: 0) {
+                    RelaySettingsCard {
                         Toggle(isOn: $stageAll) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Stage all changes")
-                                    .font(RelayTheme.uiFont(14))
+                                    .font(RelayTheme.uiFont(15.5, weight: .regular))
                                     .foregroundStyle(theme.foreground)
                                 Text("Include unstaged and untracked files")
-                                    .font(RelayTheme.uiFont(12))
+                                    .font(RelayTheme.footnoteFont)
                                     .foregroundStyle(theme.foregroundMuted)
                             }
                         }
                         .tint(theme.accent)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
 
-                        Rectangle().fill(theme.border).frame(height: 1)
+                        RelaySettingsDivider().padding(.leading, 16)
 
                         Toggle(isOn: $pushAfterCommit) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Push after commit")
-                                    .font(RelayTheme.uiFont(14))
+                                    .font(RelayTheme.uiFont(15.5, weight: .regular))
                                     .foregroundStyle(theme.foreground)
                                 Text("Push this branch to its remote upstream")
-                                    .font(RelayTheme.uiFont(12))
+                                    .font(RelayTheme.footnoteFont)
                                     .foregroundStyle(theme.foregroundMuted)
                             }
                         }
                         .tint(theme.accent)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
                     }
-                    .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(theme.border, lineWidth: 1)
-                    )
 
                     if let errorMessage {
                         Text(errorMessage)
-                            .font(RelayTheme.uiFont(12))
+                            .font(RelayTheme.uiFont(13))
                             .foregroundStyle(theme.statusDanger)
+                            .padding(.horizontal, 6)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
 
-            HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    Text("Cancel")
-                        .font(RelayTheme.uiFont(14, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(theme.surface3, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(isSubmitting)
-
-                Button {
-                    submit()
-                } label: {
-                    HStack(spacing: 8) {
-                        if isSubmitting {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(theme.accentForeground)
-                        }
-                        Text(isSubmitting ? "Committing…" : (pushAfterCommit ? "Commit & Push" : "Commit"))
-                            .font(RelayTheme.uiFont(14, weight: .medium))
-                            .foregroundStyle(theme.accentForeground)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 42)
-                    .background(theme.accent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSubmit)
-                .opacity(canSubmit ? 1 : 0.5)
+            RelayButton(
+                isSubmitting ? "Committing…" : (pushAfterCommit ? "Commit & Push" : "Commit"),
+                variant: .primary,
+                systemImage: pushAfterCommit ? "arrow.up.circle.fill" : "checkmark.circle.fill",
+                isFullWidth: true,
+                isLoading: isSubmitting,
+                isDisabled: !canSubmit
+            ) {
+                submit()
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .overlay(alignment: .top) {
-                Rectangle().fill(theme.border).frame(height: 1)
-            }
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
-        .background(theme.surface0.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .relaySheetChrome(detents: [.medium, .large])
         .onAppear {
             messageFocused = true
         }
@@ -2205,92 +2149,105 @@ private struct RelayJumpToFileSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Changed files (\(files.count))")
-                    .font(RelayTheme.uiFont(15, weight: .medium))
-                    .foregroundStyle(theme.foreground)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 32, height: 32)
-                        .background(theme.surface2, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.border).frame(height: 1)
-            }
+            RelaySheetHeader(
+                "Changed files",
+                subtitle: files.count == 1 ? "1 file" : "\(files.count) files",
+                onClose: { dismiss() }
+            )
 
             if files.count > 6 {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
-                    TextField("Filter files…", text: $query)
-                        .font(RelayTheme.uiFont(14))
-                        .foregroundStyle(theme.foreground)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    TextField(
+                        "",
+                        text: $query,
+                        prompt: Text("Filter files…").foregroundStyle(theme.foregroundExtraMuted)
+                    )
+                    .font(RelayTheme.uiFont(15))
+                    .foregroundStyle(theme.foreground)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(theme.foregroundExtraMuted)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear filter")
+                    }
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .background(theme.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
+                .padding(.leading, 16)
+                .padding(.trailing, query.isEmpty ? 16 : 6)
+                .frame(height: 42)
+                .background(theme.fieldFill, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+                }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.bottom, 12)
             }
 
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(filteredFiles) { file in
-                        Button {
-                            onSelectFile(file.path)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(file.shortStatusBadge)
-                                    .font(RelayTheme.monoFont(11, weight: .semibold))
-                                    .foregroundStyle(badgeColor(for: file.status))
-                                    .frame(width: 22, height: 22)
-                                    .background(theme.surface2, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                if filteredFiles.isEmpty {
+                    RelayEmptyStateView("No matching files", systemImage: "magnifyingglass")
+                        .padding(.top, 36)
+                } else {
+                    RelaySettingsCard {
+                        ForEach(Array(filteredFiles.enumerated()), id: \.element.id) { index, file in
+                            if index > 0 {
+                                RelaySettingsDivider().padding(.leading, 50)
+                            }
+                            Button {
+                                onSelectFile(file.path)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(file.shortStatusBadge)
+                                        .font(RelayTheme.monoFont(12.5, weight: .semibold))
+                                        .foregroundStyle(badgeColor(for: file.status))
+                                        .frame(width: 22, alignment: .center)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(file.fileName)
-                                        .font(RelayTheme.uiFont(14, weight: .regular))
-                                        .foregroundStyle(theme.foreground)
-                                        .lineLimit(1)
-                                    if let dir = file.directoryPath {
-                                        Text(dir)
-                                            .font(RelayTheme.uiFont(12))
-                                            .foregroundStyle(theme.foregroundMuted)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(file.fileName)
+                                            .font(RelayTheme.uiFont(15, weight: .medium))
+                                            .foregroundStyle(theme.foreground)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
+                                        if let dir = file.directoryPath {
+                                            Text(dir)
+                                                .font(RelayTheme.footnoteFont)
+                                                .foregroundStyle(theme.foregroundMuted)
+                                                .lineLimit(1)
+                                                .truncationMode(.head)
+                                        }
                                     }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                                RelayDiffStatView(additions: file.added, deletions: file.deleted)
-                                    .fixedSize()
+                                    RelayDiffStatView(additions: file.added, deletions: file.deleted)
+                                        .fixedSize()
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .frame(minHeight: 52)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(theme.border).frame(height: 1)
+                            .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
                 }
-                .padding(.bottom, 24)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .background(theme.surface0.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 
     private func badgeColor(for status: String) -> Color {
@@ -2345,11 +2302,11 @@ private struct RelayCommitDiffSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(commit.shortSha)
-                            .font(RelayTheme.monoFont(11, weight: .medium))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .font(RelayTheme.monoFont(11.5, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(theme.surface2, in: Capsule())
                         if !commit.relativeDate.isEmpty {
                             Text(commit.relativeDate)
                                 .font(RelayTheme.uiFont(12))
@@ -2371,46 +2328,44 @@ private struct RelayCommitDiffSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 4) {
-                    if let diff, !diff.files.isEmpty {
-                        Button { activeSheet = .jumpToFile } label: {
-                            Image(systemName: "list.bullet.indent")
-                                .font(.system(size: 14))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .frame(width: 32, height: 32)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Jump to file")
+                RelayGlassGroup(spacing: 8) {
+                    HStack(spacing: 6) {
+                        if let diff, !diff.files.isEmpty {
+                            Button { activeSheet = .jumpToFile } label: {
+                                Image(systemName: "list.bullet.indent")
+                                    .font(.system(size: 16.5, weight: .medium))
+                                    .foregroundStyle(theme.foregroundMuted)
+                                    .frame(width: 38, height: 38)
+                                    .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 6)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Jump to file")
 
-                        Button { wrapLines.toggle() } label: {
-                            Image(systemName: "arrow.turn.down.left")
-                                .font(.system(size: 14))
-                                .foregroundStyle(wrapLines ? theme.foreground : theme.foregroundMuted)
-                                .frame(width: 32, height: 32)
-                                .background(
-                                    wrapLines ? theme.interactionHighlight : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                )
+                            Button { wrapLines.toggle() } label: {
+                                Image(systemName: "arrow.turn.down.left")
+                                    .font(.system(size: 16.5, weight: .medium))
+                                    .foregroundStyle(wrapLines ? theme.accent : theme.foregroundMuted)
+                                    .frame(width: 38, height: 38)
+                                    .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 6)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Toggle line wrap")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Toggle line wrap")
-                    }
 
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .frame(width: 32, height: 32)
-                            .background(theme.surface2, in: Circle())
+                        RelayCloseButton(accessibilityLabel: "Close commit diff") {
+                            dismiss()
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close commit diff")
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.leading, 18)
+            .padding(.trailing, 10)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.border).frame(height: 1)
+                Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
             }
 
             // Diff content
@@ -2463,13 +2418,14 @@ private struct RelayCommitDiffSheet: View {
                     onRefresh: nil
                 )
             } else {
-                Text("No file changes in this commit.")
-                    .font(RelayTheme.uiFont(13))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                RelayEmptyStateView(
+                    "No file changes",
+                    detail: "This commit has no file diff.",
+                    systemImage: "doc.text"
+                )
             }
         }
-        .background(theme.surface0.ignoresSafeArea())
+        .relaySheetChrome(detents: [.large])
         .task {
             isLoading = true
             errorMessage = nil

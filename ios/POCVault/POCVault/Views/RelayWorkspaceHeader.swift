@@ -209,78 +209,58 @@ struct RelayWorkspaceHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                RelayToolbarIconButton(
-                    systemImage: "line.3.horizontal",
-                    accessibilityLabel: "Open workspaces",
-                    iconSize: 18,
-                    weight: .regular,
-                    hitSize: RelayHitTarget.minimum,
-                    action: onOpenSidebar
-                )
-                .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
-                .accessibilityIdentifier("relay-header-menu")
-
-                titleButton
-                    .padding(.horizontal, RelaySpace.xs)
-
-                if pagerTriggeredCount > 0, let onOpenPager {
-                    Button(action: onOpenPager) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "bell.badge.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("\(min(pagerTriggeredCount, 99))")
-                                .font(RelayTheme.uiFont(12, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(theme.statusDanger, in: Capsule())
+            RelayGlassGroup(spacing: 12) {
+                HStack(spacing: 10) {
+                    Button(action: onOpenSidebar) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(theme.foreground.opacity(0.92))
+                            .frame(width: 44, height: 44)
+                            .relayFloatingChrome(in: Circle(), fillOpacity: 0.90, shadowRadius: 8)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .frame(minHeight: RelayHitTarget.minimum)
-                    .accessibilityLabel("On-Call Pager, \(pagerTriggeredCount) firing")
-                    .accessibilityIdentifier("relay-header-pager")
-                }
+                    .accessibilityLabel("Open workspaces")
+                    .accessibilityIdentifier("relay-header-menu")
 
-                if let onOpenCarMode {
-                    RelayToolbarIconButton(
-                        systemImage: "car",
-                        accessibilityLabel: "Car mode",
-                        iconSize: 18,
-                        weight: .regular,
-                        hitSize: RelayHitTarget.minimum,
-                        action: onOpenCarMode
-                    )
-                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
-                    .accessibilityIdentifier("relay-header-car-mode")
-                }
+                    titleButton
 
-                if let onNewAgent {
-                    RelayToolbarIconButton(
-                        systemImage: "square.and.pencil",
-                        accessibilityLabel: "New chat",
-                        iconSize: 18,
-                        weight: .regular,
-                        hitSize: RelayHitTarget.minimum,
-                        action: onNewAgent
-                    )
-                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
-                    .accessibilityIdentifier("relay-header-new-chat")
-                }
+                    if pagerTriggeredCount > 0, let onOpenPager {
+                        Button(action: onOpenPager) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bell.badge.fill")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                Text("\(min(pagerTriggeredCount, 99))")
+                                    .font(RelayTheme.uiFont(13, weight: .bold))
+                            }
+                            .foregroundStyle(theme.destructiveForeground)
+                            .padding(.horizontal, 11)
+                            .frame(height: 38)
+                            .background(theme.destructive, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minHeight: RelayHitTarget.minimum)
+                        .accessibilityLabel("On-Call Pager, \(pagerTriggeredCount) firing")
+                        .accessibilityIdentifier("relay-header-pager")
+                    }
 
-                if showsExplorer {
-                    explorerToggleButton
+                    trailingActionGroup
                 }
             }
-            .padding(.horizontal, RelaySpace.xs)
+            .padding(.horizontal, 14)
             .frame(height: Self.barHeight)
-
-            Rectangle()
-                .fill(theme.border)
-                .frame(height: 1)
         }
         .background(theme.surface0)
+        .overlay(alignment: .bottom) {
+            LinearGradient(
+                colors: [theme.surface0, theme.surface0.opacity(0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 18)
+            .offset(y: 18)
+            .allowsHitTesting(false)
+        }
         .sheet(isPresented: $showingTabSwitcher) {
             RelayWorkspaceTabSwitcherSheet(
                 workspaceName: workspaceName,
@@ -314,8 +294,7 @@ struct RelayWorkspaceHeader: View {
                 onOpenHandoffs: dismissingSwitcher(onOpenHandoffs),
                 onOpenMachineStatus: dismissingSwitcher(onOpenMachineStatus)
             )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            .relaySheetChrome(detents: [.medium, .large])
         }
     }
 
@@ -330,40 +309,82 @@ struct RelayWorkspaceHeader: View {
 
     // MARK: Title
 
-    /// 44pt bar in a 58pt row: 7pt of air above and below.
-    private static let barHeight: CGFloat = 58
+    /// 62pt floating Apple iOS 26 navigation bar with balanced Liquid Glass controls.
+    private static let barHeight: CGFloat = 62
 
-    /// The tab on screen, drawn as the control that switches it. The whole
-    /// filled bar is the target, not the title's text.
+    /// Unified floating Liquid Glass action capsule on the trailing edge (matching
+    /// iOS 26 / Apple HIG grouped toolbar pills).
+    @ViewBuilder
+    private var trailingActionGroup: some View {
+        let count = (onOpenCarMode != nil ? 1 : 0) + (onNewAgent != nil ? 1 : 0) + (showsExplorer ? 1 : 0)
+        if count > 0 {
+            HStack(spacing: 0) {
+                if let onOpenCarMode {
+                    Button(action: onOpenCarMode) {
+                        Image(systemName: "car")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(theme.foreground.opacity(0.84))
+                            .frame(width: count == 1 ? 44 : 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Car mode")
+                    .accessibilityIdentifier("relay-header-car-mode")
+                }
+
+                if let onNewAgent {
+                    Button(action: onNewAgent) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(theme.foreground.opacity(0.92))
+                            .frame(width: count == 1 ? 44 : 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("New chat")
+                    .accessibilityIdentifier("relay-header-new-chat")
+                }
+
+                if showsExplorer {
+                    explorerToggleButton(compact: count > 1)
+                }
+            }
+            .padding(.horizontal, count > 1 ? 5 : 0)
+            .frame(height: 44)
+            .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 8)
+        }
+    }
+
+    /// Centered editorial title switcher floating cleanly between the left and right controls.
     private var titleButton: some View {
         Button {
             showingTabSwitcher = true
         } label: {
-            HStack(spacing: RelaySpace.sm) {
-                VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .center, spacing: 1.5) {
+                HStack(spacing: 5) {
                     Text(title)
-                        .font(RelayTheme.uiFont(15, weight: .semibold))
+                        .font(RelayTheme.uiFont(16, weight: .semibold))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    statusLine
-                        .font(RelayTheme.uiFont(12.5))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    if tabs.count > 1 {
+                        tabCountBadge
+                    }
 
-                if tabs.count > 1 {
-                    tabCountBadge
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.foregroundExtraMuted)
                 }
 
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.foregroundMuted)
+                statusLine
+                    .font(RelayTheme.uiFont(12, weight: .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .padding(.horizontal, RelaySpace.md)
-            .frame(maxWidth: .infinity, minHeight: RelayHitTarget.minimum, alignment: .leading)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: RelayHitTarget.minimum, alignment: .center)
             .contentShape(RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous))
         }
         .buttonStyle(RelayHeaderSwitcherButtonStyle(theme: theme))
@@ -418,49 +439,34 @@ struct RelayWorkspaceHeader: View {
         }
     }
 
-    /// How many tabs are open, drawn as the tab counter browsers use. It
-    /// appears only once there is a tab to switch to.
+    /// Quiet tabular count beside the title when multiple tabs are open.
     private var tabCountBadge: some View {
         Text("\(tabs.count)")
-            .font(RelayTheme.uiFont(11.5, weight: .semibold))
+            .font(RelayTheme.uiFont(12, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(theme.foregroundMuted)
-            .padding(.horizontal, tabs.count > 9 ? 4 : 0)
-            .frame(minWidth: 20, minHeight: 20)
-            .overlay {
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(theme.foregroundMuted, lineWidth: 1.3)
-            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 19)
+            .background(theme.surface2, in: Capsule())
+            .fixedSize()
             .accessibilityHidden(true)
     }
 
     // MARK: Explorer
 
-    /// The rounded-square `±` glyph that opens changes and files. Uncommitted
-    /// work brightens the glyph instead of adding a dot beside it.
-    private var explorerToggleButton: some View {
+    /// Explorer diff/files glyph tucked into the floating trailing capsule.
+    /// Glows warm terracotta when uncommitted changes exist or the drawer is open.
+    private func explorerToggleButton(compact: Bool) -> some View {
         Button(action: onToggleExplorer) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(glyphColor, lineWidth: 1.4)
-                    .frame(width: 20, height: 20)
-
-                Image(systemName: "plus.forwardslash.minus")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(glyphColor)
-            }
-            .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
-            .contentShape(Rectangle())
+            Image(systemName: "plus.forwardslash.minus")
+                .font(.system(size: 18.5, weight: .semibold))
+                .foregroundStyle((hasGitChanges || isExplorerOpen) ? theme.accent : theme.foreground.opacity(0.84))
+                .frame(width: compact ? 40 : 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(RelayExplorerGlyphButtonStyle(theme: theme, isSelected: isExplorerOpen))
+        .buttonStyle(.plain)
         .accessibilityLabel(hasGitChanges ? "Changes and files, uncommitted changes" : "Changes and files")
         .accessibilityIdentifier("relay-header-explorer-toggle")
-    }
-
-    /// Uncommitted work brightens the glyph; without it the glyph is muted like
-    /// the header's other controls, never so faint it reads as disabled.
-    private var glyphColor: Color {
-        (hasGitChanges || isExplorerOpen) ? theme.foreground : theme.foregroundMuted
     }
 }
 
@@ -526,12 +532,12 @@ struct RelayWorkspaceTabSwitcherSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if onNewAgent != nil || onNewTerminal != nil {
-                        HStack(spacing: RelaySpace.sm) {
+                        HStack(spacing: 10) {
                             if let onNewAgent {
                                 RelayButton(
                                     "New chat",
                                     variant: .primary,
-                                    size: .sm,
+                                    size: .regular,
                                     systemImage: "square.and.pencil",
                                     isFullWidth: true,
                                     action: onNewAgent
@@ -543,7 +549,7 @@ struct RelayWorkspaceTabSwitcherSheet: View {
                                 RelayButton(
                                     "New terminal",
                                     variant: .secondary,
-                                    size: .sm,
+                                    size: .regular,
                                     systemImage: "terminal",
                                     isFullWidth: true,
                                     action: onNewTerminal
@@ -551,7 +557,7 @@ struct RelayWorkspaceTabSwitcherSheet: View {
                                 .accessibilityIdentifier("relay-tab-switcher-new-terminal")
                             }
                         }
-                        .padding(.bottom, RelaySpace.xxl)
+                        .padding(.bottom, RelaySpace.xl)
                     }
 
                     if tabs.isEmpty {
@@ -642,7 +648,7 @@ struct RelayWorkspaceTabSwitcherSheet: View {
 
         return VStack(spacing: 0) {
             if showsTopDivider {
-                RelaySettingsDivider()
+                RelaySettingsDivider().padding(.leading, 64)
             }
 
             HStack(spacing: 0) {
@@ -651,11 +657,12 @@ struct RelayWorkspaceTabSwitcherSheet: View {
                 } label: {
                     HStack(spacing: RelaySpace.md) {
                         tabGlyph(tab)
-                            .frame(width: 22, height: 22)
+                            .frame(width: 36, height: 36)
+                            .background(theme.surface2, in: Circle())
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(tab.title.trimmedNonEmpty ?? "New chat")
-                                .font(RelayTheme.uiFont(15, weight: isSelected ? .semibold : .regular))
+                                .font(RelayTheme.uiFont(16, weight: isSelected ? .semibold : .regular))
                                 .foregroundStyle(theme.foreground)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -671,14 +678,14 @@ struct RelayWorkspaceTabSwitcherSheet: View {
 
                         if isSelected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(theme.foreground)
+                                .font(.system(size: 16.5, weight: .semibold))
+                                .foregroundStyle(theme.accent)
                         }
                     }
                     .padding(.leading, RelaySpace.lg)
                     .padding(.trailing, RelaySpace.sm)
                     .padding(.vertical, RelaySpace.md)
-                    .frame(minHeight: 56, alignment: .leading)
+                    .frame(minHeight: 58, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -688,7 +695,7 @@ struct RelayWorkspaceTabSwitcherSheet: View {
                         tabActions(tab)
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: 18.5, weight: .medium))
                             .foregroundStyle(theme.foregroundMuted)
                             .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
                             .contentShape(Rectangle())
@@ -746,20 +753,19 @@ struct RelayWorkspaceTabSwitcherSheet: View {
     private func tabGlyph(_ tab: RelayWorkspaceTabItem) -> some View {
         switch tab.status {
         case .running:
-            RelayStatusRing(isActive: true, size: 14, lineWidth: 1.6)
+            RelayStatusRing(isActive: true, size: 16, lineWidth: 1.8)
         default:
             switch tab.kind {
             case .terminal:
                 Image(systemName: "terminal")
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.system(size: RelayIconSize.md, weight: .medium))
                     .foregroundStyle(theme.foregroundMuted)
             case .agent(let provider):
                 if let provider {
-                    RelayProviderMark(provider: provider, size: 16)
-                        .foregroundStyle(theme.foregroundMuted)
+                    RelayProviderMark(provider: provider, size: 18, tint: theme.foregroundMuted)
                 } else {
                     Image(systemName: "bubble.left")
-                        .font(.system(size: 15, weight: .regular))
+                        .font(.system(size: RelayIconSize.md, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                 }
             }
@@ -783,7 +789,8 @@ struct RelayWorkspaceTabSwitcherSheet: View {
 
 // MARK: - Button Styles
 
-/// The header's tab switcher: a quiet filled bar that deepens while pressed.
+/// Unboxed header title switcher: rests transparently on the canvas and fills
+/// softly only while pressed.
 private struct RelayHeaderSwitcherButtonStyle: ButtonStyle {
     let theme: RelayThemePalette
 
@@ -791,11 +798,7 @@ private struct RelayHeaderSwitcherButtonStyle: ButtonStyle {
         configuration.label
             .background {
                 RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
-                    .fill(theme.fieldFill)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: RelayRadius.md, style: .continuous)
-                            .fill(configuration.isPressed ? theme.interactionHighlight : Color.clear)
-                    }
+                    .fill(configuration.isPressed ? theme.interactionHighlight : Color.clear)
             }
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }

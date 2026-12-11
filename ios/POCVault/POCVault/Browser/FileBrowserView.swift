@@ -36,6 +36,7 @@ struct FileBrowserView: View {
     @FocusState private var filterIsFocused: Bool
     @AppStorage("relay.fileBrowser.showsHiddenFolders") private var showsHiddenFolders = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.relayTheme) private var theme
 
     init(
         client: CodexClient,
@@ -64,7 +65,7 @@ struct FileBrowserView: View {
 
     var body: some View {
         ZStack {
-            AppTheme.bgCanvas.ignoresSafeArea()
+            theme.surface0.ignoresSafeArea()
             VStack(spacing: 0) {
                 explorerControls
                 if activeSection == .chats {
@@ -77,7 +78,7 @@ struct FileBrowserView: View {
         .navigationTitle(isRoot ? "Folders" : viewModel.folderName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
-        .toolbarBackground(AppTheme.bgCanvas, for: .navigationBar)
+        .toolbarBackground(theme.surface0, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .refreshable {
             await viewModel.refresh(includingConversations: activeSection == .chats)
@@ -120,68 +121,113 @@ struct FileBrowserView: View {
 
     private var explorerControls: some View {
         VStack(spacing: 0) {
-            pathBar
-            // The root lists workspaces; a branch only means something inside one.
-            if !isRoot, let branch = viewModel.gitStatus?.branchLabel {
-                RelayGitStatusBar(
-                    branch: branch,
-                    added: viewModel.gitStatus?.added ?? 0,
-                    deleted: viewModel.gitStatus?.deleted ?? 0
-                )
-            }
+            contextBar
             if !isRoot { sectionSwitcher }
             filterField
         }
-        .background(AppTheme.bgCanvas)
-
+        .background(theme.surface0)
     }
 
-    /// Where you are, without a sideways-scrolling trail: the current folder,
-    /// with every ancestor one tap away in a menu.
-    private var pathBar: some View {
+    /// Unified single-row folder context strip: ancestor breadcrumb + inline git
+    /// branch/diff summary + folder actions menu (replaces stacked multi-bar chrome).
+    private var contextBar: some View {
         let current = breadcrumbs.last
         let ancestors = Array(breadcrumbs.dropLast())
-        return HStack(spacing: RelaySpace.sm) {
-            Menu {
-                ForEach(ancestors.reversed()) { crumb in
-                    Button { onNavigateToFolder(crumb.path) } label: {
-                        Label(crumb.label.isEmpty ? "Workspaces" : crumb.label, systemImage: "folder")
-                    }
-                }
-            } label: {
-                // The title bar already names this folder; the bar names where
-                // it sits, which is what you need to move up.
-                HStack(spacing: 6) {
-                    Image(systemName: ancestors.isEmpty ? "folder" : "arrow.turn.left.up")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(AppTheme.textSecondary)
-                    if let parent = ancestors.last {
-                        Text("in \(parent.label.isEmpty ? "Workspaces" : parent.label)")
-                            .font(RelayTheme.uiFont(14, weight: .medium))
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(AppTheme.textTertiary)
-                    } else {
-                        Text(current.map { $0.label.isEmpty ? "Workspaces" : $0.label } ?? "Workspaces")
-                            .font(RelayTheme.uiFont(14, weight: .medium))
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(minHeight: RelayHitTarget.minimum)
-                .contentShape(Rectangle())
+        let locationLabel = current?.label.trimmedNonEmpty ?? "Workspaces"
+        let pillLabel = HStack(spacing: 6) {
+            Image(systemName: ancestors.isEmpty ? "folder.fill" : "arrow.turn.left.up")
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(ancestors.isEmpty ? theme.accent : theme.foregroundMuted)
+                .fixedSize()
+            if let parent = ancestors.last {
+                Text(parent.label.isEmpty ? "Workspaces" : parent.label)
+                    .font(RelayTheme.uiFont(14, weight: .medium))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.foregroundExtraMuted)
+                    .fixedSize()
+            } else {
+                Text(locationLabel)
+                    .font(RelayTheme.uiFont(14, weight: .medium))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .disabled(ancestors.isEmpty)
-            .accessibilityLabel("Location: \(current?.label ?? "Workspaces")")
-            Spacer(minLength: RelaySpace.sm)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(theme.surface1, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+        }
+        .frame(minHeight: RelayHitTarget.minimum)
+        .contentShape(Rectangle())
+
+        return HStack(spacing: 8) {
+            if ancestors.isEmpty {
+                pillLabel
+                    .accessibilityLabel("Location: \(locationLabel)")
+            } else {
+                Menu {
+                    ForEach(ancestors.reversed()) { crumb in
+                        Button { onNavigateToFolder(crumb.path) } label: {
+                            Label(crumb.label.isEmpty ? "Workspaces" : crumb.label, systemImage: "folder")
+                        }
+                    }
+                } label: {
+                    pillLabel
+                }
+                .accessibilityLabel("Location: \(locationLabel)")
+            }
+
+            if !isRoot, let branch = viewModel.gitStatus?.branchLabel {
+                let added = viewModel.gitStatus?.added ?? 0
+                let deleted = viewModel.gitStatus?.deleted ?? 0
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.accent)
+                        .fixedSize()
+                    Text(branch)
+                        .font(RelayTheme.monoFont(12.5, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(-1)
+                    if added > 0 || deleted > 0 {
+                        RelayDiffStatView(additions: added, deletions: deleted)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(theme.surface1, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("relay-git-status")
+                .accessibilityLabel(gitStatusAccessibilityLabel(branch: branch, added: added, deleted: deleted))
+            }
+
+            Spacer(minLength: 0)
+
             folderOptionsMenu
         }
-        .padding(.leading, RelaySpace.lg)
-        .padding(.trailing, RelaySpace.xs)
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
         .frame(height: 48)
+    }
+
+    private func gitStatusAccessibilityLabel(branch: String, added: Int, deleted: Int) -> String {
+        var parts = ["Branch \(branch)"]
+        if added > 0 { parts.append("\(added) lines added") }
+        if deleted > 0 { parts.append("\(deleted) lines removed") }
+        return parts.joined(separator: ", ")
     }
 
     private var sectionSwitcher: some View {
@@ -194,43 +240,53 @@ struct FileBrowserView: View {
                     accessibilityIdentifier: section == .files ? "relay-folder-files" : "relay-folder-chats"
                 )
             },
-            selection: selectedSection
+            selection: selectedSection,
+            height: 38,
+            style: .pill
         ) { section in
             selectedSection = section
         }
-        .padding(.horizontal, RelaySpace.lg)
-        .padding(.bottom, RelaySpace.xs)
+        .sensoryFeedback(.selection, trigger: selectedSection)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
     }
 
     private var filterField: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(filterIsFocused ? AppTheme.textSecondary : AppTheme.textTertiary)
-                TextField(filterPrompt, text: $viewModel.searchText)
-                    .font(AppTheme.uiFont(size: 15))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($filterIsFocused)
-                    .submitLabel(.done)
-                    .onSubmit { filterIsFocused = false }
-                if !viewModel.searchText.isEmpty {
-                    Button { viewModel.searchText = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(AppTheme.uiFont(size: 15))
-                            .foregroundStyle(AppTheme.textTertiary)
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear filter")
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16.5, weight: .medium))
+                .foregroundStyle(filterIsFocused ? theme.accent : theme.foregroundMuted)
+            TextField(
+                "",
+                text: $viewModel.searchText,
+                prompt: Text(filterPrompt).foregroundStyle(theme.foregroundExtraMuted)
+            )
+                .font(RelayTheme.uiFont(15.5, weight: .regular))
+                .foregroundStyle(theme.foreground)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($filterIsFocused)
+                .submitLabel(.done)
+                .onSubmit { filterIsFocused = false }
+            if !viewModel.searchText.isEmpty {
+                Button { viewModel.searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .frame(width: 32, height: 32)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
             }
-            .padding(.leading, 12)
-            .padding(.trailing, viewModel.searchText.isEmpty ? 12 : 4)
-            .frame(height: 40)
-            .background(RelayThemeRuntime.palette.fieldFill, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 2, style: .continuous))
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, viewModel.searchText.isEmpty ? 14 : 6)
+        .frame(height: 42)
+        .background(theme.surface1, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(filterIsFocused ? theme.accent.opacity(0.45) : theme.border.opacity(0.65), lineWidth: 0.65)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -292,24 +348,32 @@ struct FileBrowserView: View {
                             await viewModel.refreshConversations()
                         }
                     }
-                    .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                    .foregroundStyle(AppTheme.statusError)
+                    .font(RelayTheme.uiFont(14, weight: .semibold))
+                    .foregroundStyle(theme.statusDanger)
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
                 }
                 if viewModel.showsConversationSpinner {
                     ProgressView("Loading chats…")
-                        .tint(AppTheme.accent)
+                        .tint(theme.accent)
+                        .foregroundStyle(theme.foregroundMuted)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 64)
                 } else if viewModel.hasLoadedConversations {
                     if !filteredConversations.isEmpty {
-                        ForEach(filteredConversations) { item in
-                            Button { onOpenConversation(item) } label: {
-                                RelayConversationRow(item: item).padding(.horizontal, 18)
+                        RelaySettingsCard {
+                            ForEach(Array(filteredConversations.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 {
+                                    RelaySettingsDivider().padding(.leading, 16)
+                                }
+                                Button { onOpenConversation(item) } label: {
+                                    RelayConversationRow(item: item).padding(.horizontal, 16)
+                                }
+                                .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                             }
-                            .buttonStyle(FileBrowserRowButtonStyle())
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
                     } else if conversationListError == nil {
                         conversationEmptyState
                     }
@@ -327,18 +391,16 @@ struct FileBrowserView: View {
     private var conversationEmptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: viewModel.searchText.isEmpty ? "bubble.left" : "magnifyingglass")
-                .font(.system(size: 26, weight: .regular))
-                .foregroundStyle(AppTheme.textTertiary)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(theme.foregroundExtraMuted)
             Text(viewModel.searchText.isEmpty ? "No chats in this folder" : "No matching chats")
-                .font(AppTheme.uiFont(size: 17, weight: .medium))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(21, weight: .medium))
+                .foregroundStyle(theme.foreground)
             if viewModel.searchText.isEmpty {
-                Button("Start a chat") {
+                RelayButton("Start a chat", variant: .secondary, size: .sm) {
                     onOpenChat(viewModel.path, viewModel.workspace?.id)
                 }
-                .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                .foregroundStyle(AppTheme.accentBright)
-                .padding(.top, 2)
+                .padding(.top, 4)
             }
         }
         .multilineTextAlignment(.center)
@@ -358,19 +420,32 @@ struct FileBrowserView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if let error = viewModel.errorMessage {
-                    FileBrowserErrorBanner(text: error)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
+                    FileBrowserErrorBanner(text: error, actionTitle: "Retry") {
+                        Task { await viewModel.refresh(includingConversations: false) }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
                 }
                 if displayedEntries.isEmpty {
                     if viewModel.showsListingSpinner {
-                        ProgressView().tint(AppTheme.accent).padding(.top, 64)
+                        ProgressView().tint(theme.accent).padding(.top, 64)
                     } else if viewModel.errorMessage == nil {
                         emptyState
                     }
                 } else {
-                    ForEach(displayedEntries) { entry in entryRow(entry) }
-                    if showsHiddenFoldersFooter { hiddenFoldersRow }
+                    RelaySettingsCard {
+                        ForEach(Array(displayedEntries.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 {
+                                RelaySettingsDivider().padding(.leading, 56)
+                            }
+                            entryRow(entry)
+                        }
+                        if showsHiddenFoldersFooter {
+                            RelaySettingsDivider()
+                            hiddenFoldersRow
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
                 if viewModel.showsTruncationBanner { truncationRow }
             }
@@ -382,7 +457,7 @@ struct FileBrowserView: View {
 
     private func entryRow(_ entry: CodexWorkspaceDirectoryEntry) -> some View {
         Button { open(entry) } label: { FileBrowserRow(entry: entry) }
-            .buttonStyle(FileBrowserRowButtonStyle())
+            .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
             .contextMenu { contextMenuItems(for: entry) }
     }
 
@@ -420,11 +495,14 @@ struct FileBrowserView: View {
                 Button { showsHiddenFolders = true } label: {
                     VStack(spacing: 10) {
                         Image(systemName: "eye.slash")
-                            .font(.system(size: 27, weight: .regular))
-                            .foregroundStyle(AppTheme.textTertiary)
+                            .font(.system(size: 27, weight: .light))
+                            .foregroundStyle(theme.foregroundExtraMuted)
                         Text(hiddenFoldersCountLabel)
-                            .font(AppTheme.uiFont(size: 17, weight: .medium))
-                            .foregroundStyle(AppTheme.textPrimary)
+                            .font(RelayTheme.editorialSerif(21, weight: .medium))
+                            .foregroundStyle(theme.foreground)
+                        Text("Tap to show")
+                            .font(RelayTheme.uiFont(14, weight: .medium))
+                            .foregroundStyle(theme.accent)
                     }
                 }
                 .buttonStyle(.plain)
@@ -433,16 +511,16 @@ struct FileBrowserView: View {
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: viewModel.isShowingSearchResults ? "magnifyingglass" : "folder")
-                        .font(.system(size: 27, weight: .regular))
-                        .foregroundStyle(AppTheme.textTertiary)
+                        .font(.system(size: 27, weight: .light))
+                        .foregroundStyle(theme.foregroundExtraMuted)
                     Text(viewModel.isShowingSearchResults ? "No matches" : "Empty folder")
-                        .font(AppTheme.uiFont(size: 17, weight: .medium))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(RelayTheme.editorialSerif(21, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                     Text(viewModel.isShowingSearchResults
                          ? "Nothing here matches \u{201C}\(viewModel.searchText)\u{201D}."
                          : "Create a folder or ask an agent to add files here.")
-                        .font(AppTheme.uiFont(size: 13))
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(RelayTheme.uiFont(14, weight: .regular))
+                        .foregroundStyle(theme.foregroundMuted)
                         .multilineTextAlignment(.center)
                 }
             }
@@ -462,18 +540,15 @@ struct FileBrowserView: View {
         Button { showsHiddenFolders = true } label: {
             HStack(spacing: 8) {
                 Image(systemName: "eye.slash")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                 Text(hiddenFoldersCountLabel)
-                    .font(AppTheme.uiFont(size: 12, weight: .medium))
+                    .font(RelayTheme.uiFont(13.5, weight: .medium))
             }
-            .foregroundStyle(AppTheme.textSecondary)
+            .foregroundStyle(theme.foregroundMuted)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .top) {
-            Rectangle().fill(AppTheme.hairline).frame(height: 0.5)
-        }
         .accessibilityLabel("Show \(hiddenFoldersCountLabel)")
         .accessibilityIdentifier("relay-folder-show-hidden-footer")
     }
@@ -481,15 +556,15 @@ struct FileBrowserView: View {
     private var truncationRow: some View {
         VStack(spacing: 8) {
             Text(viewModel.truncationLabel)
-                .font(AppTheme.uiFont(size: 12))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(12))
+                .foregroundStyle(theme.foregroundMuted)
             Button { Task { await viewModel.loadMore() } } label: {
                 if viewModel.isLoadingMore {
-                    ProgressView().controlSize(.small).tint(AppTheme.accent)
+                    ProgressView().controlSize(.small).tint(theme.accent)
                 } else {
                     Text("Load more")
-                        .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                        .foregroundStyle(AppTheme.accent)
+                        .font(RelayTheme.uiFont(14, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                 }
             }
             .buttonStyle(.plain)
@@ -497,9 +572,7 @@ struct FileBrowserView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
-        .overlay(alignment: .top) {
-            Rectangle().fill(AppTheme.hairline).frame(height: 0.5)
-        }
+        .padding(.top, 6)
     }
 
     // MARK: - Actions
@@ -509,13 +582,13 @@ struct FileBrowserView: View {
         ToolbarItem(placement: .principal) {
             VStack(spacing: 1) {
                 Text(isRoot ? "Folders" : viewModel.folderName)
-                    .font(AppTheme.uiFont(size: 17, weight: .semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.uiFont(17, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                 if isRoot, let machineLabel {
                     Text(machineLabel)
-                        .font(AppTheme.uiFont(size: 11))
-                        .foregroundStyle(AppTheme.textPrimary.opacity(0.65))
+                        .font(RelayTheme.uiFont(12))
+                        .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(1)
                 }
             }
@@ -523,7 +596,8 @@ struct FileBrowserView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Button { onOpenChat(viewModel.path, viewModel.workspace?.id) } label: {
                 Image(systemName: "square.and.pencil")
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(.system(size: 19.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel("New chat in this folder")
@@ -557,77 +631,72 @@ struct FileBrowserView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(AppTheme.textSecondary)
-                .frame(width: 40, height: 36)
-                .contentShape(Rectangle())
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(theme.foregroundMuted)
+                .frame(width: 42, height: 38)
+                .contentShape(Circle())
         }
         .accessibilityLabel("Folder options")
     }
 }
 
-private struct FileBrowserRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? AppTheme.textPrimary.opacity(0.07) : Color.clear)
-    }
-}
-
-/// Compact explorer row inspired by code editors: disclosure, type glyph, filename and
-/// only the metadata useful while scanning. The whole 46pt row remains the tap target.
+/// Code explorer row: crisp optical-scale icons, clean typography, and tabular metadata.
 private struct FileBrowserRow: View {
     let entry: CodexWorkspaceDirectoryEntry
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(spacing: RelaySpace.md) {
-            Image(systemName: entry.browserGlyph)
-                .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(entry.isDirectory ? AppTheme.textSecondary : AppTheme.textTertiary)
-                .frame(width: 24)
+        HStack(spacing: 14) {
+            Image(systemName: entry.isDirectory ? "folder.fill" : entry.browserGlyph)
+                .font(.system(size: 19.5, weight: .regular))
+                .foregroundStyle(entry.isDirectory ? theme.accent : theme.foregroundMuted)
+                .frame(width: 26)
 
             Text(entry.displayName)
-                .font(RelayTheme.uiFont(15))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.uiFont(16, weight: entry.isDirectory ? .medium : .regular))
+                .foregroundStyle(theme.foreground)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if entry.hasGit {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(theme.foregroundExtraMuted)
                     .accessibilityLabel("Git repository")
             } else if entry.readDenied {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(AppTheme.textTertiary)
+                Text("Protected")
+                    .font(RelayTheme.uiFont(12, weight: .medium))
+                    .foregroundStyle(theme.foregroundExtraMuted)
                     .accessibilityLabel("Not readable from the phone")
             } else if !dynamicTypeSize.isAccessibilitySize, !entry.isDirectory, let size = entry.sizeLabel {
                 Text(size)
                     .font(RelayTheme.footnoteFont)
                     .monospacedDigit()
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .foregroundStyle(theme.foregroundExtraMuted)
                     .lineLimit(1)
             }
 
             if entry.isDirectory {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.foregroundExtraMuted)
             }
         }
-        .padding(.horizontal, RelaySpace.lg)
-        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 56 : 48)
+        .padding(.horizontal, 16)
+        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 58 : 54)
         .contentShape(Rectangle())
-        .opacity(entry.readDenied ? 0.55 : 1)
+        .opacity(entry.readDenied ? 0.58 : 1)
         .accessibilityElement(children: .combine)
     }
 }
 
 private struct FileBrowserErrorBanner: View {
     let text: String
-    var body: some View { RelayInlineNotice(text: text) }
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+    var body: some View { RelayInlineNotice(text: text, actionTitle: actionTitle, action: action) }
 }
 
 extension CodexWorkspaceDirectoryEntry {

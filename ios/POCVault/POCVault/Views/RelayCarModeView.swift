@@ -1407,7 +1407,7 @@ struct RelayCarModeView: View {
 
     private enum Metric {
         static let margin: CGFloat = 20
-        static let bar: CGFloat = 44
+        static let bar: CGFloat = 48
     }
 
     private struct QuickAction: Identifiable {
@@ -1717,20 +1717,20 @@ struct RelayCarModeView: View {
         let isCard = face.presentation == .elevatedCard
         let dialSize: CGFloat = {
             if isCard {
-                return min(max(compact ? 128 : 148, size.height * (compact ? 0.17 : 0.19)), 176)
+                return min(max(compact ? 124 : 142, size.height * (compact ? 0.16 : 0.18)), 164)
             }
-            return min(max(compact ? 156 : 182, size.height * (compact ? 0.21 : 0.23)), 214)
+            return min(max(compact ? 150 : 172, size.height * (compact ? 0.19 : 0.215)), 192)
         }()
         return VStack(spacing: 0) {
-            Spacer(minLength: compact ? 4 : 8)
+            Spacer(minLength: compact ? 12 : 16)
 
             instrumentCluster(face: face, status: status, dialSize: dialSize, compact: compact)
 
-            Spacer(minLength: compact ? 12 : 18)
+            Spacer(minLength: compact ? 16 : 24)
 
             midStageContent(face: face, status: status, compact: compact)
 
-            Spacer(minLength: compact ? 14 : 20)
+            Spacer(minLength: compact ? 18 : 26)
 
             cockpitConsole(status: status, compact: compact)
         }
@@ -1764,26 +1764,46 @@ struct RelayCarModeView: View {
     // MARK: Backdrop
 
     private func cockpitBackdrop(tone: Face.Tone, provider: CodexProvider?, landscape: Bool) -> some View {
-        let subtleTint: Color? = switch tone {
+        let glowTint: Color = switch tone {
         case .listening: listeningAccent
         case .warning: theme.statusWarning
         case .danger: theme.statusDanger
-        case .neutral, .active, .success: nil
+        case .success: theme.statusSuccess
+        case .neutral, .active: theme.accent
+        }
+        let glowOpacity: Double = switch tone {
+        case .neutral: theme.isDark ? 0.11 : 0.055
+        case .active, .success: theme.isDark ? 0.13 : 0.065
+        case .listening, .warning, .danger: theme.isDark ? 0.18 : 0.09
         }
         return ZStack {
             theme.surface0.ignoresSafeArea()
-            if let subtleTint {
-                LinearGradient(
-                    colors: [
-                        subtleTint.opacity(theme.isDark ? 0.08 : 0.05),
-                        Color.clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .center
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-            }
+
+            // Primary focal aura anchored behind the acoustic instrument dial
+            RadialGradient(
+                colors: [
+                    glowTint.opacity(glowOpacity),
+                    glowTint.opacity(glowOpacity * 0.35),
+                    Color.clear
+                ],
+                center: landscape ? UnitPoint(x: 0.25, y: 0.45) : UnitPoint(x: 0.5, y: 0.27),
+                startRadius: 16,
+                endRadius: landscape ? 320 : 380
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            // Subtle lower ambient wash that grounds the cockpit console
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    (theme.isDark ? Color.black.opacity(0.24) : theme.foreground.opacity(0.03))
+                ],
+                startPoint: UnitPoint(x: 0.5, y: 0.65),
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
     }
 
@@ -2036,23 +2056,25 @@ struct RelayCarModeView: View {
         status.agent.map { RelayModelChoice.harnessTitle(for: $0) } ?? agentName
     }
 
-    // MARK: Layer 1 — Minimal Precision Top Chrome
+    // MARK: Layer 1 — Liquid Glass Cockpit Top Chrome
 
     private func topBar(provider: CodexProvider?, tone: Face.Tone) -> some View {
-        HStack(spacing: 12) {
-            cockpitCircleBarButton(
-                systemImage: "chevron.down",
-                tint: theme.foreground,
-                highlighted: false,
-                action: exit
-            )
-            .accessibilityLabel("Exit car mode")
-            .accessibilityIdentifier("relay-car-exit")
+        RelayGlassGroup(spacing: 12) {
+            HStack(spacing: 10) {
+                cockpitCircleBarButton(
+                    systemImage: "chevron.down",
+                    tint: theme.foreground,
+                    highlighted: false,
+                    action: exit
+                )
+                .accessibilityLabel("Exit car mode")
+                .accessibilityIdentifier("relay-car-exit")
 
-            contextHeaderButton(provider: provider)
-                .frame(maxWidth: .infinity)
+                contextHeaderButton(provider: provider)
+                    .frame(maxWidth: .infinity)
 
-            cockpitVoiceButton
+                cockpitVoiceButton
+            }
         }
         .frame(height: Metric.bar)
     }
@@ -2062,37 +2084,46 @@ struct RelayCarModeView: View {
         return Button {
             activeSheet = warnFolder ? .folders : .agent
         } label: {
-            VStack(spacing: 2) {
-                HStack(spacing: 5) {
-                    if warnFolder {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(theme.statusWarning)
-                    }
-                    Text(headerTitle)
+            HStack(spacing: 8) {
+                if warnFolder {
+                    Image(systemName: "folder.badge.plus")
                         .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(theme.statusWarning)
+                } else if let provider {
+                    RelayProviderMark(provider: provider, size: 15, tint: theme.accent)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headerTitle)
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(warnFolder ? theme.statusWarning : theme.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                }
 
-                HStack(spacing: 5) {
-                    if let provider {
-                        RelayProviderMark(provider: provider, size: 11, tint: theme.foregroundMuted)
-                    }
                     Text(headerSubtitle)
-                        .font(.system(size: 12.5, weight: .regular))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(theme.foregroundExtraMuted)
+                }
+
+                Spacer(minLength: 2)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.foregroundExtraMuted)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .frame(height: Metric.bar)
+            .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 8)
+            .overlay {
+                if warnFolder {
+                    Capsule(style: .continuous)
+                        .strokeBorder(theme.statusWarning.opacity(0.45), lineWidth: 1)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(RelayCarPressStyle())
         .disabled(listener.isActive)
@@ -2111,34 +2142,34 @@ struct RelayCarModeView: View {
                 show(speaksUpdates ? "Co-pilot voice on." : "Co-pilot voice muted.", isProblem: false)
             }
         } label: {
-            ZStack {
-                Circle()
-                    .fill(
-                        voice.isSpeaking
-                            ? listeningAccent.opacity(theme.isDark ? 0.25 : 0.16)
-                            : theme.surface1.opacity(theme.isDark ? 0.72 : 0.92)
-                    )
-                    .overlay {
-                        Circle()
-                            .strokeBorder(
-                                voice.isSpeaking ? listeningAccent.opacity(0.6) : theme.border.opacity(0.8),
-                                lineWidth: 1
-                            )
-                    }
-                Image(systemName: voice.isSpeaking ? "waveform" : (speaksUpdates ? "speaker.wave.2.fill" : "speaker.slash.fill"))
-                    .font(.system(size: 16.5, weight: .semibold))
-                    .foregroundStyle(
-                        voice.isSpeaking
-                            ? listeningAccent
-                            : (speaksUpdates ? theme.foreground : theme.foregroundMuted)
-                    )
-                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: voice.isSpeaking && !reduceMotion)
-                    .contentTransition(.symbolEffect(.replace))
+            let icon = Image(systemName: voice.isSpeaking ? "waveform" : (speaksUpdates ? "speaker.wave.2.fill" : "speaker.slash.fill"))
+                .font(.system(size: 19.5, weight: .medium))
+                .foregroundStyle(
+                    voice.isSpeaking
+                        ? listeningAccent
+                        : (speaksUpdates ? theme.foreground : theme.foregroundMuted)
+                )
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: voice.isSpeaking && !reduceMotion)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Metric.bar, height: Metric.bar)
+
+            Group {
+                if voice.isSpeaking {
+                    icon
+                        .background(listeningAccent.opacity(theme.isDark ? 0.24 : 0.16), in: Circle())
+                        .overlay {
+                            Circle()
+                                .strokeBorder(listeningAccent.opacity(0.65), lineWidth: 1)
+                        }
+                } else {
+                    icon
+                        .relayFloatingChrome(in: Circle(), fillOpacity: 0.90, shadowRadius: 8)
+                }
             }
-            .frame(width: Metric.bar, height: Metric.bar)
             .contentShape(Circle())
         }
         .buttonStyle(RelayCarPressStyle())
+        .sensoryFeedback(.selection, trigger: speaksUpdates)
         .accessibilityLabel(voice.isSpeaking ? "Stop speaking" : "Read updates aloud")
         .accessibilityValue(voice.isSpeaking ? "Speaking" : (speaksUpdates ? "On" : "Off"))
         .accessibilityIdentifier("relay-car-voice")
@@ -2151,19 +2182,13 @@ struct RelayCarModeView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(highlighted ? theme.surface2 : theme.surface1.opacity(theme.isDark ? 0.72 : 0.92))
-                    .overlay {
-                        Circle().strokeBorder(theme.border.opacity(0.8), lineWidth: 1)
-                    }
-                Image(systemName: systemImage)
-                    .font(.system(size: 16.5, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .frame(width: Metric.bar, height: Metric.bar)
-            .contentShape(Circle())
+            Image(systemName: systemImage)
+                .font(.system(size: 19.5, weight: .medium))
+                .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Metric.bar, height: Metric.bar)
+                .relayFloatingChrome(in: Circle(), fillOpacity: highlighted ? 1.0 : 0.90, shadowRadius: 8)
+                .contentShape(Circle())
         }
         .buttonStyle(RelayCarPressStyle())
     }
@@ -2196,12 +2221,12 @@ struct RelayCarModeView: View {
         compact: Bool
     ) -> some View {
         let canTapDial = !routing && !listener.isStarting && status.kind != .needsApproval
-        let size = min(dialSize, compact ? 136 : 156)
-        return VStack(spacing: compact ? 10 : 14) {
+        let size = min(dialSize, compact ? 142 : 168)
+        return VStack(spacing: compact ? 14 : 18) {
             Button {
                 dialTapped(status: status)
             } label: {
-                dialSurface(face: face, dialSize: size)
+                dialSurface(face: face, dialSize: size, isInteractive: canTapDial)
             }
             .buttonStyle(RelayCarPressStyle())
             .disabled(!canTapDial)
@@ -2229,35 +2254,102 @@ struct RelayCarModeView: View {
         return "Tap to talk"
     }
 
-    private func dialSurface(face: Face, dialSize: CGFloat) -> some View {
+    private func dialSurface(face: Face, dialSize: CGFloat, isInteractive: Bool) -> some View {
         let accent = toneAccentColor(face.tone)
-        let ringWidth: CGFloat = 3
+        let ringWidth: CGFloat = 3.5
+        let haloColor: Color = switch face.tone {
+        case .neutral: theme.accent
+        case .active: theme.statusDotRunning
+        case .listening: listeningAccent
+        case .warning: theme.statusWarning
+        case .success: theme.statusSuccess
+        case .danger: theme.statusDanger
+        }
         let borderColor: Color = switch face.tone {
         case .neutral: theme.border
-        case .listening: listeningAccent.opacity(0.45)
-        case .active: theme.border
-        case .warning: theme.statusWarning.opacity(0.55)
-        case .success: theme.statusSuccess.opacity(0.50)
-        case .danger: theme.statusDanger.opacity(0.55)
+        case .listening: listeningAccent.opacity(0.55)
+        case .active: theme.statusDotRunning.opacity(0.45)
+        case .warning: theme.statusWarning.opacity(0.60)
+        case .success: theme.statusSuccess.opacity(0.55)
+        case .danger: theme.statusDanger.opacity(0.60)
         }
 
         return ZStack {
+            // Outer architectural precision halo ring
             Circle()
-                .fill(theme.surface1)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            haloColor.opacity(face.tone == .neutral ? (theme.isDark ? 0.22 : 0.16) : 0.36),
+                            haloColor.opacity(0.03)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+                .frame(width: dialSize + 18, height: dialSize + 18)
+
+            // Main sculpted Liquid Glass acoustic dial
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: theme.isDark
+                            ? [theme.surface2.opacity(0.95), theme.surface1.opacity(0.92)]
+                            : [Color.white, theme.surface2.opacity(0.65)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
                 .overlay {
-                    Circle().strokeBorder(borderColor, lineWidth: face.tone == .neutral ? 1 : 1.5)
+                    RadialGradient(
+                        colors: [
+                            haloColor.opacity(face.tone == .neutral ? (theme.isDark ? 0.14 : 0.09) : 0.22),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: 4,
+                        endRadius: dialSize * 0.55
+                    )
+                    .clipShape(Circle())
                 }
+                .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 18, interactive: isInteractive)
+                .overlay {
+                    if face.tone == .neutral {
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: theme.isDark
+                                        ? [Color.white.opacity(0.18), Color.white.opacity(0.03)]
+                                        : [Color.black.opacity(0.06), Color.black.opacity(0.12)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    } else {
+                        Circle().strokeBorder(borderColor, lineWidth: 1.5)
+                    }
+                }
+                .shadow(
+                    color: (theme.isDark ? haloColor : Color.black).opacity(
+                        face.tone == .neutral ? (theme.isDark ? 0.14 : 0.08) : (theme.isDark ? 0.22 : 0.10)
+                    ),
+                    radius: theme.isDark ? 26 : 18,
+                    x: 0,
+                    y: theme.isDark ? 10 : 8
+                )
 
             if face.glyph == .levels && autoSendProgress > 0.01 {
                 Circle()
                     .trim(from: 0, to: min(1, autoSendProgress))
                     .stroke(listeningAccent, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .padding(6)
+                    .padding(7)
                     .animation(.linear(duration: 0.08), value: autoSendProgress)
             } else if case .busy = face.glyph {
                 orbitalRing(progress: face.progress, accent: accent, width: ringWidth)
-                    .padding(6)
+                    .padding(7)
             }
 
             instrumentGlyph(face: face, dialSize: dialSize, accent: accent)
@@ -2275,25 +2367,25 @@ struct RelayCarModeView: View {
         switch face.glyph {
         case .readyAcoustic:
             Image(systemName: "waveform")
-                .font(.system(size: dialSize * 0.30, weight: .medium))
-                .foregroundStyle(theme.foreground)
+                .font(.system(size: dialSize * 0.34, weight: .medium))
+                .foregroundStyle(theme.accent)
         case .levels:
             voiceWaveform(orbSize: dialSize, color: listeningAccent)
         case .symbol(let name):
             Image(systemName: name)
-                .font(.system(size: dialSize * 0.28, weight: .medium))
+                .font(.system(size: dialSize * 0.32, weight: .medium))
                 .foregroundStyle(face.tone == .neutral ? theme.foreground : accent)
                 .contentTransition(.symbolEffect(.replace))
                 .animation(reduceMotion ? nil : .smooth, value: name)
         case .busy(let name):
             if name == "ellipsis" {
                 Image(systemName: name)
-                    .font(.system(size: dialSize * 0.24, weight: .medium))
+                    .font(.system(size: dialSize * 0.28, weight: .medium))
                     .foregroundStyle(theme.foreground)
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
             } else {
                 Image(systemName: name)
-                    .font(.system(size: dialSize * 0.24, weight: .medium))
+                    .font(.system(size: dialSize * 0.28, weight: .medium))
                     .foregroundStyle(theme.foreground)
                     .contentTransition(.symbolEffect(.replace))
                     .animation(reduceMotion ? nil : .smooth, value: name)
@@ -2344,13 +2436,14 @@ struct RelayCarModeView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: samples)
     }
 
-    /// Quiet, plain status typography below the indicator — zero status-dot pills.
+    /// Quiet, refined status telemetry below the instrument dial.
     @ViewBuilder
     private func telemetryStrip(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
         if listener.isActive {
             HStack(spacing: 12) {
                 Text(listener.phase == .finalizing ? "Finishing…" : (autoSendProgress > 0.05 ? "Sending…" : "Listening"))
-                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .font(.system(size: compact ? 13.5 : 14.5, weight: .semibold).smallCaps())
+                    .tracking(0.6)
                     .foregroundStyle(listeningAccent)
 
                 Button {
@@ -2358,42 +2451,54 @@ struct RelayCarModeView: View {
                     autoSendProgress = 0
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 } label: {
-                    Text(autoSendEnabled ? "Auto-send on" : "Auto-send off")
-                        .font(.system(size: compact ? 12.5 : 13, weight: .medium))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(theme.surface1, in: Capsule(style: .continuous))
-                        .overlay { Capsule().strokeBorder(theme.border, lineWidth: 1) }
+                    HStack(spacing: 5) {
+                        Image(systemName: autoSendEnabled ? "bolt.fill" : "hand.tap")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(autoSendEnabled ? "Auto-send on" : "Auto-send off")
+                            .font(.system(size: compact ? 13 : 13.5, weight: .medium))
+                    }
+                    .foregroundStyle(autoSendEnabled ? theme.foreground : theme.foregroundMuted)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 6)
                 }
                 .buttonStyle(RelayCarPressStyle())
+                .sensoryFeedback(.selection, trigger: autoSendEnabled)
             }
         } else if face.progress != nil {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(face.badge.capitalized)
-                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .font(.system(size: compact ? 13.5 : 14.5, weight: .semibold))
                     .foregroundStyle(theme.foreground)
 
                 if let start = face.progress?.startedAt {
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
                     TimelineView(.periodic(from: start, by: 1)) { context in
                         Text(RelayStepClock.clock(context.date.timeIntervalSince(start)))
-                            .font(.system(size: compact ? 13 : 14, weight: .medium).monospacedDigit())
+                            .font(.system(size: compact ? 13.5 : 14.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(theme.foregroundMuted)
                             .contentTransition(.numericText())
                     }
                 }
 
                 if let trailing = face.progress?.trailing {
+                    Text("·").foregroundStyle(theme.foregroundExtraMuted)
                     Text(trailing)
-                        .font(.system(size: compact ? 13 : 14, weight: .medium).monospacedDigit())
+                        .font(.system(size: compact ? 13.5 : 14.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(theme.foregroundMuted)
                 }
             }
             .lineLimit(1)
         } else if status.kind != .ready && !face.needsFolderAction {
             Text(plainStateLabel(for: status, face: face))
-                .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                .font(.system(size: compact ? 13.5 : 14.5, weight: .semibold))
                 .foregroundStyle(face.tone == .neutral ? theme.foregroundMuted : toneAccentColor(face.tone))
+                .lineLimit(1)
+        } else {
+            Text(face.needsFolderAction ? "Workspace required" : "Hands-free ready")
+                .font(.system(size: compact ? 13 : 13.5, weight: .medium).smallCaps())
+                .tracking(0.8)
+                .foregroundStyle(face.needsFolderAction ? theme.statusWarning : theme.foregroundMuted)
                 .lineLimit(1)
         }
     }
@@ -2422,41 +2527,49 @@ struct RelayCarModeView: View {
         case .editorial:
             editorialStage(face: face, status: status, compact: compact)
         case .elevatedCard:
-            elevatedTelemetryCard(face: face, status: status, compact: compact)
+            let card = elevatedTelemetryCard(face: face, status: status, compact: compact)
+            ViewThatFits(in: .vertical) {
+                card
+                ScrollView(.vertical, showsIndicators: false) {
+                    card
+                        .padding(.vertical, 2)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
     }
 
     /// Open, breathable editorial stage for Ready, Folder Needed, and Listening states.
-    /// Zero heavy box borders — high-contrast display typography and real one-tap action chips.
+    /// High-contrast New York display typography paired with driving-grade quick action tiles.
     private func editorialStage(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
         let isListening = face.glyph == .levels
-        let titleSize: CGFloat = isListening ? (compact ? 24 : 28) : (compact ? 24 : 27)
+        let titleSize: CGFloat = isListening ? (compact ? 27 : 31) : (compact ? 29 : 34)
         let actions = readyQuickActions(face: face)
 
         return VStack(spacing: compact ? 10 : 14) {
             Text(face.title)
-                .font(.system(size: titleSize, weight: .semibold))
+                .font(RelayTheme.editorialSerif(titleSize, weight: .regular))
                 .tracking(-0.45)
                 .foregroundStyle(face.titleMuted ? theme.foregroundMuted : theme.foreground)
                 .multilineTextAlignment(.center)
                 .lineLimit(isListening ? 4 : 2)
-                .minimumScaleFactor(0.78)
+                .minimumScaleFactor(0.80)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 6)
 
             if let subtitle = face.subtitle {
                 Text(subtitle)
-                    .font(.system(size: compact ? 14.5 : 15.5, weight: .regular))
+                    .font(.system(size: compact ? 15 : 16, weight: .regular))
                     .foregroundStyle(theme.foregroundMuted)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
             }
 
             if !isListening && !actions.isEmpty {
                 quickActionsRow(actions, compact: compact)
-                    .padding(.top, compact ? 4 : 8)
+                    .padding(.top, compact ? 10 : 16)
             }
         }
         .frame(maxWidth: .infinity)
@@ -2514,36 +2627,80 @@ struct RelayCarModeView: View {
     }
 
     private func quickActionsRow(_ actions: [QuickAction], compact: Bool) -> some View {
-        HStack(spacing: 8) {
-            ForEach(actions) { item in
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    item.action()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.foreground)
-                        Text(item.title)
-                            .font(.system(size: compact ? 13.5 : 14, weight: .semibold))
-                            .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.foreground)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.horizontal, 13)
-                    .frame(height: compact ? 40 : 44)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(item.emphasized ? theme.statusWarning : theme.surface1.opacity(theme.isDark ? 0.85 : 0.96))
-                    )
-                    .overlay {
-                        if !item.emphasized {
-                            Capsule(style: .continuous)
-                                .strokeBorder(theme.border.opacity(0.9), lineWidth: 1)
+        RelayGlassGroup(spacing: 10) {
+            if actions.count >= 3 {
+                // Driving-grade symmetric 3-tile Liquid Glass grid: generous tap targets,
+                // bold 20pt symbols, and zero horizontal crowding or text truncation.
+                HStack(spacing: 10) {
+                    ForEach(actions) { item in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            item.action()
+                        } label: {
+                            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            let labelContent = VStack(spacing: 8) {
+                                Image(systemName: item.symbol)
+                                    .font(.system(size: 20, weight: .medium))
+                                    .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.accent)
+                                    .frame(height: 24)
+                                Text(item.title)
+                                    .font(.system(size: compact ? 13 : 13.5, weight: .semibold))
+                                    .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.foreground)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: compact ? 70 : 78)
+                            .padding(.horizontal, 8)
+
+                            Group {
+                                if item.emphasized {
+                                    labelContent
+                                        .background(theme.statusWarning, in: shape)
+                                } else {
+                                    labelContent
+                                        .relayFloatingChrome(in: shape, fillOpacity: 0.92, shadowRadius: 8)
+                                }
+                            }
+                            .contentShape(shape)
                         }
+                        .buttonStyle(RelayCarPressStyle())
                     }
                 }
-                .buttonStyle(RelayCarPressStyle())
+            } else {
+                HStack(spacing: compact ? 8 : 12) {
+                    ForEach(actions) { item in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            item.action()
+                        } label: {
+                            let labelContent = HStack(spacing: 7) {
+                                Image(systemName: item.symbol)
+                                    .font(.system(size: compact ? 15.5 : 17, weight: .medium))
+                                    .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.accent)
+                                Text(item.title)
+                                    .font(.system(size: compact ? 14 : 15, weight: .semibold))
+                                    .foregroundStyle(item.emphasized ? (theme.isDark ? theme.surface0 : .white) : theme.foreground)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.80)
+                            }
+                            .padding(.horizontal, compact ? 14 : 16)
+                            .frame(height: compact ? 46 : 50)
+
+                            Group {
+                                if item.emphasized {
+                                    labelContent
+                                        .background(theme.statusWarning, in: Capsule(style: .continuous))
+                                } else {
+                                    labelContent
+                                        .relayFloatingChrome(in: Capsule(), fillOpacity: 0.92, shadowRadius: 8)
+                                }
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(RelayCarPressStyle())
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -2552,14 +2709,22 @@ struct RelayCarModeView: View {
     /// Elevated layered glass telemetry & decision card for active work, approvals, questions, and results.
     private func elevatedTelemetryCard(face: Face, status: RelayCarModeStatus, compact: Bool) -> some View {
         let accent = toneAccentColor(face.tone)
-        let titleSize: CGFloat = compact ? 19.5 : 22
+        let titleSize: CGFloat = compact ? 20.5 : 23
         let titleLines = compact ? 2 : 3
         let subtitleLines = compact ? 2 : 3
+        let useEditorialTitle = status.kind == .done || status.kind == .failed || status.kind == .stopped || status.kind == .needsAnswer
 
-        return VStack(alignment: .leading, spacing: compact ? 10 : 12) {
-            HStack(alignment: .top, spacing: 10) {
+        return VStack(alignment: .leading, spacing: compact ? 12 : 14) {
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(accent)
+                    .frame(width: 3.5, height: compact ? 22 : 26)
+                    .padding(.top, 2)
+
                 Text(face.title)
-                    .font(.system(size: titleSize, weight: .semibold))
+                    .font(useEditorialTitle
+                        ? RelayTheme.editorialSerif(titleSize + 2, weight: .medium)
+                        : .system(size: titleSize, weight: .semibold))
                     .tracking(-0.35)
                     .foregroundStyle(face.titleMuted ? theme.foregroundMuted : theme.foreground)
                     .lineLimit(titleLines)
@@ -2573,10 +2738,10 @@ struct RelayCarModeView: View {
                         activeSheet = .activity
                     } label: {
                         Image(systemName: "list.bullet.rectangle.portrait")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .frame(width: 34, height: 34)
-                            .background(theme.surface2.opacity(0.85), in: Circle())
+                            .font(.system(size: 17.5, weight: .medium))
+                            .foregroundStyle(theme.foreground)
+                            .frame(width: 40, height: 40)
+                            .relayFloatingChrome(in: Circle(), fillOpacity: 0.90, shadowRadius: 6)
                     }
                     .buttonStyle(RelayCarPressStyle())
                     .accessibilityLabel("View live activity log")
@@ -2586,7 +2751,7 @@ struct RelayCarModeView: View {
             if let command = face.commandPreview {
                 HStack(alignment: .top, spacing: 8) {
                     Text("$")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        .font(.system(size: 14.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(theme.statusWarning)
                     Text(command)
                         .font(.system(size: 14.5, weight: .medium, design: .monospaced))
@@ -2594,21 +2759,21 @@ struct RelayCarModeView: View {
                         .lineLimit(compact ? 2 : 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
                 .background(
-                    (theme.isDark ? Color(red: 0.03, green: 0.035, blue: 0.05) : theme.surface0).opacity(0.92),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    (theme.isDark ? Color(red: 0.05, green: 0.05, blue: 0.06) : theme.surface0).opacity(0.95),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(theme.statusWarning.opacity(0.32), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(theme.statusWarning.opacity(0.32), lineWidth: 0.85)
                 }
             }
 
             if let subtitle = face.subtitle {
                 Text(subtitle)
-                    .font(.system(size: compact ? 14.5 : 15.5, weight: face.subtitleTinted ? .medium : .regular))
+                    .font(.system(size: compact ? 15 : 16, weight: face.subtitleTinted ? .medium : .regular))
                     .foregroundStyle(face.subtitleTinted ? accent : theme.foregroundMuted)
                     .lineLimit(subtitleLines)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2624,40 +2789,40 @@ struct RelayCarModeView: View {
 
             // Interactive single-choice question options right inside Car Mode!
             if let prompt = face.questionPrompt {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     ForEach(Array(prompt.question.options.enumerated()), id: \.offset) { index, option in
                         Button {
                             answerQuestion(prompt.approval, question: prompt.question, option: option)
                         } label: {
                             HStack(spacing: 12) {
                                 Text("\(index + 1)")
-                                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                    .font(.system(size: 14, weight: .bold).monospacedDigit())
                                     .foregroundStyle(theme.statusWarning)
-                                    .frame(width: 26, height: 26)
+                                    .frame(width: 30, height: 30)
                                     .background(theme.statusWarning.opacity(0.16), in: Circle())
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(option.label)
-                                        .font(.system(size: 16, weight: .semibold))
+                                        .font(.system(size: 16.5, weight: .semibold))
                                         .foregroundStyle(theme.foreground)
                                         .lineLimit(1)
                                     if let desc = option.description?.trimmedNonEmpty {
                                         Text(desc)
-                                            .font(.system(size: 12.5))
+                                            .font(.system(size: 13))
                                             .foregroundStyle(theme.foregroundMuted)
                                             .lineLimit(1)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(theme.foregroundExtraMuted)
                             }
-                            .padding(.horizontal, 14)
-                            .frame(maxWidth: .infinity, minHeight: compact ? 46 : 52)
-                            .background(theme.surface2.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: compact ? 52 : 58)
+                            .background(theme.surface2.opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(theme.border, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(theme.border.opacity(0.75), lineWidth: 0.75)
                             }
                         }
                         .buttonStyle(RelayCarPressStyle())
@@ -2666,16 +2831,16 @@ struct RelayCarModeView: View {
                 .padding(.top, 2)
             } else if face.needsExitToAnswer {
                 Button(action: exit) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 9) {
                         Image(systemName: "bubble.left.and.text.bubble.right.fill")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                         Text("Open chat to answer")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                     }
                     .foregroundStyle(theme.isDark ? theme.surface0 : .white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(theme.statusWarning, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(height: 54)
+                    .background(theme.statusWarning, in: Capsule(style: .continuous))
                 }
                 .buttonStyle(RelayCarPressStyle())
             }
@@ -2685,20 +2850,29 @@ struct RelayCarModeView: View {
                 cardFooterActions(face: face, status: status)
             }
         }
-        .padding(.horizontal, compact ? 16 : 20)
-        .padding(.vertical, compact ? 14 : 18)
+        .padding(.horizontal, compact ? 18 : 22)
+        .padding(.vertical, compact ? 18 : 22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(theme.surface1)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(
-                    face.tone == .warning ? theme.statusWarning.opacity(0.55) : theme.border,
-                    lineWidth: face.tone == .warning ? 1.5 : 1
+                    face.tone == .warning
+                        ? LinearGradient(colors: [theme.statusWarning.opacity(0.55), theme.statusWarning.opacity(0.22)], startPoint: .top, endPoint: .bottom)
+                        : LinearGradient(
+                            colors: theme.isDark
+                                ? [Color.white.opacity(0.11), Color.white.opacity(0.02)]
+                                : [Color.black.opacity(0.05), Color.black.opacity(0.09)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                    lineWidth: face.tone == .warning ? 1.25 : 0.75
                 )
         }
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.07), radius: 16, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("relay-car-status")
     }
@@ -2706,25 +2880,27 @@ struct RelayCarModeView: View {
     @ViewBuilder
     private func cardFooterActions(face: Face, status: RelayCarModeStatus) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                if face.canRetry {
-                    cardInlineButton(title: "Retry", symbol: "arrow.clockwise", tint: theme.foreground) {
-                        retryLastPrompt()
+            RelayGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    if face.canRetry {
+                        cardInlineButton(title: "Retry", symbol: "arrow.clockwise", tint: theme.foreground) {
+                            retryLastPrompt()
+                        }
                     }
-                }
-                if status.kind == .done {
-                    cardInlineButton(title: "Speak", symbol: "speaker.wave.2.fill", tint: theme.foreground) {
-                        repeatStatus(for: status)
+                    if status.kind == .done {
+                        cardInlineButton(title: "Speak", symbol: "speaker.wave.2.fill", tint: theme.foreground) {
+                            repeatStatus(for: status)
+                        }
                     }
-                }
-                if let full = face.fullReplyText?.trimmedNonEmpty, full.count > 90 {
-                    cardInlineButton(title: "Full reply", symbol: "doc.plaintext", tint: theme.foreground) {
-                        activeSheet = .fullReply(title: status.headline, body: full)
+                    if let full = face.fullReplyText?.trimmedNonEmpty, full.count > 90 {
+                        cardInlineButton(title: "Full reply", symbol: "doc.plaintext", tint: theme.foreground) {
+                            activeSheet = .fullReply(title: status.headline, body: full)
+                        }
                     }
-                }
-                if status.kind == .done && hasBoundFolder && !isChatOnlyMode {
-                    cardInlineButton(title: "Run tests", symbol: "play.fill", tint: theme.statusSuccess) {
-                        dispatchQuickAction("Run the test suite and tell me if everything passes.")
+                    if status.kind == .done && hasBoundFolder && !isChatOnlyMode {
+                        cardInlineButton(title: "Run tests", symbol: "play.fill", tint: theme.statusSuccess) {
+                            dispatchQuickAction("Run the test suite and tell me if everything passes.")
+                        }
                     }
                 }
             }
@@ -2743,22 +2919,18 @@ struct RelayCarModeView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(tint)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(theme.surface2.opacity(0.92), in: Capsule(style: .continuous))
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(theme.border.opacity(0.85), lineWidth: 1)
-            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 6)
         }
         .buttonStyle(RelayCarPressStyle())
     }
@@ -2808,278 +2980,302 @@ struct RelayCarModeView: View {
         }
     }
 
-    /// Listening controls: Cancel + wide Send button with subtle auto-send progress fill.
+    /// Listening controls: Liquid Glass Cancel + wide Send hero button with auto-send progress fill.
     private func listeningConsole(compact: Bool) -> some View {
         let finishing = listener.phase == .finalizing
-        let height: CGFloat = compact ? 58 : 64
-        let corner: CGFloat = 20
+        let height: CGFloat = compact ? 64 : 70
+        let corner: CGFloat = 24
         let sendLabel: String = {
             if finishing { return "Finishing…" }
             if autoSendProgress > 0.05 { return "Send now" }
             return "Send"
         }()
 
-        return HStack(spacing: 10) {
-            Button {
-                autoSendProgress = 0
-                listener.cancel()
-                show("Cancelled. Nothing was sent.", isProblem: false)
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .frame(height: 20)
-                    Text("Cancel")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(theme.foreground)
-                .frame(width: compact ? 78 : 88, height: height)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                }
-            }
-            .buttonStyle(RelayCarPressStyle())
-            .accessibilityLabel("Cancel")
-            .accessibilityIdentifier("relay-car-cancel")
-
-            Button(action: talkTapped) {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .fill(theme.foreground)
-
-                        if autoSendProgress > 0.01 && !finishing {
-                            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                                .fill(listeningAccent.opacity(0.24))
-                                .frame(width: proxy.size.width * min(1, autoSendProgress))
-                                .animation(.linear(duration: 0.08), value: autoSendProgress)
-                        }
-
-                        HStack(spacing: 9) {
-                            if finishing {
-                                ProgressView()
-                                    .tint(theme.surface0)
-                            } else {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 18, weight: .bold))
-                            }
-                            Text(sendLabel)
-                                .font(.system(size: 18, weight: .semibold))
-                        }
-                        .foregroundStyle(theme.surface0)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        return RelayGlassGroup(spacing: 12) {
+            HStack(spacing: 12) {
+                Button {
+                    autoSendProgress = 0
+                    listener.cancel()
+                    show("Cancelled. Nothing was sent.", isProblem: false)
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 19.5, weight: .semibold))
+                            .frame(height: 22)
+                        Text("Cancel")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
                     }
+                    .foregroundStyle(theme.foreground)
+                    .frame(width: compact ? 82 : 92, height: height)
+                    .relayFloatingChrome(in: RoundedRectangle(cornerRadius: corner, style: .continuous), fillOpacity: 0.92, shadowRadius: 10)
+                    .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .buttonStyle(RelayCarPressStyle())
+                .accessibilityLabel("Cancel")
+                .accessibilityIdentifier("relay-car-cancel")
+
+                Button(action: talkTapped) {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                                .fill(theme.foreground)
+
+                            if autoSendProgress > 0.01 && !finishing {
+                                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                                    .fill(listeningAccent.opacity(0.28))
+                                    .frame(width: proxy.size.width * min(1, autoSendProgress))
+                                    .animation(.linear(duration: 0.08), value: autoSendProgress)
+                            }
+
+                            HStack(spacing: 10) {
+                                if finishing {
+                                    ProgressView()
+                                        .tint(theme.surface0)
+                                } else {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 20, weight: .bold))
+                                }
+                                Text(sendLabel)
+                                    .font(.system(size: compact ? 17 : 18.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                            }
+                            .foregroundStyle(theme.surface0)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                    .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.10), radius: 14, y: 6)
+                }
+                .buttonStyle(RelayCarPressStyle())
+                .disabled(finishing)
+                .opacity(finishing ? 0.72 : 1)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("relay-car-talk")
             }
-            .buttonStyle(RelayCarPressStyle())
-            .disabled(finishing)
-            .opacity(finishing ? 0.72 : 1)
-            .accessibilityLabel("Send")
-            .accessibilityIdentifier("relay-car-talk")
         }
     }
 
-    /// Approval controls: Deny + Approve + labeled Voice button.
+    /// Approval controls: Deny + Approve + Liquid Glass Voice button.
     private func approvalConsole(approval: CodexApproval, status: RelayCarModeStatus, compact: Bool) -> some View {
         let canDeny = approval.availableDecisions.contains(CodexApprovalDecision.decline.rawValue)
         let canApprove = approval.availableDecisions.contains(CodexApprovalDecision.accept.rawValue)
-        let height: CGFloat = compact ? 58 : 64
-        let corner: CGFloat = 20
-        return HStack(spacing: 10) {
-            Button {
-                decide(approval, .decline)
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .bold))
-                    Text("Deny")
-                        .font(.system(size: 17, weight: .semibold))
+        let height: CGFloat = compact ? 64 : 70
+        let corner: CGFloat = 24
+        return RelayGlassGroup(spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    decide(approval, .decline)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18.5, weight: .bold))
+                        Text("Deny")
+                            .font(.system(size: compact ? 16.5 : 17.5, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .foregroundStyle(theme.statusDanger)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .background(theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(theme.statusDanger.opacity(0.45), lineWidth: 1)
+                    }
                 }
-                .foregroundStyle(theme.statusDanger)
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .background(theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .strokeBorder(theme.statusDanger.opacity(0.40), lineWidth: 1)
-                }
-            }
-            .buttonStyle(RelayCarPressStyle())
-            .disabled(!canDeny)
-            .opacity(canDeny ? 1 : 0.35)
-            .accessibilityLabel("Deny")
-            .accessibilityIdentifier("relay-car-deny")
+                .buttonStyle(RelayCarPressStyle())
+                .disabled(!canDeny)
+                .opacity(canDeny ? 1 : 0.35)
+                .accessibilityLabel("Deny")
+                .accessibilityIdentifier("relay-car-deny")
 
-            Button {
-                decide(approval, .accept)
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 17, weight: .bold))
-                    Text("Approve")
-                        .font(.system(size: 17, weight: .semibold))
+                Button {
+                    decide(approval, .accept)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 18.5, weight: .bold))
+                        Text("Approve")
+                            .font(.system(size: compact ? 16.5 : 17.5, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .foregroundStyle(theme.isDark ? theme.surface0 : .white)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .background(theme.statusSuccess, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+                    .shadow(color: theme.statusSuccess.opacity(0.28), radius: 14, y: 6)
                 }
-                .foregroundStyle(theme.isDark ? theme.surface0 : .white)
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .background(theme.statusSuccess, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-            }
-            .buttonStyle(RelayCarPressStyle())
-            .disabled(!canApprove)
-            .opacity(canApprove ? 1 : 0.35)
-            .accessibilityLabel("Approve")
-            .accessibilityIdentifier("relay-car-approve")
+                .buttonStyle(RelayCarPressStyle())
+                .disabled(!canApprove)
+                .opacity(canApprove ? 1 : 0.35)
+                .accessibilityLabel("Approve")
+                .accessibilityIdentifier("relay-car-approve")
 
-            Button(action: talkTapped) {
-                VStack(spacing: 4) {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .frame(height: 20)
-                    Text("Voice")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
+                Button(action: talkTapped) {
+                    VStack(spacing: 5) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 19.5, weight: .medium))
+                            .frame(height: 22)
+                        Text("Voice")
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(theme.foreground)
+                    .frame(width: compact ? 68 : 76, height: height)
+                    .relayFloatingChrome(in: RoundedRectangle(cornerRadius: corner, style: .continuous), fillOpacity: 0.92, shadowRadius: 10)
+                    .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 }
-                .foregroundStyle(theme.foreground)
-                .frame(width: compact ? 64 : 72, height: height)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                }
+                .buttonStyle(RelayCarPressStyle())
+                .accessibilityLabel("Speak yes, no, or ask a question")
+                .accessibilityIdentifier("relay-car-talk")
             }
-            .buttonStyle(RelayCarPressStyle())
-            .accessibilityLabel("Speak yes, no, or ask a question")
-            .accessibilityIdentifier("relay-car-talk")
         }
     }
 
-    /// Standard bottom controls: labeled Chats / Stop on left, primary Talk center, labeled Folders / Status on right.
-    /// Unified rounded-20 geometry across all three buttons with consistent muscle memory across idle and active chats.
+    /// Standard bottom controls: Liquid Glass Chats / Stop on left, tactile primary Talk center, Liquid Glass Folders / Status on right.
     private func standardConsole(status: RelayCarModeStatus, compact: Bool) -> some View {
-        let height: CGFloat = compact ? 58 : 64
-        let sideWidth: CGFloat = compact ? 74 : 84
-        let corner: CGFloat = 20
+        let height: CGFloat = compact ? 64 : 70
+        let sideWidth: CGFloat = compact ? 78 : 88
+        let corner: CGFloat = 24
         let promptForFolder = needsFolderSelection && viewModel.messages.isEmpty
 
-        return HStack(spacing: 10) {
-            // Left functional slot
-            if isRunning {
-                consoleSideButton(
-                    id: "relay-car-stop",
-                    title: "Stop",
-                    symbol: "stop.fill",
-                    accessibilityLabel: "Stop",
-                    tint: theme.statusDanger,
-                    fill: theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10),
-                    border: theme.statusDanger.opacity(0.38),
-                    width: sideWidth,
-                    height: height,
-                    corner: corner,
-                    action: stopRun
-                )
-            } else {
-                consoleSideButton(
-                    id: "relay-car-chats",
-                    title: "Chats",
-                    symbol: "bubble.left.and.bubble.right.fill",
-                    accessibilityLabel: "Chats",
-                    tint: backgroundNeedsAttention ? theme.statusWarning : theme.foreground,
-                    fill: theme.surface1,
-                    border: backgroundNeedsAttention ? theme.statusWarning.opacity(0.45) : theme.border,
-                    width: sideWidth,
-                    height: height,
-                    corner: corner
-                ) {
-                    activeSheet = .chats
-                    onRefreshSessions?()
-                }
-            }
-
-            // Center primary action — matches exact corner radius and height of side buttons
-            Button {
-                if promptForFolder {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    activeSheet = .folders
-                } else {
-                    talkTapped()
-                }
-            } label: {
-                HStack(spacing: 9) {
-                    if routing || listener.isStarting {
-                        ProgressView()
-                            .tint(theme.surface0)
-                    } else {
-                        Image(systemName: promptForFolder ? "folder.fill" : "mic.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                    }
-                    Text(
-                        routing
-                            ? "Thinking…"
-                            : (listener.isStarting
-                                ? "Starting…"
-                                : (promptForFolder
-                                    ? "Choose Folder"
-                                    : (status.kind == .needsAnswer
-                                        ? "Speak Choice"
-                                        : (isRunning ? "Ask or Steer" : "Talk"))))
+        return RelayGlassGroup(spacing: 12) {
+            HStack(spacing: 12) {
+                // Left functional slot
+                if isRunning {
+                    consoleSideButton(
+                        id: "relay-car-stop",
+                        title: "Stop",
+                        symbol: "stop.fill",
+                        accessibilityLabel: "Stop",
+                        tint: theme.statusDanger,
+                        fill: theme.statusDanger.opacity(theme.isDark ? 0.16 : 0.10),
+                        border: theme.statusDanger.opacity(0.42),
+                        width: sideWidth,
+                        height: height,
+                        corner: corner,
+                        action: stopRun
                     )
-                    .font(.system(size: 17.5, weight: .semibold))
-                    .lineLimit(1)
+                } else {
+                    consoleSideButton(
+                        id: "relay-car-chats",
+                        title: "Chats",
+                        symbol: "bubble.left.and.bubble.right.fill",
+                        accessibilityLabel: "Chats",
+                        tint: backgroundNeedsAttention ? theme.statusWarning : theme.foreground,
+                        fill: theme.surface1,
+                        border: backgroundNeedsAttention ? theme.statusWarning.opacity(0.45) : theme.border,
+                        width: sideWidth,
+                        height: height,
+                        corner: corner
+                    ) {
+                        activeSheet = .chats
+                        onRefreshSessions?()
+                    }
                 }
-                .foregroundStyle(promptForFolder ? (theme.isDark ? theme.surface0 : .white) : theme.surface0)
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .background(
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(promptForFolder ? theme.statusWarning : theme.foreground)
-                )
-            }
-            .buttonStyle(RelayCarPressStyle())
-            .disabled(routing || listener.isStarting)
-            .opacity((routing || listener.isStarting) ? 0.72 : 1)
-            .accessibilityLabel(promptForFolder ? "Choose Folder" : (routing ? "Thinking" : "Talk"))
-            .accessibilityIdentifier("relay-car-talk")
 
-            // Right functional slot
-            if isRunning {
-                consoleSideButton(
-                    id: "relay-car-repeat",
-                    title: "Status",
-                    symbol: "waveform",
-                    accessibilityLabel: "Spoken status update",
-                    tint: theme.foreground,
-                    fill: theme.surface1,
-                    border: theme.border,
-                    width: sideWidth,
-                    height: height,
-                    corner: corner
-                ) {
-                    repeatStatus(for: status)
+                // Center primary action — driving-grade tactile focal CTA
+                Button {
+                    if promptForFolder {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        activeSheet = .folders
+                    } else {
+                        talkTapped()
+                    }
+                } label: {
+                    HStack(spacing: compact ? 8 : 10) {
+                        if routing || listener.isStarting {
+                            ProgressView()
+                                .tint(theme.surface0)
+                        } else {
+                            Image(systemName: promptForFolder ? "folder.fill" : "mic.fill")
+                                .font(.system(size: compact ? 19 : 20.5, weight: .semibold))
+                        }
+                        Text(
+                            routing
+                                ? "Thinking…"
+                                : (listener.isStarting
+                                    ? "Starting…"
+                                    : (promptForFolder
+                                        ? "Choose Folder"
+                                        : (status.kind == .needsAnswer
+                                            ? "Speak Choice"
+                                            : (isRunning ? "Ask or Steer" : "Talk"))))
+                        )
+                        .font(.system(size: compact ? 17 : 18.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    }
+                    .foregroundStyle(promptForFolder ? (theme.isDark ? theme.surface0 : .white) : theme.surface0)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .background(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .fill(promptForFolder ? theme.statusWarning : theme.foreground)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(
+                                Color.white.opacity(theme.isDark ? 0.22 : 0.14),
+                                lineWidth: 0.75
+                            )
+                    }
+                    .shadow(
+                        color: (promptForFolder ? theme.statusWarning : Color.black).opacity(theme.isDark ? 0.30 : 0.12),
+                        radius: 16,
+                        y: 6
+                    )
                 }
-            } else {
-                let highlightFolders = needsFolderSelection && !promptForFolder
-                consoleSideButton(
-                    id: "relay-car-folder",
-                    title: "Folders",
-                    symbol: "folder.fill",
-                    accessibilityLabel: "Folders",
-                    tint: highlightFolders ? theme.statusWarning : theme.foreground,
-                    fill: theme.surface1,
-                    border: highlightFolders ? theme.statusWarning.opacity(0.45) : theme.border,
-                    width: sideWidth,
-                    height: height,
-                    corner: corner
-                ) {
-                    activeSheet = .folders
+                .buttonStyle(RelayCarPressStyle())
+                .disabled(routing || listener.isStarting)
+                .opacity((routing || listener.isStarting) ? 0.72 : 1)
+                .accessibilityLabel(promptForFolder ? "Choose Folder" : (routing ? "Thinking" : "Talk"))
+                .accessibilityIdentifier("relay-car-talk")
+
+                // Right functional slot
+                if isRunning {
+                    consoleSideButton(
+                        id: "relay-car-repeat",
+                        title: "Status",
+                        symbol: "waveform",
+                        accessibilityLabel: "Spoken status update",
+                        tint: theme.foreground,
+                        fill: theme.surface1,
+                        border: theme.border,
+                        width: sideWidth,
+                        height: height,
+                        corner: corner
+                    ) {
+                        repeatStatus(for: status)
+                    }
+                } else {
+                    let highlightFolders = needsFolderSelection && !promptForFolder
+                    consoleSideButton(
+                        id: "relay-car-folder",
+                        title: "Folders",
+                        symbol: "folder.fill",
+                        accessibilityLabel: "Folders",
+                        tint: highlightFolders ? theme.statusWarning : theme.foreground,
+                        fill: theme.surface1,
+                        border: highlightFolders ? theme.statusWarning.opacity(0.45) : theme.border,
+                        width: sideWidth,
+                        height: height,
+                        corner: corner
+                    ) {
+                        activeSheet = .folders
+                    }
+                    .disabled(onStartChatInFolder == nil)
+                    .opacity(onStartChatInFolder == nil ? 0.35 : 1)
                 }
-                .disabled(onStartChatInFolder == nil)
-                .opacity(onStartChatInFolder == nil ? 0.35 : 1)
             }
         }
     }
@@ -3101,23 +3297,38 @@ struct RelayCarModeView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            VStack(spacing: 4) {
+            let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+            let labelContent = VStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 16.5, weight: .semibold))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(tint)
-                    .frame(height: 20)
+                    .frame(height: 22)
                     .contentTransition(.symbolEffect(.replace))
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(tint == theme.foreground ? theme.foregroundMuted : tint)
                     .lineLimit(1)
             }
             .frame(width: width, height: height)
-            .background(fill, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(border, lineWidth: 1)
+
+            Group {
+                if fill == theme.surface1 {
+                    labelContent
+                        .relayFloatingChrome(in: shape, fillOpacity: 0.94, shadowRadius: 10)
+                        .overlay {
+                            if border != theme.border {
+                                shape.strokeBorder(border, lineWidth: 1)
+                            }
+                        }
+                } else {
+                    labelContent
+                        .background(fill, in: shape)
+                        .overlay {
+                            shape.strokeBorder(border, lineWidth: 0.9)
+                        }
+                }
             }
+            .contentShape(shape)
         }
         .buttonStyle(RelayCarPressStyle())
         .accessibilityLabel(accessibilityLabel)
@@ -3125,7 +3336,9 @@ struct RelayCarModeView: View {
     }
 
     private var listeningAccent: Color {
-        Color(red: 0.26, green: 0.58, blue: 1.0)
+        theme.isDark
+            ? Color(red: 0.32, green: 0.64, blue: 1.0)
+            : Color(red: 0.12, green: 0.42, blue: 0.86)
     }
 
     private func toneAccentColor(_ tone: Face.Tone) -> Color {
@@ -3168,9 +3381,9 @@ struct RelayCarModeView: View {
         Button {
             voice.stop()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(listeningAccent)
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                 Text(text)
@@ -3179,17 +3392,16 @@ struct RelayCarModeView: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(theme.foregroundExtraMuted)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.foregroundMuted)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(theme.surface2.opacity(0.96), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+            .relayFloatingChrome(in: RoundedRectangle(cornerRadius: 22, style: .continuous), fillOpacity: 0.96, shadowRadius: 18)
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(listeningAccent.opacity(0.45), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(listeningAccent.opacity(0.45), lineWidth: 0.9)
             }
-            .shadow(color: .black.opacity(theme.isDark ? 0.42 : 0.12), radius: 18, y: 8)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Co-pilot speaking: \(text). Tap to hush.")
@@ -3197,9 +3409,9 @@ struct RelayCarModeView: View {
     }
 
     private var machineBanner: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "power")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(theme.statusWarning)
             Text(RelayComposerMachineState(status: powerModel.status, machineName: machineName, onStart: {}).message)
                 .font(.system(size: 15, weight: .medium))
@@ -3212,41 +3424,42 @@ struct RelayCarModeView: View {
                 }
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.isDark ? theme.surface0 : .white)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 38)
                 .background(theme.statusWarning, in: Capsule(style: .continuous))
                 .accessibilityIdentifier("relay-car-start-machine")
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, powerModel.status == .off ? 8 : 16)
-        .padding(.vertical, 8)
-        .frame(minHeight: 48)
-        .background(theme.surface2.opacity(0.96), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.leading, 18)
+        .padding(.trailing, powerModel.status == .off ? 8 : 18)
+        .padding(.vertical, 9)
+        .frame(minHeight: 52)
+        .relayFloatingChrome(in: Capsule(), fillOpacity: 0.96, shadowRadius: 16)
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(theme.statusWarning.opacity(0.45), lineWidth: 1)
+            Capsule(style: .continuous)
+                .strokeBorder(theme.statusWarning.opacity(0.45), lineWidth: 0.9)
         }
     }
 
     private func noticeBanner(_ notice: Notice) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: notice.symbol ?? (notice.isProblem ? "exclamationmark.circle.fill" : "checkmark.circle.fill"))
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 17.5, weight: .semibold))
                 .foregroundStyle(notice.isProblem ? theme.statusWarning : listeningAccent)
             Text(notice.text)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.foreground)
                 .lineLimit(2)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(theme.surface2.opacity(0.96), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .relayFloatingChrome(in: Capsule(), fillOpacity: 0.96, shadowRadius: 16)
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(notice.isProblem ? theme.statusWarning.opacity(0.4) : theme.border, lineWidth: 1)
+            if notice.isProblem {
+                Capsule(style: .continuous)
+                    .strokeBorder(theme.statusWarning.opacity(0.45), lineWidth: 0.9)
+            }
         }
-        .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.1), radius: 18, y: 8)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("relay-car-notice")
     }
@@ -3678,105 +3891,84 @@ struct RelayCarChatsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                "Chats",
+                subtitle: currentFolderPath != nil ? currentFolderTitle : nil,
+                onClose: { dismiss() }
+            )
+
             ScrollView {
-                VStack(alignment: .leading, spacing: RelaySpace.lg) {
-                    Button {
-                        onNewChat()
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(theme.surface0)
-                                .frame(width: 40, height: 40)
-                                .background(theme.foreground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("New chat")
-                                    .font(RelayTheme.uiFont(18, weight: .semibold))
-                                    .foregroundStyle(theme.foreground)
-                                Text(currentFolderPath != nil ? "Start fresh in \(currentFolderTitle)" : "Start a fresh conversation")
-                                    .font(RelayTheme.uiFont(13.5))
-                                    .foregroundStyle(theme.foregroundMuted)
-                                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 20) {
+                    RelaySettingsCard {
+                        Button {
+                            onNewChat()
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundStyle(theme.accentForeground)
+                                    .frame(width: 40, height: 40)
+                                    .background(theme.accent, in: Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("New chat")
+                                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                                        .foregroundStyle(theme.foreground)
+                                    Text(currentFolderPath != nil ? "Start fresh in \(currentFolderTitle)" : "Start a fresh conversation")
+                                        .font(RelayTheme.uiFont(13.5))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: 68)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, minHeight: 68)
-                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(theme.border, lineWidth: 1)
-                        }
+                        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                     }
-                    .buttonStyle(.plain)
 
                     if canSwitchSession {
                         if !activeItems.isEmpty {
-                            sessionSection(title: "RUNNING NOW", items: activeItems, showFolder: true)
+                            sessionSection(title: "Running now", items: activeItems, showFolder: true)
                         }
                         if !currentFolderItems.isEmpty {
-                            sessionSection(title: "IN \(currentFolderTitle.uppercased())", items: currentFolderItems, showFolder: false)
+                            sessionSection(title: "In \(currentFolderTitle)", items: currentFolderItems, showFolder: false)
                         }
                         if !otherItems.isEmpty {
                             sessionSection(
-                                title: currentFolderItems.isEmpty ? "RECENT" : "OTHER FOLDERS",
+                                title: currentFolderItems.isEmpty ? "Recent" : "Other folders",
                                 items: otherItems,
                                 showFolder: true
                             )
                         }
                         if activeItems.isEmpty && currentFolderItems.isEmpty && otherItems.isEmpty {
-                            Text("No recent chats yet. Tap Talk to start one.")
-                                .font(RelayTheme.uiFont(16))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .padding(.horizontal, 4)
+                            RelayEmptyStateView("No recent chats yet", detail: "Tap Talk to start a conversation.", systemImage: "bubble.left.and.bubble.right")
                         }
                     }
                 }
-                .padding(RelaySpace.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("Chats")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
-            }
-            .task {
-                onRefreshSessions?()
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.large])
+        .task {
+            onRefreshSessions?()
+        }
     }
 
     private func sessionSection(title: String, items: [CodexThreadFeedItem], showFolder: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(RelayTheme.uiFont(12, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(theme.foregroundMuted)
-                .padding(.horizontal, 4)
-
-            VStack(spacing: 0) {
+        RelaySettingsSection(title, flush: true) {
+            RelaySettingsCard {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    sessionRow(item, showFolder: showFolder)
-                    if index < items.count - 1 {
-                        Rectangle()
-                            .fill(theme.border)
-                            .frame(height: 1)
-                            .padding(.leading, 66)
+                    if index > 0 {
+                        RelaySettingsDivider().padding(.leading, 68)
                     }
+                    sessionRow(item, showFolder: showFolder)
                 }
-            }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
             }
         }
     }
@@ -3792,7 +3984,7 @@ struct RelayCarChatsSheet: View {
         }()
         let statusColor: Color? = {
             if item.status == .waitingForApproval { return theme.statusWarning }
-            if item.isActive { return theme.statusDotRunning }
+            if item.isActive { return theme.accent }
             if item.status == .failed || item.status == .timeout { return theme.statusDanger }
             return nil
         }()
@@ -3801,21 +3993,21 @@ struct RelayCarChatsSheet: View {
             onPickSession(item)
             dismiss()
         } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(theme.surface2)
-                        .frame(width: 38, height: 38)
-                    RelayProviderMark(provider: provider, size: 18, tint: theme.foreground)
-                }
+            HStack(spacing: 14) {
+                RelayProviderMark(provider: provider, size: 19, tint: isCurrent ? theme.accent : theme.foregroundMuted)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        isCurrent ? theme.accent.opacity(theme.isDark ? 0.16 : 0.11) : theme.surface2,
+                        in: Circle()
+                    )
 
                 let relative = carModeRelativeTime(item.updatedAt)
                 let statusText = statusColor != nil ? item.activityLabel : nil
                 let hasSubtitle = statusText != nil || showFolder || relative != nil
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(CodexInlineMarkdown.title(item.title))
-                        .font(RelayTheme.uiFont(17, weight: isCurrent ? .bold : .semibold))
+                        .font(RelayTheme.uiFont(16.5, weight: isCurrent ? .semibold : .medium))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
 
@@ -3852,15 +4044,15 @@ struct RelayCarChatsSheet: View {
 
                 if isCurrent {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(theme.foreground)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                 }
             }
             .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .frame(maxWidth: .infinity, minHeight: 66)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
     }
 }
 
@@ -3964,76 +4156,59 @@ struct RelayCarFoldersSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                "Folders",
+                subtitle: startsNewChat
+                    ? "Start a fresh chat or resume a run"
+                    : "Choose where your agent works",
+                onClose: { dismiss() }
+            )
+
             ScrollView {
                 VStack(alignment: .leading, spacing: RelaySpace.md) {
-                    Text(startsNewChat
-                         ? "Tap a folder to start a fresh chat there, or Resume an active run."
-                         : "Pick the folder where your agent should work.")
-                        .font(RelayTheme.uiFont(14.5))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .padding(.horizontal, 4)
-
                     if loading && folders.isEmpty {
                         ProgressView()
                             .controlSize(.large)
-                            .frame(maxWidth: .infinity, minHeight: 120)
+                            .tint(theme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 140)
                     } else if let folderError, folders.isEmpty {
                         Text(folderError)
-                            .font(RelayTheme.uiFont(16, weight: .medium))
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
                             .foregroundStyle(theme.statusDanger)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 8)
                     } else if sortedFolders.isEmpty {
-                        Text("No folders yet. Add one from Relay's sidebar first.")
-                            .font(RelayTheme.uiFont(16))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, 4)
+                        RelayEmptyStateView("No folders yet", detail: "Add one from Relay's sidebar first.", systemImage: "folder")
                     } else {
                         let list = sortedFolders
-                        VStack(spacing: 0) {
+                        RelaySettingsCard {
                             ForEach(Array(list.enumerated()), id: \.element.id) { index, folder in
-                                folderRow(folder)
-                                if index < list.count - 1 {
-                                    Rectangle()
-                                        .fill(theme.border)
-                                        .frame(height: 1)
-                                        .padding(.leading, 68)
+                                if index > 0 {
+                                    RelaySettingsDivider().padding(.leading, 68)
                                 }
+                                folderRow(folder)
                             }
                         }
-                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(theme.border, lineWidth: 1)
-                        }
                     }
                 }
-                .padding(RelaySpace.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("Folders")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
-            }
-            .task {
-                do {
-                    let remote = try await client.fetchCodexWorkspaces()
-                    folders = mergedFolders(remote: remote, local: preloaded)
-                } catch {
-                    if folders.isEmpty {
-                        folderError = error.localizedDescription
-                    }
-                }
-                loading = false
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.large])
+        .task {
+            do {
+                let remote = try await client.fetchCodexWorkspaces()
+                folders = mergedFolders(remote: remote, local: preloaded)
+            } catch {
+                if folders.isEmpty {
+                    folderError = error.localizedDescription
+                }
+            }
+            loading = false
+        }
     }
 
     private func folderRow(_ folder: CodexWorkspace) -> some View {
@@ -4043,16 +4218,24 @@ struct RelayCarFoldersSheet: View {
             ?? folderSessions.first(where: \.isActive)
         let latestDate = folderSessions.compactMap(\.updatedAt).max()
 
-        return HStack(spacing: 12) {
+        let showsResume = activeSession != nil && onResumeSession != nil
+        return HStack(spacing: 0) {
             Button {
                 onPickFolder(folder)
                 dismiss()
             } label: {
                 HStack(spacing: 14) {
-                    RelayProjectIcon(name: folder.name, seed: folder.path ?? folder.name, size: 38)
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 19.5, weight: .regular))
+                        .foregroundStyle(isCurrent ? theme.accent : theme.accent.opacity(0.80))
+                        .frame(width: 40, height: 40)
+                        .background(
+                            isCurrent ? theme.accent.opacity(theme.isDark ? 0.16 : 0.11) : theme.surface2,
+                            in: Circle()
+                        )
                     VStack(alignment: .leading, spacing: 3) {
                         Text(folder.name)
-                            .font(RelayTheme.uiFont(18, weight: isCurrent ? .bold : .semibold))
+                            .font(RelayTheme.uiFont(17, weight: isCurrent ? .semibold : .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
 
@@ -4064,10 +4247,19 @@ struct RelayCarFoldersSheet: View {
                         )
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if !showsResume && isCurrent {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(theme.accent)
+                    }
                 }
+                .padding(.leading, 16)
+                .padding(.trailing, showsResume ? 10 : 16)
+                .frame(maxWidth: .infinity, minHeight: 70)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
 
             if let activeSession, let onResumeSession {
                 Button {
@@ -4077,26 +4269,15 @@ struct RelayCarFoldersSheet: View {
                     Text(activeSession.status == .waitingForApproval ? "Review" : "Resume")
                         .font(RelayTheme.uiFont(13.5, weight: .semibold))
                         .foregroundStyle(activeSession.status == .waitingForApproval ? theme.statusWarning : theme.foreground)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 13)
                         .frame(height: 34)
-                        .background(theme.surface2, in: Capsule(style: .continuous))
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    activeSession.status == .waitingForApproval ? theme.statusWarning.opacity(0.45) : theme.border,
-                                    lineWidth: 1
-                                )
-                        }
+                        .relayFloatingChrome(in: Capsule(), fillOpacity: 0.90, shadowRadius: 6)
                 }
                 .buttonStyle(RelayCarPressStyle())
-            } else if isCurrent {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(theme.foreground)
+                .padding(.trailing, 16)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 72)
+        .frame(maxWidth: .infinity, minHeight: 70)
     }
 
     @ViewBuilder
@@ -4133,16 +4314,20 @@ struct RelayCarFoldersSheet: View {
                     Text(branch)
                         .font(RelayTheme.uiFont(13))
                         .foregroundStyle(theme.foregroundMuted)
+                        .truncationMode(.middle)
+                        .layoutPriority(-1)
                     Text("·").foregroundStyle(theme.foregroundExtraMuted)
                 }
                 Text("\(chatCount) chat\(chatCount == 1 ? "" : "s")")
                     .font(RelayTheme.uiFont(13))
                     .foregroundStyle(theme.foregroundMuted)
+                    .fixedSize()
                 if let relative = carModeRelativeTime(latestDate) {
                     Text("·").foregroundStyle(theme.foregroundExtraMuted)
                     Text(relative)
                         .font(RelayTheme.uiFont(13))
                         .foregroundStyle(theme.foregroundExtraMuted)
+                        .fixedSize()
                 }
             }
             .lineLimit(1)
@@ -4176,52 +4361,42 @@ private struct RelayCarAgentSheet: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: RelaySpace.lg) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("VOICE")
-                            .font(RelayTheme.uiFont(12, weight: .bold))
-                            .tracking(0.8)
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, 4)
+        VStack(spacing: 0) {
+            RelaySheetHeader("Agent & voice", onClose: { dismiss() })
 
-                        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    RelaySettingsSection("Voice", flush: true) {
+                        RelaySettingsCard {
                             Toggle(isOn: $autoSendEnabled) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Hands-free auto-send")
-                                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                                        .font(RelayTheme.uiFont(16, weight: .medium))
                                         .foregroundStyle(theme.foreground)
                                     Text("Send automatically when you pause speaking")
-                                        .font(RelayTheme.uiFont(13))
+                                        .font(RelayTheme.footnoteFont)
                                         .foregroundStyle(theme.foregroundMuted)
                                 }
                             }
+                            .tint(theme.accent)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 13)
 
-                            Rectangle()
-                                .fill(theme.border)
-                                .frame(height: 1)
-                                .padding(.leading, 16)
+                            RelaySettingsDivider().padding(.leading, 16)
 
                             Toggle(isOn: $speaksUpdates) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Speak updates aloud")
-                                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                                        .font(RelayTheme.uiFont(16, weight: .medium))
                                         .foregroundStyle(theme.foreground)
                                     Text("Read approvals, summaries, and status aloud")
-                                        .font(RelayTheme.uiFont(13))
+                                        .font(RelayTheme.footnoteFont)
                                         .foregroundStyle(theme.foregroundMuted)
                                 }
                             }
+                            .tint(theme.accent)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 13)
-                        }
-                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(theme.border, lineWidth: 1)
                         }
                     }
 
@@ -4235,26 +4410,18 @@ private struct RelayCarAgentSheet: View {
                     }
                     if let lockedProvider {
                         Text("This chat stays with \(RelayModelChoice.harnessTitle(for: lockedProvider)). Start a new chat to switch agents.")
-                            .font(RelayTheme.uiFont(14.5))
+                            .font(RelayTheme.uiFont(13.5))
                             .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 8)
                     }
                 }
-                .padding(RelaySpace.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("Agent & Voice")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.large])
     }
 
     private func agentSection(
@@ -4264,54 +4431,45 @@ private struct RelayCarAgentSheet: View {
         rowTitle: @escaping (RelayModelChoice) -> String
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 if let provider {
-                    RelayComposerProviderMark(provider: provider, size: 15, color: theme.foregroundMuted)
+                    RelayComposerProviderMark(provider: provider, size: 14, color: theme.foregroundMuted)
                 }
-                Text(title.uppercased())
-                    .font(RelayTheme.uiFont(12, weight: .bold))
-                    .tracking(0.8)
+                Text(title)
+                    .font(RelayTheme.uiFont(13, weight: .semibold))
+                    .tracking(0.15)
                     .foregroundStyle(theme.foregroundMuted)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 18)
 
-            VStack(spacing: 0) {
+            RelaySettingsCard {
                 ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                    if index > 0 {
+                        RelaySettingsDivider().padding(.leading, 16)
+                    }
                     Button {
                         onPickChoice(choice)
                         dismiss()
                     } label: {
                         HStack(spacing: 12) {
                             Text(rowTitle(choice))
-                                .font(RelayTheme.uiFont(19, weight: choice == selectedChoice ? .semibold : .regular))
+                                .font(RelayTheme.uiFont(17, weight: choice == selectedChoice ? .semibold : .regular))
                                 .foregroundStyle(theme.foreground)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Spacer(minLength: 0)
                             if choice == selectedChoice {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(theme.foreground)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
                             }
                         }
                         .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .frame(maxWidth: .infinity, minHeight: 56)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-
-                    if index < choices.count - 1 {
-                        Rectangle()
-                            .fill(theme.border)
-                            .frame(height: 1)
-                            .padding(.leading, 16)
-                    }
+                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                 }
-            }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
             }
         }
     }
@@ -4340,109 +4498,80 @@ private struct RelayCarActivitySheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                agentName,
+                subtitle: folderName,
+                onClose: { dismiss() }
+            )
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if !todoItems.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("PLAN")
-                                .font(RelayTheme.uiFont(12.5, weight: .bold))
-                                .tracking(0.8)
-                                .foregroundStyle(theme.foregroundMuted)
-                                .padding(.horizontal, 4)
-
-                            VStack(spacing: 0) {
+                        RelaySettingsSection("Plan", flush: true) {
+                            RelaySettingsCard {
                                 ForEach(Array(todoItems.enumerated()), id: \.offset) { index, item in
                                     let state = (item.status ?? "").lowercased()
                                     let done = ["completed", "done"].contains(state)
                                     let active = ["in_progress", "doing", "running"].contains(state)
+                                    if index > 0 {
+                                        RelaySettingsDivider().padding(.leading, 46)
+                                    }
                                     HStack(spacing: 12) {
                                         Image(systemName: done ? "checkmark.circle.fill" : (active ? "record.circle.fill" : "circle"))
                                             .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(done ? theme.statusSuccess : (active ? theme.statusDotRunning : theme.foregroundExtraMuted))
+                                            .foregroundStyle(done ? theme.accent : (active ? theme.statusDotRunning : theme.foregroundExtraMuted))
                                         Text(item.text)
-                                            .font(RelayTheme.uiFont(16.5, weight: active ? .semibold : .regular))
+                                            .font(RelayTheme.uiFont(16, weight: active ? .semibold : .regular))
                                             .foregroundStyle(done ? theme.foregroundMuted : theme.foreground)
                                             .strikethrough(done)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 13)
-
-                                    if index < todoItems.count - 1 {
-                                        Rectangle().fill(theme.border).frame(height: 1).padding(.leading, 44)
-                                    }
                                 }
-                            }
-                            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(theme.border, lineWidth: 1)
                             }
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("STEPS (\(steps.count))")
-                            .font(RelayTheme.uiFont(12.5, weight: .bold))
-                            .tracking(0.8)
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, 4)
-
+                    RelaySettingsSection(steps.isEmpty ? "Steps" : "Steps (\(steps.count))", flush: true) {
                         if steps.isEmpty {
-                            Text("\(agentName) hasn’t recorded any tool steps yet.")
-                                .font(RelayTheme.uiFont(16))
-                                .foregroundStyle(theme.foregroundMuted)
-                                .padding(.horizontal, 4)
+                            RelayEmptyStateView("No tool steps yet", detail: "\(agentName) hasn’t recorded any tool steps yet.")
                         } else {
-                            VStack(spacing: 0) {
+                            RelaySettingsCard {
                                 ForEach(Array(steps.reversed().enumerated()), id: \.element.id) { index, step in
+                                    if index > 0 {
+                                        RelaySettingsDivider().padding(.leading, 46)
+                                    }
                                     HStack(spacing: 12) {
                                         Image(systemName: step.status.isRunning ? "clock.fill" : (step.status == .failed ? "xmark.circle.fill" : "checkmark.circle.fill"))
                                             .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(step.status.isRunning ? theme.statusDotRunning : (step.status == .failed ? theme.statusDanger : theme.statusSuccess))
+                                            .foregroundStyle(step.status.isRunning ? theme.accent : (step.status == .failed ? theme.statusDanger : theme.statusSuccess))
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(step.liveDetail?.trimmedNonEmpty ?? step.statusWord)
-                                                .font(RelayTheme.uiFont(16, weight: .medium))
+                                                .font(RelayTheme.uiFont(15.5, weight: .medium))
                                                 .foregroundStyle(theme.foreground)
                                                 .lineLimit(2)
                                             Text(step.statusWord)
-                                                .font(RelayTheme.uiFont(12.5))
+                                                .font(RelayTheme.footnoteFont)
                                                 .foregroundStyle(theme.foregroundMuted)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 12)
-
-                                    if index < steps.count - 1 {
-                                        Rectangle().fill(theme.border).frame(height: 1).padding(.leading, 44)
-                                    }
                                 }
-                            }
-                            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(theme.border, lineWidth: 1)
                             }
                         }
                     }
                 }
-                .padding(RelaySpace.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("\(agentName) · \(folderName)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 }
 
@@ -4457,49 +4586,30 @@ private struct RelayCarReplySheet: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                ScrollView {
-                    Text(bodyText)
-                        .font(.system(size: 19, weight: .regular))
-                        .lineSpacing(6)
-                        .foregroundStyle(theme.foreground)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(22)
-                }
+        VStack(spacing: 0) {
+            RelaySheetHeader(title, onClose: { dismiss() })
 
-                Button {
-                    onReadAloud()
-                    dismiss()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text("Read aloud")
-                            .font(.system(size: 18, weight: .bold))
-                    }
-                    .foregroundStyle(theme.surface0)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 58)
-                    .background(theme.foreground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                }
-                .buttonStyle(RelayCarPressStyle())
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+            ScrollView {
+                Text(bodyText)
+                    .font(RelayTheme.uiFont(18.5))
+                    .lineSpacing(6.5)
+                    .foregroundStyle(theme.foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
+            .scrollBounceBehavior(.basedOnSize)
+
+            RelayButton("Read aloud", variant: .primary, systemImage: "speaker.wave.2.fill", isFullWidth: true) {
+                onReadAloud()
+                dismiss()
             }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 }
 
@@ -4518,9 +4628,11 @@ struct RelayCarAgentPicker: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            RelaySheetHeader("Agent", onClose: { dismiss() })
+
             ScrollView {
-                VStack(alignment: .leading, spacing: RelaySpace.xxl) {
+                VStack(alignment: .leading, spacing: 20) {
                     ForEach(sections.agents) { group in
                         section(title: group.title, provider: group.provider, choices: group.choices) {
                             $0.shortModelLabel
@@ -4531,26 +4643,18 @@ struct RelayCarAgentPicker: View {
                     }
                     if let lockedTo {
                         Text("This chat stays with \(RelayModelChoice.harnessTitle(for: lockedTo)). Start a new chat to use another agent.")
-                            .font(RelayTheme.uiFont(15))
+                            .font(RelayTheme.uiFont(14))
                             .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, RelaySpace.xs)
+                            .padding(.horizontal, 8)
                     }
                 }
-                .padding(RelaySpace.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("Agent")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.large])
     }
 
     private func section(
@@ -4559,55 +4663,47 @@ struct RelayCarAgentPicker: View {
         choices: [RelayModelChoice],
         rowTitle: @escaping (RelayModelChoice) -> String
     ) -> some View {
-        VStack(alignment: .leading, spacing: RelaySpace.sm) {
-            HStack(spacing: RelaySpace.sm) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 if let provider {
-                    RelayComposerProviderMark(provider: provider, size: 16, color: theme.foregroundMuted)
+                    RelayComposerProviderMark(provider: provider, size: 15, color: theme.foregroundMuted)
                 }
-                Text(title.uppercased())
-                    .font(RelayTheme.uiFont(13, weight: .bold))
-                    .tracking(0.8)
+                Text(title)
+                    .font(RelayTheme.uiFont(13, weight: .semibold))
+                    .tracking(0.15)
                     .foregroundStyle(theme.foregroundMuted)
             }
-            .padding(.horizontal, RelaySpace.xs)
+            .padding(.horizontal, 18)
 
-            VStack(spacing: 0) {
+            RelaySettingsCard {
                 ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                    if index > 0 {
+                        RelaySettingsDivider().padding(.leading, 18)
+                    }
                     Button {
                         onPick(choice)
                         dismiss()
                     } label: {
-                        HStack(spacing: RelaySpace.md) {
+                        HStack(spacing: 12) {
                             Text(rowTitle(choice))
-                                .font(RelayTheme.uiFont(20, weight: choice == selected ? .semibold : .regular))
+                                .font(RelayTheme.uiFont(18.5, weight: choice == selected ? .semibold : .regular))
                                 .foregroundStyle(theme.foreground)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Spacer(minLength: 0)
                             if choice == selected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 18, weight: .bold))
-                                    .foregroundStyle(theme.accentBright)
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
                             }
                         }
-                        .padding(.horizontal, RelaySpace.lg + 2)
-                        .frame(maxWidth: .infinity, minHeight: 62)
+                        .padding(.horizontal, 18)
+                        .frame(maxWidth: .infinity, minHeight: 60)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
                     .accessibilityAddTraits(choice == selected ? .isSelected : [])
-                    if index < choices.count - 1 {
-                        Rectangle()
-                            .fill(theme.border)
-                            .frame(height: 1)
-                            .padding(.leading, RelaySpace.lg + 2)
-                    }
                 }
-            }
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
             }
         }
     }
@@ -4629,72 +4725,55 @@ struct RelayCarFolderPicker: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: RelaySpace.md) {
-                    Text(startsNewChat
-                         ? "Picking a folder starts a new chat there, with the same agent."
-                         : "The agent works in the folder you pick.")
-                        .font(RelayTheme.uiFont(15))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .padding(.horizontal, RelaySpace.xs)
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                "Folder",
+                subtitle: startsNewChat
+                    ? "Picking a folder starts a new chat there"
+                    : "Choose where your agent works",
+                onClose: { dismiss() }
+            )
 
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
                     if loading {
                         ProgressView()
                             .controlSize(.large)
-                            .frame(maxWidth: .infinity, minHeight: 120)
+                            .tint(theme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 140)
                     } else if let error {
                         Text(error)
-                            .font(RelayTheme.uiFont(17, weight: .medium))
+                            .font(RelayTheme.uiFont(16, weight: .medium))
                             .foregroundStyle(theme.statusDanger)
-                            .padding(.horizontal, RelaySpace.xs)
+                            .padding(.horizontal, 8)
                     } else if folders.isEmpty {
-                        Text("No folders yet. Add one from Relay's folder list first.")
-                            .font(RelayTheme.uiFont(17))
-                            .foregroundStyle(theme.foregroundMuted)
-                            .padding(.horizontal, RelaySpace.xs)
+                        RelayEmptyStateView("No folders yet", detail: "Add one from Relay's sidebar first.", systemImage: "folder")
                     } else {
-                        VStack(spacing: 0) {
+                        RelaySettingsCard {
                             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
-                                row(folder)
-                                if index < folders.count - 1 {
-                                    Rectangle()
-                                        .fill(theme.border)
-                                        .frame(height: 1)
-                                        .padding(.leading, 70)
+                                if index > 0 {
+                                    RelaySettingsDivider().padding(.leading, 70)
                                 }
+                                row(folder)
                             }
-                        }
-                        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(theme.border, lineWidth: 1)
                         }
                     }
                 }
-                .padding(RelaySpace.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .background(theme.surface0.ignoresSafeArea())
-            .navigationTitle("Folder")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
-                }
-            }
-            .task {
-                do {
-                    folders = try await client.fetchCodexWorkspaces()
-                } catch {
-                    self.error = error.localizedDescription
-                }
-                loading = false
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.large])
+        .task {
+            do {
+                folders = try await client.fetchCodexWorkspaces()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            loading = false
+        }
     }
 
     private func row(_ folder: CodexWorkspace) -> some View {
@@ -4703,11 +4782,11 @@ struct RelayCarFolderPicker: View {
             onPick(folder)
             dismiss()
         } label: {
-            HStack(spacing: RelaySpace.md + 2) {
-                RelayProjectIcon(name: folder.name, seed: folder.path ?? folder.name, size: 38)
+            HStack(spacing: 14) {
+                RelayProjectIcon(name: folder.name, seed: folder.path ?? folder.name, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(folder.name)
-                        .font(RelayTheme.uiFont(20, weight: .semibold))
+                        .font(RelayTheme.uiFont(18, weight: .semibold))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
                     if let path = folder.path?.trimmedNonEmpty {
@@ -4721,15 +4800,15 @@ struct RelayCarFolderPicker: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if isCurrent {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(theme.accentBright)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                 }
             }
-            .padding(.horizontal, RelaySpace.lg)
-            .frame(maxWidth: .infinity, minHeight: 72)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 70)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }

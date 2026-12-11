@@ -6,118 +6,105 @@ struct DiagnosticsView: View {
     var showsNavigationChrome = true
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
     @State private var checks: [DiagnosticCheck] = []
 
-    private var contentHorizontalPadding: CGFloat {
-        showsNavigationChrome ? 16 : 16
-    }
-    private let cardCornerRadius: CGFloat = 16
-
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.bgCanvas.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    if showsNavigationChrome {
-                        diagnosticsNavBar
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                            .padding(.bottom, 18)
-                    }
+        Group {
+            if showsNavigationChrome {
+                contentBody
+                    .relaySheetChrome(detents: [.medium, .large])
+            } else {
+                contentBody
+                    .background(theme.surface0.ignoresSafeArea())
+                    .preferredColorScheme(theme.colorScheme)
+            }
+        }
+    }
 
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            if !showsNavigationChrome {
-                                EmptyView()
-                            }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(screenTitle)
-                                .font(titleFont)
-                                .foregroundStyle(AppTheme.textPrimary)
-                            RelayCapsLabel(text: AppConfiguration.runtimeMode)
-                        }
-                        .padding(.top, showsNavigationChrome ? 18 : 0)
-
-                        VStack(alignment: .leading, spacing: 0) {
-                            RelayCapsLabel(text: "Checks", size: 11)
-                                .padding(.bottom, 8)
-                            ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
-                                DiagnosticRow(check: check)
-                                if index < checks.count - 1 {
-                                    Rectangle()
-                                        .fill(AppTheme.hairline)
-                                        .frame(height: 0.5)
-                                        .padding(.leading, 46)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .diagnosticCard(cornerRadius: cardCornerRadius)
+    private var contentBody: some View {
+        VStack(spacing: 0) {
+            if showsNavigationChrome {
+                RelaySheetHeader(
+                    "Diagnostics",
+                    subtitle: AppConfiguration.runtimeMode,
+                    onClose: { dismiss() }
+                ) {
+                    Button {
+                        refreshChecks()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(theme.foreground.opacity(0.88))
+                            .frame(width: 38, height: 38)
+                            .relayFloatingChrome(in: Circle(), fillOpacity: 0.92, shadowRadius: 8)
+                            .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                            .contentShape(Circle())
                     }
-                    .padding(.horizontal, contentHorizontalPadding)
-                    .padding(.bottom, showsNavigationChrome ? 28 : 110)
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Refresh diagnostics")
                 }
             }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .navigationBar)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !showsNavigationChrome {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Health")
+                                .font(RelayTheme.editorialSerif(24, weight: .medium))
+                                .foregroundStyle(theme.foreground)
+                            Text(AppConfiguration.runtimeMode)
+                                .font(RelayTheme.footnoteFont)
+                                .foregroundStyle(theme.foregroundMuted)
+                        }
+                        .padding(.horizontal, 6)
+                    }
+
+                    RelaySettingsSection("Checks", flush: true) {
+                        RelaySettingsCard {
+                            ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
+                                if index > 0 {
+                                    RelaySettingsDivider().padding(.leading, 66)
+                                }
+                                DiagnosticRow(check: check)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, showsNavigationChrome ? 28 : 110)
+            }
+            .scrollBounceBehavior(.basedOnSize)
             .refreshable {
                 refreshChecks()
             }
             .onAppear(perform: refreshChecks)
         }
-        // Presented as a sheet/cover of its own: re-pin the deliberate dark-only
-        // appearance so the surface can never flash light.
-        .preferredColorScheme(.dark)
-    }
-
-    private var diagnosticsNavBar: some View {
-        ZStack {
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Done")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(AppTheme.textPrimary.opacity(0.08), in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Button {
-                    refreshChecks()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .background(AppTheme.textPrimary.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Refresh diagnostics")
-            }
-
-            Text("Diagnostics")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(AppTheme.textPrimary)
-        }
     }
 
     private func refreshChecks() {
         let node = nodeStore.pairedNode
+        let isPersonalInstall = node == nil && AppConfiguration.hasConfiguredPersonalInstall
         let host = identityStore.pinnedHost ?? node?.host
         let hasPinnedCA = identityStore.pinnedCACertificate != nil
         let hasDeviceToken = host.flatMap { identityStore.deviceToken(for: $0) } != nil
         let linkReady = hasPinnedCA && hasDeviceToken
         let cloudConnected = node?.registeredAccountID != nil
+
+        let machineDetail = node?.nodeName ?? (isPersonalInstall ? "Linked computer" : "No machine paired")
+        let addressDetail = node?.apiBaseURL.absoluteString
+            ?? (isPersonalInstall ? AppConfiguration.codexBaseURL.absoluteString : "No address")
+        let linkDetail: String
+        if linkReady {
+            linkDetail = "Pinned CA, device token"
+        } else if AppConfiguration.isSimulatorFixtureRun {
+            linkDetail = "Simulator fixture (local HTTP)"
+        } else if isPersonalInstall {
+            linkDetail = "Configured via support settings"
+        } else {
+            linkDetail = "Pairing material missing"
+        }
 
         checks = [
             DiagnosticCheck(
@@ -127,18 +114,18 @@ struct DiagnosticsView: View {
             ),
             DiagnosticCheck(
                 title: "Machine",
-                detail: node?.nodeName ?? "No machine paired",
+                detail: machineDetail,
                 isPassing: nodeStore.hasMachine
             ),
             DiagnosticCheck(
                 title: "Address",
-                detail: node?.apiBaseURL.absoluteString ?? "No address",
-                isPassing: node != nil
+                detail: addressDetail,
+                isPassing: node != nil || isPersonalInstall
             ),
             DiagnosticCheck(
                 title: "Link",
-                detail: linkReady ? "Pinned CA, device token" : "Pairing material missing",
-                isPassing: linkReady
+                detail: linkDetail,
+                isPassing: linkReady || isPersonalInstall
             ),
             DiagnosticCheck(
                 title: "Relay cloud",
@@ -146,16 +133,6 @@ struct DiagnosticsView: View {
                 isPassing: true
             )
         ]
-    }
-
-    private var screenTitle: String {
-        showsNavigationChrome ? "Diagnostics" : "Health"
-    }
-
-    private var titleFont: Font {
-        showsNavigationChrome
-            ? AppTheme.uiFont(size: 28, weight: .semibold)
-            : AppTheme.uiFont(size: 20, weight: .semibold)
     }
 }
 
@@ -168,40 +145,39 @@ private struct DiagnosticCheck: Identifiable {
 
 private struct DiagnosticRow: View {
     let check: DiagnosticCheck
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            RelayCapsLabel(
-                text: check.isPassing ? "OK" : "Fail",
-                color: check.isPassing ? AppTheme.textSecondary : AppTheme.statusError,
-                size: 9
-            )
-            .frame(width: 34, alignment: .leading)
-            .padding(.top, 3)
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(check.isPassing ? theme.statusSuccessTint : theme.statusDangerTint)
+                    .frame(width: 36, height: 36)
+                Image(systemName: check.isPassing ? "checkmark" : "exclamationmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(check.isPassing ? theme.statusSuccess : theme.statusDanger)
+            }
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(check.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.uiFont(16, weight: .medium))
+                    .foregroundStyle(theme.foreground)
                 Text(check.detail)
-                    .font(AppTheme.uiFont(size: 12))
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(RelayTheme.footnoteFont)
+                    .foregroundStyle(theme.foregroundMuted)
                     .lineLimit(2)
                     .truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            RelayStatusBadge(
+                check.isPassing ? "OK" : "Check",
+                bucket: check.isPassing ? .done : .error,
+                compact: true
+            )
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-    }
-}
-
-private struct DiagnosticCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    func body(content: Content) -> some View { content }
-}
-
-private extension View {
-    func diagnosticCard(cornerRadius: CGFloat) -> some View {
-        modifier(DiagnosticCardModifier(cornerRadius: cornerRadius))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
     }
 }

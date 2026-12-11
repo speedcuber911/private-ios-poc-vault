@@ -5,6 +5,7 @@ import UIKit
 struct CLILinkScannerView: View {
     @StateObject private var model: CLILinkFlowModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
     @State private var cameraDenied = false
 
     init(authClient: RelayAuthClient, bearerToken: String) {
@@ -12,19 +13,12 @@ struct CLILinkScannerView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                content
-            }
-            .background(AppTheme.bgCanvas.ignoresSafeArea())
-            .navigationTitle(scannerTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
+        VStack(spacing: 0) {
+            RelaySheetHeader(scannerTitle, onClose: { dismiss() })
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .relaySheetChrome(detents: [.large])
     }
 
     @ViewBuilder
@@ -46,93 +40,111 @@ struct CLILinkScannerView: View {
     }
 
     private var scanningBody: some View {
-        VStack(spacing: 16) {
-            #if !targetEnvironment(simulator)
-            ZStack {
-                RelayQRCameraPreview(onCode: { code in
-                    Task { await model.submitScannedPayload(code) }
-                }, onDenied: { cameraDenied = true })
-                .frame(maxWidth: .infinity)
-                .frame(height: 280)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        ScrollView {
+            VStack(spacing: 16) {
+                #if !targetEnvironment(simulator)
+                ZStack {
+                    RelayQRCameraPreview(onCode: { code in
+                        Task { await model.submitScannedPayload(code) }
+                    }, onDenied: { cameraDenied = true })
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 280)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                if cameraDenied {
-                    cameraDeniedOverlay
+                    if cameraDenied {
+                        cameraDeniedOverlay
+                    }
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            #else
-            cameraDeniedOverlay
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-            #endif
+                #else
+                cameraDeniedOverlay
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                #endif
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Or type the code")
-                    .font(AppTheme.uiFont(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.textSecondary)
-                TextField("ABCD-EFGH", text: $model.manualCode)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .font(AppTheme.monoFont(size: 18))
-                    .padding(12)
-                    .background(AppTheme.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                Button("Continue") {
-                    Task { await model.submitManualCode() }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Or type the code")
+                        .font(RelayTheme.sectionFont)
+                        .foregroundStyle(theme.foregroundMuted)
+                        .padding(.horizontal, 4)
+                    RelaySettingsCard {
+                        TextField("ABCD-EFGH", text: $model.manualCode)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .submitLabel(.continue)
+                            .onSubmit {
+                                guard !model.manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                                Task { await model.submitManualCode() }
+                            }
+                            .font(RelayTheme.monoFont(18, weight: .medium))
+                            .foregroundStyle(theme.foreground)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 52)
+                    }
+                    RelayButton(
+                        "Continue",
+                        variant: .primary,
+                        isFullWidth: true,
+                        isDisabled: model.manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
+                        Task { await model.submitManualCode() }
+                    }
+                    .padding(.top, 4)
                 }
-                .buttonStyle(RelayPrimaryButtonStyle(isEnabled: !model.manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                .disabled(model.manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(16)
             }
-            .padding(16)
-
-            Spacer(minLength: 0)
+            .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var cameraDeniedOverlay: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Camera unavailable")
-                .font(AppTheme.uiFont(size: 17, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
-            Text("Relay uses the camera to scan the code shown by the relay CLI. You can still type the code below.")
-                .font(AppTheme.uiFont(size: 14))
-                .foregroundStyle(AppTheme.textSecondary)
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                Link("Open Settings", destination: url)
-                    .font(AppTheme.uiFont(size: 15, weight: .semibold))
-                    .foregroundStyle(AppTheme.accent)
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(theme.accent)
+                Text("Camera unavailable")
+                    .font(RelayTheme.uiFont(17, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                Text("Relay uses the camera to scan the code shown by the relay CLI. You can still type the code below.")
+                    .font(RelayTheme.uiFont(14.5))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link("Open Settings", destination: url)
+                        .font(RelayTheme.uiFont(15, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                }
             }
+            .padding(18)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.textPrimary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func confirmBody(machineName: String?, platform: String?, client: DeviceCodeClient) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(machineName?.isEmpty == false ? machineName! : (client == .web ? "This browser" : "Unknown computer"))
-                .font(AppTheme.uiFont(size: 28, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(30, weight: .medium))
+                .foregroundStyle(theme.foreground)
             Text(platformLabel(platform))
-                .font(AppTheme.uiFont(size: 15))
-                .foregroundStyle(AppTheme.textSecondary)
-            Text(client == .web
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foregroundMuted)
+            Text(relayInlineMarkdown: client == .web
                  ? "Only continue if you just tapped Sign in with iPhone in this browser."
                  : "Only continue if you just ran `relay login` on this computer.")
-                .font(AppTheme.uiFont(size: 15))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.uiFont(15.5))
+                .foregroundStyle(theme.foreground)
+                .lineSpacing(3.5)
             Spacer(minLength: 12)
-            Button(client == .web ? "Sign in this browser" : "Link computer") {
+            RelayButton(client == .web ? "Sign in this browser" : "Link computer", variant: .primary, isFullWidth: true) {
                 Task { await model.confirmLink() }
             }
-            .buttonStyle(RelayPrimaryButtonStyle(isEnabled: true))
-            Button("Cancel") {
+            RelayButton("Cancel", variant: .secondary, isFullWidth: true) {
                 model.cancelConfirm()
             }
-            .font(AppTheme.uiFont(size: 16, weight: .semibold))
-            .foregroundStyle(AppTheme.textSecondary)
-            .frame(maxWidth: .infinity)
         }
         .padding(24)
     }
@@ -140,12 +152,13 @@ struct CLILinkScannerView: View {
     private func statusBody(title: String, detail: String) -> some View {
         VStack(spacing: 12) {
             Spacer()
+            ProgressView().tint(theme.accent)
             Text(title)
-                .font(AppTheme.uiFont(size: 20, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(24, weight: .medium))
+                .foregroundStyle(theme.foreground)
             Text(detail)
-                .font(AppTheme.uiFont(size: 15))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
             Spacer()
         }
@@ -156,16 +169,19 @@ struct CLILinkScannerView: View {
     private func approvedBody(machineName: String?, client: DeviceCodeClient) -> some View {
         VStack(spacing: 16) {
             Spacer()
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(theme.accent)
             Text(client == .web ? "Signed in" : "Link approved")
-                .font(AppTheme.uiFont(size: 28, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
-            Text(approvalDetail(machineName, client: client))
-                .font(AppTheme.uiFont(size: 15))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.editorialSerif(30, weight: .medium))
+                .foregroundStyle(theme.foreground)
+            Text(relayInlineMarkdown: approvalDetail(machineName, client: client))
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Done") { dismiss() }
-                .buttonStyle(RelayPrimaryButtonStyle(isEnabled: true))
+            RelayButton("Done", variant: .primary, isFullWidth: true) { dismiss() }
         }
         .padding(24)
     }
@@ -196,16 +212,22 @@ struct CLILinkScannerView: View {
     private func failedBody(reason: String) -> some View {
         VStack(spacing: 16) {
             Spacer()
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(theme.statusWarning)
             Text("Couldn't link")
-                .font(AppTheme.uiFont(size: 20, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(28, weight: .medium))
+                .foregroundStyle(theme.foreground)
             Text(reason)
-                .font(AppTheme.uiFont(size: 15))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Try again") { model.resetToScanning() }
-                .buttonStyle(RelayPrimaryButtonStyle(isEnabled: true))
+            RelayButton("Try again", variant: .primary, isFullWidth: true) {
+                model.resetToScanning()
+            }
         }
         .padding(24)
     }

@@ -14,16 +14,16 @@ import UniformTypeIdentifiers
 /// in the theme because nothing outside the composer uses them yet.
 enum RelayComposerPalette {
     /// The floating composer card.
-    static let raisedCard = Color(hex: 0x30302D)
+    static var raisedCard: Color { RelayThemeRuntime.palette.surface1 }
     /// Ground of every composer sheet.
-    static var sheetGround: Color { AppTheme.bgCanvas }
+    static var sheetGround: Color { RelayThemeRuntime.palette.surface0 }
     /// "+", mic, close, back, stop: one quiet circle.
     static var quietFill: Color { AppTheme.textPrimary.opacity(0.08) }
-    static var groupFill: Color { AppTheme.textPrimary.opacity(0.05) }
-    static var tileFill: Color { AppTheme.textPrimary.opacity(0.06) }
-    static var selectedPillFill: Color { AppTheme.textPrimary.opacity(0.16) }
+    static var groupFill: Color { RelayThemeRuntime.palette.surface1 }
+    static var tileFill: Color { RelayThemeRuntime.palette.surface1 }
+    static var selectedPillFill: Color { RelayThemeRuntime.palette.surface2 }
     /// Values beside a row title, and the effort word in the model pill.
-    static var value: Color { AppTheme.textPrimary.opacity(0.6) }
+    static var value: Color { RelayThemeRuntime.palette.foregroundMuted }
     /// Disabled send: cream, never dimmed ember.
     static var disabledDisc: Color { AppTheme.textPrimary.opacity(0.10) }
     static var disabledGlyph: Color { AppTheme.textPrimary.opacity(0.38) }
@@ -294,20 +294,22 @@ enum RelayComposerLogic {
 
 // MARK: - Shared pieces
 
-/// 36pt quiet disc in a 44pt hit area. Shared by the composer row and sheet headers.
+/// 38pt Liquid Glass circular chrome in a 44pt hit area. Shared by composer controls and sheet headers.
 struct RelayQuietCircleLabel: View {
     let systemImage: String
-    var glyphSize: CGFloat = 15
-    var weight: Font.Weight = .semibold
+    var glyphSize: CGFloat = 16.5
+    var weight: Font.Weight = .medium
+
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: glyphSize, weight: weight))
-            .foregroundStyle(AppTheme.textPrimary)
-            .frame(width: 36, height: 36)
-            .background(RelayComposerPalette.quietFill, in: Circle())
+            .foregroundStyle(theme.foreground.opacity(0.90))
+            .frame(width: 38, height: 38)
+            .relayFloatingChrome(in: Circle(), fillOpacity: 0.92, shadowRadius: 8)
             .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .contentShape(Circle())
     }
 }
 
@@ -315,6 +317,7 @@ struct RelayQuietCircleLabel: View {
 struct RelayFlowLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
+    var alignment: HorizontalAlignment = .leading
 
     private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> (frames: [CGRect], size: CGSize) {
         let sizes = subviews.map { subview -> CGSize in
@@ -341,9 +344,26 @@ struct RelayFlowLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let arranged = arrange(subviews, maxWidth: bounds.width)
+        var rowWidths: [CGFloat: CGFloat] = [:]
+        if alignment != .leading {
+            for frame in arranged.frames {
+                rowWidths[frame.minY] = max(rowWidths[frame.minY] ?? 0, frame.maxX)
+            }
+        }
         for (subview, frame) in zip(subviews, arranged.frames) {
+            let lineOffsetX: CGFloat
+            switch alignment {
+            case .center:
+                let rowWidth = rowWidths[frame.minY] ?? frame.maxX
+                lineOffsetX = max(0, (bounds.width - rowWidth) / 2)
+            case .trailing:
+                let rowWidth = rowWidths[frame.minY] ?? frame.maxX
+                lineOffsetX = max(0, bounds.width - rowWidth)
+            default:
+                lineOffsetX = 0
+            }
             subview.place(
-                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                at: CGPoint(x: bounds.minX + lineOffsetX + frame.minX, y: bounds.minY + frame.minY),
                 proposal: ProposedViewSize(width: frame.width, height: frame.height)
             )
         }
@@ -364,6 +384,7 @@ struct RelayFittedSheet<Content: View>: View {
     /// under the keyboard.
     var expands = false
     @ViewBuilder var content: Content
+    @Environment(\.relayTheme) private var theme
     @State private var contentHeight: CGFloat = 0
 
     private var detent: PresentationDetent {
@@ -390,15 +411,16 @@ struct RelayFittedSheet<Content: View>: View {
             guard abs(height - contentHeight) > 0.5 else { return }
             contentHeight = height
         }
+        .background(theme.surface0.ignoresSafeArea())
         .presentationDetents([detent])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(34)
-        .presentationBackground(RelayComposerPalette.sheetGround)
-        .preferredColorScheme(.dark)
+        .presentationCornerRadius(32)
+        .presentationBackground(theme.surface0)
+        .preferredColorScheme(theme.colorScheme)
     }
 }
 
-/// Close or back circle on the leading side, title centred.
+/// Close or back circle on the leading side, editorial serif title centred.
 struct RelayComposerSheetHeader: View {
     enum Leading {
         case close
@@ -409,30 +431,32 @@ struct RelayComposerSheetHeader: View {
     let leading: Leading
     let action: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         HStack(spacing: 0) {
             Button(action: action) {
                 switch leading {
                 case .close:
-                    RelayQuietCircleLabel(systemImage: "xmark", glyphSize: 13)
+                    RelayQuietCircleLabel(systemImage: "xmark", glyphSize: 16)
                 case .back:
-                    RelayQuietCircleLabel(systemImage: "chevron.left", glyphSize: 14)
+                    RelayQuietCircleLabel(systemImage: "chevron.left", glyphSize: 17)
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(accessibilityLabel)
 
             Text(title)
-                .font(AppTheme.uiFont(size: 19, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(23, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
 
             Color.clear.frame(width: 44, height: 44)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 19)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 12)
+        .padding(.top, 18)
+        .padding(.bottom, 12)
     }
 
     private var accessibilityLabel: String {
@@ -443,44 +467,53 @@ struct RelayComposerSheetHeader: View {
     }
 }
 
-/// Open picker rows share the same surface and spacing as Settings.
+/// Inset-grouped Apple card matching Relay Settings and Explorer lists.
 struct RelaySheetGroup<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(spacing: 4) { content }
-            .padding(.horizontal, 8)
+        RelaySettingsCard {
+            content
+        }
+        .padding(.horizontal, 16)
     }
 }
 
 struct RelaySheetDivider: View {
     var leadingInset: CGFloat = 16
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        Color.clear.frame(height: 4).accessibilityHidden(true)
+        Rectangle()
+            .fill(theme.border.opacity(0.75))
+            .frame(height: 0.5)
+            .padding(.leading, leadingInset)
+            .accessibilityHidden(true)
     }
 }
 
-/// A row you pick: title, optional detail, ember check when it is the current one.
+/// A row you pick: title, optional detail, warm terracotta check when active.
 struct RelaySheetChoiceRow: View {
     let title: String
     var detail: String? = nil
     let selected: Bool
     let action: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(AppTheme.uiFont(size: 16, weight: .medium))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(RelayTheme.uiFont(16, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(theme.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let detail, !detail.isEmpty {
                         Text(detail)
-                            .font(AppTheme.uiFont(size: 13))
-                            .foregroundStyle(RelayComposerPalette.value)
+                            .font(RelayTheme.uiFont(13.5))
+                            .foregroundStyle(theme.foregroundMuted)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -489,57 +522,60 @@ struct RelaySheetChoiceRow: View {
 
                 if selected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AppTheme.accent)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(theme.accent)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, detail == nil ? 0 : 11)
-            .frame(minHeight: 52)
+            .padding(.vertical, detail == nil ? 0 : 12)
+            .frame(minHeight: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// A row that opens a page: title, current value, chevron.
+/// A row that opens a subpage: icon rail, title, current value, disclosure chevron.
 struct RelaySheetValueRow: View {
     var systemImage: String? = nil
     let title: String
     let value: String
     let action: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 14) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(RelayChatStyle.secondary)
-                        .frame(width: 18)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(theme.foreground.opacity(0.84))
+                        .frame(width: 34, height: 34)
+                        .background(theme.surface2, in: Circle())
                 }
                 Text(title)
-                    .font(AppTheme.uiFont(size: 16, weight: .medium))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.uiFont(16, weight: .regular))
+                    .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Spacer(minLength: 8)
                 Text(value)
-                    .font(AppTheme.uiFont(size: 15))
-                    .foregroundStyle(RelayComposerPalette.value)
+                    .font(RelayTheme.uiFont(15))
+                    .foregroundStyle(theme.foregroundMuted)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(RelayComposerPalette.value)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.foregroundExtraMuted)
             }
             .padding(.leading, 16)
             .padding(.trailing, 14)
-            .frame(minHeight: 52)
+            .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(value)")
         .accessibilityAddTraits(.isButton)
@@ -582,6 +618,7 @@ struct RelayModelSheet: View {
     /// The agent tab to open on instead of the one that owns the selection.
     var startTab: RelayModelSheetTab? = nil
 
+    @Environment(\.relayTheme) private var theme
     @State private var shownPage: RelayModelSheetPage?
     @State private var pickedTab: RelayModelSheetTab?
 
@@ -689,40 +726,48 @@ struct RelayModelSheet: View {
     }
 
     private var agentPillRow: some View {
-        HStack(spacing: 8) {
-            ForEach(tabs) { candidate in
-                let isSelected = candidate == tab
-                agentButton(candidate) {
-                    HStack(spacing: 7) {
-                        switch candidate {
-                        case .agent(let provider):
-                            RelayComposerProviderMark(
-                                provider: provider,
-                                size: 14,
-                                color: isSelected ? AppTheme.textPrimary : RelayChatStyle.secondary
-                            )
-                        case .chat:
-                            Image(systemName: "bubble.left")
-                                .font(.system(size: 12, weight: .semibold))
+        RelayGlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(tabs) { candidate in
+                    let isSelected = candidate == tab
+                    agentButton(candidate) {
+                        let labelContent = HStack(spacing: 7) {
+                            switch candidate {
+                            case .agent(let provider):
+                                RelayComposerProviderMark(
+                                    provider: provider,
+                                    size: 16.5,
+                                    color: isSelected ? theme.foreground : theme.foregroundMuted
+                                )
+                            case .chat:
+                                Image(systemName: "bubble.left")
+                                    .font(.system(size: 15, weight: .medium))
+                            }
+                            Text(candidate.title)
+                                .font(RelayTheme.uiFont(14.5, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
                         }
-                        Text(candidate.title)
-                            .font(AppTheme.uiFont(size: 14, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .foregroundStyle(isSelected ? AppTheme.textPrimary : RelayChatStyle.secondary)
-                    .padding(.leading, 12)
-                    .padding(.trailing, 14)
-                    .frame(height: 36)
-                    .background {
-                        if isSelected {
-                            Capsule().fill(RelayComposerPalette.selectedPillFill)
-                        } else {
-                            Capsule().strokeBorder(AppTheme.hairlineStrong, lineWidth: 1)
+                        .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
+                        .padding(.leading, 14)
+                        .padding(.trailing, 16)
+                        .frame(height: 40)
+
+                        Group {
+                            if isSelected {
+                                labelContent
+                                    .relayFloatingChrome(in: Capsule(), fillOpacity: 0.96, shadowRadius: 6)
+                            } else {
+                                labelContent
+                                    .background(theme.surface1.opacity(0.75), in: Capsule())
+                                    .overlay {
+                                        Capsule().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+                                    }
+                            }
                         }
+                        .frame(height: 44)
+                        .contentShape(Capsule())
                     }
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
                 }
             }
         }
@@ -741,8 +786,8 @@ struct RelayModelSheet: View {
                 let isSelected = candidate == tab
                 agentButton(candidate) {
                     Text(candidate.title)
-                        .font(AppTheme.uiFont(size: 14, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? AppTheme.textPrimary : RelayChatStyle.secondary)
+                        .font(RelayTheme.uiFont(14, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .padding(.horizontal, 8)
@@ -751,7 +796,7 @@ struct RelayModelSheet: View {
                         .background {
                             let cell = RoundedRectangle(cornerRadius: 12, style: .continuous)
                             if isSelected {
-                                cell.fill(RelayComposerPalette.selectedPillFill)
+                                cell.fill(theme.surface2)
                             } else {
                                 cell.fill(Color.clear)
                             }
@@ -766,7 +811,7 @@ struct RelayModelSheet: View {
     }
 
     private func groupLabel(_ title: String) -> some View {
-        RelayCapsLabel(text: title, color: RelayComposerPalette.value)
+        RelayCapsLabel(text: title, color: theme.foregroundMuted)
             .padding(.horizontal, 32)
             .padding(.top, 6)
             .padding(.bottom, 8)
@@ -835,6 +880,7 @@ struct RelayAddSheet: View {
     let onToggleSkill: (CodexSkillDescriptor) -> Void
     let onClose: () -> Void
 
+    @Environment(\.relayTheme) private var theme
     @State private var page: RelayAddSheetPage
     @State private var skillSearch = ""
 
@@ -908,12 +954,14 @@ struct RelayAddSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             RelayComposerSheetHeader(title: "Add", leading: .close, action: onClose)
 
-            HStack(spacing: 8) {
-                if cameraAvailable {
-                    tile("Camera", systemImage: "camera", source: .camera)
+            RelayGlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    if cameraAvailable {
+                        tile("Camera", systemImage: "camera", source: .camera)
+                    }
+                    tile("Photos", systemImage: "photo.on.rectangle", source: .photos)
+                    tile("Files", systemImage: "folder", source: .files)
                 }
-                tile("Photos", systemImage: "photo.on.rectangle", source: .photos)
-                tile("Files", systemImage: "folder", source: .files)
             }
             .padding(.horizontal, 16)
             .padding(.top, 2)
@@ -924,35 +972,39 @@ struct RelayAddSheet: View {
                     ForEach(rows) { row in
                         valueRow(for: row)
                         if row != rows.last {
-                            RelaySheetDivider(leadingInset: 44)
+                            RelaySheetDivider(leadingInset: 64)
                         }
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, 16)
             }
         }
+        .padding(.bottom, 12)
     }
 
     private func tile(_ title: String, systemImage: String, source: RelayAttachmentSource) -> some View {
         Button {
             onPickSource(source)
         } label: {
-            VStack(spacing: 8) {
+            VStack(spacing: 9) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 20, weight: .regular))
-                    .frame(height: 22)
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(attachDisabled ? theme.foregroundExtraMuted : theme.foreground.opacity(0.92))
+                    .frame(height: 28)
                 Text(title)
-                    .font(AppTheme.uiFont(size: 14, weight: .medium))
+                    .font(RelayTheme.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(attachDisabled ? theme.foregroundExtraMuted : theme.foregroundMuted)
                     .lineLimit(1)
             }
-            .foregroundStyle(attachDisabled ? AppTheme.textTertiary : AppTheme.textPrimary)
             .frame(maxWidth: .infinity)
-            .frame(height: 84)
-            .background(
-                RelayComposerPalette.tileFill,
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .frame(height: 88)
+            .relayFloatingChrome(
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                fillOpacity: 0.96,
+                shadowRadius: 8,
+                interactive: !attachDisabled
             )
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("relay-add-\(title.lowercased())")
@@ -1112,38 +1164,39 @@ struct RelayAddSheet: View {
         let matches = filteredSkills
         let noun = (provider ?? .codex).relayPresentation.skillsTitle.lowercased()
         return subpage("Skills") {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(RelayComposerPalette.value)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(theme.foregroundMuted)
                 TextField(
                     "",
                     text: $skillSearch,
-                    prompt: Text("Search installed skills").foregroundStyle(AppTheme.textSecondary)
+                    prompt: Text("Search installed skills").foregroundStyle(theme.foregroundExtraMuted)
                 )
-                .font(AppTheme.uiFont(size: 16))
-                .foregroundStyle(AppTheme.textPrimary)
-                .tint(AppTheme.accent)
+                .font(RelayTheme.uiFont(15.5))
+                .foregroundStyle(theme.foreground)
+                .tint(theme.accent)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .accessibilityLabel("Search installed skills")
             }
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            .background(
-                RelayComposerPalette.tileFill,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
+            .padding(.horizontal, 16)
+            .frame(height: 42)
+            .background(theme.fieldFill, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+            }
             .padding(.horizontal, 16)
             .padding(.top, 2)
-            .padding(.bottom, 12)
+            .padding(.bottom, 14)
 
             RelaySheetGroup {
                 if matches.isEmpty {
                     Text(skillSearch.isEmpty ? "No installed \(noun)" : "No matching \(noun)")
-                        .font(AppTheme.uiFont(size: 15))
-                        .foregroundStyle(RelayComposerPalette.value)
+                        .font(RelayTheme.uiFont(15))
+                        .foregroundStyle(theme.foregroundMuted)
                         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                         .padding(.horizontal, 16)
                 } else {
@@ -1203,6 +1256,7 @@ struct RelayDictationControls: View {
     let finalizing: Bool
     let onCancel: () -> Void
     let onStop: () -> Void
+    @Environment(\.relayTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1217,9 +1271,9 @@ struct RelayDictationControls: View {
             waveform
 
             Text(RelayStreamingTranscriber.durationLabel(elapsed))
-                .font(AppTheme.monoFont(size: 12))
+                .font(RelayTheme.monoFont(12))
                 .monospacedDigit()
-                .foregroundStyle(finalizing ? AppTheme.textTertiary : RelayChatStyle.secondary)
+                .foregroundStyle(finalizing ? theme.foregroundExtraMuted : theme.foregroundMuted)
                 .fixedSize()
                 .padding(.leading, 8)
                 .padding(.trailing, 4)
@@ -1231,10 +1285,10 @@ struct RelayDictationControls: View {
 
             Button(action: onStop) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(finalizing ? RelayComposerPalette.disabledGlyph : AppTheme.textPrimary)
+                    .fill(finalizing ? theme.foreground.opacity(0.38) : theme.foreground)
                     .frame(width: 12, height: 12)
                     .frame(width: 36, height: 36)
-                    .background(RelayComposerPalette.quietFill, in: Circle())
+                    .background(theme.foreground.opacity(0.08), in: Circle())
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -1268,7 +1322,7 @@ struct RelayDictationControls: View {
                 HStack(alignment: .center, spacing: 2) {
                     ForEach(samples.indices, id: \.self) { index in
                         Capsule(style: .continuous)
-                            .fill(index >= newest - 1 ? AppTheme.accentBright : AppTheme.accent)
+                            .fill(index >= newest - 1 ? theme.accentBright : theme.accent)
                             .frame(width: 3, height: max(3, 30 * samples[index]))
                             .opacity(0.2 + 0.8 * (Double(index) / Double(max(1, newest))))
                     }

@@ -49,6 +49,12 @@ struct POCVaultApp: App {
 
         _identityStore = StateObject(wrappedValue: identityStore)
         _nodeStore = StateObject(wrappedValue: nodeStore)
+        #if DEBUG
+        if let rawTheme = ProcessInfo.processInfo.environment["RELAY_UITEST_THEME"]?.trimmedNonEmpty,
+           let uitestTheme = RelayThemeID(rawValue: rawTheme.lowercased()) {
+            RelayThemeStore.shared.selectedTheme = uitestTheme
+        }
+        #endif
         _themeStore = StateObject(wrappedValue: RelayThemeStore.shared)
         _workspaceStore = StateObject(wrappedValue: RelayWorkspaceStore())
         // Seeds synchronously from this machine's saved Chats snapshot, so the
@@ -81,6 +87,9 @@ struct POCVaultApp: App {
             }
             if let wake = identityStore?.wakeCredential() {
                 creds.append(.wake(nodeID: wake.nodeID, token: wake.token))
+            }
+            if creds.isEmpty && AppConfiguration.isSimulatorFixtureRun {
+                creds.append(.session("relay-simulator-session"))
             }
             return creds
         }
@@ -232,6 +241,8 @@ struct POCVaultApp: App {
                             nodeStore.clear()
                         }
                     )
+                    .environment(\.relayTheme, themeStore.palette)
+                    .preferredColorScheme(themeStore.colorScheme)
                 }
             }
         }
@@ -539,10 +550,9 @@ struct POCVaultRootView: View {
                     selectedRootTab = .sessions
                 }
             )
+            .relaySheetChrome(detents: [.large])
             .environment(\.relayTheme, theme)
-            .background(theme.surface0)
             .tint(theme.accent)
-            .preferredColorScheme(themeStore.colorScheme)
         }
         .sheet(isPresented: $showingWorkspacePicker, onDismiss: {
             if pendingBrowseFolders {
@@ -576,8 +586,8 @@ struct POCVaultRootView: View {
                 authClient: authClient,
                 onDismiss: { showingAddHost = false }
             )
+            .relaySheetChrome(detents: [.large])
             .environment(\.relayTheme, theme)
-            .preferredColorScheme(themeStore.colorScheme)
         }
         .fullScreenCover(item: $terminalLaunch) { launch in
             RelayTerminalView(
@@ -597,8 +607,8 @@ struct POCVaultRootView: View {
                 identityStore: identityStore,
                 nodeStore: nodeStore
             )
+            .relaySheetChrome(detents: [.large])
             .environment(\.relayTheme, theme)
-            .preferredColorScheme(themeStore.colorScheme)
         }
         .sheet(isPresented: $showingMachineMonitor) {
             NavigationStack {
@@ -610,8 +620,8 @@ struct POCVaultRootView: View {
                     showsDismissButton: true
                 )
             }
+            .relaySheetChrome(detents: [.large])
             .environment(\.relayTheme, theme)
-            .preferredColorScheme(themeStore.colorScheme)
         }
         .sheet(isPresented: $showingPager, onDismiss: {
             pendingPagerIncidentID = nil
@@ -623,8 +633,8 @@ struct POCVaultRootView: View {
                 initialIncidentID: pendingPagerIncidentID,
                 onDismiss: { showingPager = false }
             )
+            .relaySheetChrome(detents: [.large])
             .environment(\.relayTheme, theme)
-            .preferredColorScheme(themeStore.colorScheme)
         }
         .fullScreenCover(isPresented: $showingCarMode, onDismiss: restoreDraftAfterCarModeRoot) {
             if let launch = chatLaunch {
@@ -647,6 +657,7 @@ struct POCVaultRootView: View {
                     }
                 )
                 .environment(\.relayTheme, theme)
+                .preferredColorScheme(themeStore.colorScheme)
             } else {
                 theme.surface0.ignoresSafeArea()
                     .onAppear { showingCarMode = false }
@@ -1666,6 +1677,7 @@ struct POCVaultRootView: View {
 
     #if DEBUG
     /// Visual-test deep links (compiled out of release builds):
+    /// - RELAY_UITEST_THEME=claude|light|midnight|oled|nord|solarized select theme
     /// - RELAY_UITEST_PATH=/abs/folder     push the browser to that folder
     /// - RELAY_UITEST_FILE=/abs/file       push the file route (read-only viewer)
     /// - RELAY_UITEST_CHAT=1               open the chat cover (for RELAY_UITEST_PATH's
@@ -1675,12 +1687,28 @@ struct POCVaultRootView: View {
     /// - RELAY_UITEST_PANEL=left|center|right|files|previews open Paseo 3-panel surface
     /// - RELAY_UITEST_TERMINAL=1           open an embedded VT100 terminal tab
     /// - RELAY_UITEST_SETTINGS=1           open Paseo Settings sheet
+    /// - RELAY_UITEST_CAR_MODE=1           open Car Mode full-screen cover
+    /// - RELAY_UITEST_PAGER=1              open On-Call Pager sheet
+    /// - RELAY_UITEST_DIAGNOSTICS=1        open Diagnostics sheet
+    /// - RELAY_UITEST_PAIRING=1            open Add Host / Node Pairing sheet
     private func applyUITestHooks() {
         let env = ProcessInfo.processInfo.environment
-        if let folder = env["RELAY_UITEST_PATH"]?.trimmedNonEmpty {
+        let hasDedicatedSurface =
+            env["RELAY_UITEST_PANEL"]?.trimmedNonEmpty != nil
+            || env["RELAY_UITEST_OPEN"]?.trimmedNonEmpty != nil
+            || env["RELAY_UITEST_TERMINAL"] == "1"
+            || env["RELAY_UITEST_CHAT"] == "1"
+            || env["RELAY_UITEST_CAR_MODE"] == "1"
+            || env["RELAY_UITEST_SETTINGS"] == "1"
+            || env["RELAY_UITEST_PAGER"] == "1"
+            || env["RELAY_UITEST_DIAGNOSTICS"] == "1"
+            || env["RELAY_UITEST_PAIRING"] == "1"
+
+        let uitestPath = env["RELAY_UITEST_PATH"]?.trimmedNonEmpty
+        if let folder = uitestPath {
             browserPath.append(.folder(path: folder))
             selectWorkspaceContext(folderPath: folder, workspaceID: nil)
-            if env["RELAY_UITEST_PANEL"] == nil && env["RELAY_UITEST_TERMINAL"] == nil && env["RELAY_UITEST_CHAT"] != "1" {
+            if !hasDedicatedSurface {
                 selectedRootTab = .workspaces
             }
         }
@@ -1688,6 +1716,9 @@ struct POCVaultRootView: View {
            let data = try? JSONSerialization.data(withJSONObject: ["path": file, "kind": "file"]),
            let entry = try? JSONDecoder().decode(CodexWorkspaceDirectoryEntry.self, from: data) {
             browserPath.append(.file(entry: entry))
+            if !hasDedicatedSurface {
+                selectedRootTab = .workspaces
+            }
         }
         switch env["RELAY_UITEST_OPEN"] {
         case "previews", "library":
@@ -1704,15 +1735,39 @@ struct POCVaultRootView: View {
             break
         }
         if env["RELAY_UITEST_CHAT"] == "1" {
-            openChat(folderPath: env["RELAY_UITEST_PATH"]?.trimmedNonEmpty, workspaceID: nil)
+            openChat(folderPath: uitestPath, workspaceID: nil)
         }
         if env["RELAY_UITEST_TERMINAL"] == "1" {
-            openEmbeddedTerminal(folderPath: env["RELAY_UITEST_PATH"]?.trimmedNonEmpty, workspaceID: nil)
+            openEmbeddedTerminal(folderPath: uitestPath, workspaceID: nil)
         }
         if env["RELAY_UITEST_SETTINGS"] == "1" {
             selectedRootTab = .settings
         }
+        if env["RELAY_UITEST_CAR_MODE"] == "1" {
+            selectedRootTab = .sessions
+            if let uitestPath {
+                openChat(folderPath: uitestPath, workspaceID: nil)
+            } else if chatLaunch == nil {
+                openChat(folderPath: nil, workspaceID: nil)
+            }
+            showingCarMode = true
+        }
+        if env["RELAY_UITEST_PAGER"] == "1" {
+            selectedRootTab = .sessions
+            showingPager = true
+        }
+        if env["RELAY_UITEST_DIAGNOSTICS"] == "1" {
+            selectedRootTab = .sessions
+            showingDiagnostics = true
+        }
+        if env["RELAY_UITEST_PAIRING"] == "1" {
+            selectedRootTab = .sessions
+            showingAddHost = true
+        }
         if let panel = env["RELAY_UITEST_PANEL"]?.trimmedNonEmpty {
+            if let uitestPath {
+                openChat(folderPath: uitestPath, workspaceID: nil)
+            }
             selectedRootTab = .sessions
             switch panel {
             case "left", "sidebar":
@@ -2090,52 +2145,166 @@ private struct RelayChatProjectPicker: View {
     @State private var loading = true
     @State private var search = ""
 
-    var body: some View {
-        NavigationStack {
-            List {
-                if let onBrowseAllFolders {
-                    Section {
-                        Button(action: onBrowseAllFolders) {
-                            Label("Browse all folders…", systemImage: "folder.badge.gearshape")
-                                .foregroundStyle(theme.accentBright)
-                                .frame(minHeight: 38)
-                        }
-                        .listRowBackground(theme.surface1)
-                    }
-                }
-                Section {
-                    if loading { ProgressView("Loading folders…").listRowBackground(theme.surface1) }
-                    if let error { Text(error).foregroundStyle(theme.statusDanger).listRowBackground(theme.surface1) }
-                    ForEach(workspaces.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { workspace in
-                        Button { onChoose(workspace) } label: {
-                            Label(workspace.name, systemImage: "folder")
-                                .foregroundStyle(theme.foreground)
-                                .frame(minHeight: 36)
-                        }
-                        .listRowBackground(theme.surface1)
-                    }
-                    if !loading, workspaces.isEmpty, error == nil {
-                        Text("Tap Browse all folders to choose any directory on your computer.")
-                            .foregroundStyle(theme.foregroundMuted)
-                            .listRowBackground(theme.surface1)
-                    }
-                } footer: {
-                    Text("Choose where your agent works. Your draft stays with you.")
-                }
-            }
-            .searchable(text: $search, prompt: "Find a folder")
-            .scrollContentBackground(.hidden)
-            .background(theme.surface0)
-            .navigationTitle("Choose folder")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .task {
-                do { workspaces = try await client.fetchCodexWorkspaces() }
-                catch { self.error = error.localizedDescription }
-                loading = false
-            }
+    private var filteredWorkspaces: [CodexWorkspace] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return workspaces }
+        return workspaces.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || ($0.path?.localizedCaseInsensitiveContains(query) ?? false)
         }
-        .preferredColorScheme(theme.colorScheme)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                "Choose folder",
+                subtitle: "Your draft stays with you",
+                onClose: { dismiss() }
+            )
+
+            // Frosted capsule search bar
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15.5, weight: .medium))
+                    .foregroundStyle(theme.foregroundMuted)
+                TextField(
+                    "",
+                    text: $search,
+                    prompt: Text("Find a folder").foregroundStyle(theme.foregroundExtraMuted)
+                )
+                .font(RelayTheme.uiFont(15.5))
+                .foregroundStyle(theme.foreground)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 42)
+            .background(theme.fieldFill, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(theme.border.opacity(0.65), lineWidth: 0.5)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let onBrowseAllFolders {
+                        RelaySettingsCard {
+                            Button(action: onBrowseAllFolders) {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "folder.badge.gearshape")
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundStyle(theme.accent)
+                                        .frame(width: 26)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Browse all folders")
+                                            .font(RelayTheme.uiFont(16, weight: .medium))
+                                            .foregroundStyle(theme.foreground)
+                                        Text("Open any directory on your machine")
+                                            .font(RelayTheme.footnoteFont)
+                                            .foregroundStyle(theme.foregroundMuted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(theme.foregroundExtraMuted)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 13)
+                                .frame(minHeight: 56)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                        }
+                    }
+
+                    RelaySettingsSection("Workspaces", flush: true) {
+                        RelaySettingsCard {
+                            if loading {
+                                HStack(spacing: 12) {
+                                    ProgressView().controlSize(.small).tint(theme.accent)
+                                    Text("Loading folders…")
+                                        .font(RelayTheme.uiFont(15))
+                                        .foregroundStyle(theme.foregroundMuted)
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            } else if let error {
+                                Text(error)
+                                    .font(RelayTheme.uiFont(14.5))
+                                    .foregroundStyle(theme.statusDanger)
+                                    .padding(16)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else if filteredWorkspaces.isEmpty {
+                                Text(search.isEmpty
+                                     ? "Tap Browse all folders to choose any directory on your computer."
+                                     : "No matching folders.")
+                                    .font(RelayTheme.uiFont(15))
+                                    .foregroundStyle(theme.foregroundMuted)
+                                    .padding(16)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                ForEach(Array(filteredWorkspaces.enumerated()), id: \.element.id) { index, workspace in
+                                    if index > 0 {
+                                        RelaySettingsDivider().padding(.leading, 56)
+                                    }
+                                    Button { onChoose(workspace) } label: {
+                                        HStack(spacing: 14) {
+                                            Image(systemName: "folder.fill")
+                                                .font(.system(size: 18, weight: .regular))
+                                                .foregroundStyle(theme.accent.opacity(0.88))
+                                                .frame(width: 26)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(workspace.name)
+                                                    .font(RelayTheme.uiFont(16, weight: .medium))
+                                                    .foregroundStyle(theme.foreground)
+                                                    .lineLimit(1)
+                                                if let path = workspace.path?.trimmedNonEmpty {
+                                                    Text(RelaySidebarFolderHeading.abbreviated(path))
+                                                        .font(RelayTheme.monoFont(12))
+                                                        .foregroundStyle(theme.foregroundExtraMuted)
+                                                        .lineLimit(1)
+                                                        .truncationMode(.head)
+                                                }
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(theme.foregroundExtraMuted)
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 12)
+                                        .frame(minHeight: 56)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .relaySheetChrome(detents: [.medium, .large])
+        .task {
+            do { workspaces = try await client.fetchCodexWorkspaces() }
+            catch { self.error = error.localizedDescription }
+            loading = false
+        }
     }
 }
 
@@ -2490,7 +2659,7 @@ private struct CodexStatusView: View {
                 Task { await loadWorkspacesForPicker() }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(RelayThemeRuntime.palette.colorScheme)
     }
 
     private var machineName: String {
@@ -2728,50 +2897,52 @@ private struct SessionsWorkspacePickerSheet: View {
     let onRetry: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.bgCanvas.ignoresSafeArea()
-                Group {
-                    if isLoading {
-                        ProgressView("Loading folders…")
-                            .tint(AppTheme.accent)
-                    } else if let errorMessage {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text(errorMessage)
-                                .font(AppTheme.uiFont(size: 14))
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Try again", action: onRetry)
-                                .buttonStyle(RelayOutlineButtonStyle())
-                            Button("Browse files instead", action: onBrowseFiles)
-                                .buttonStyle(RelayPrimaryButtonStyle())
-                        }
-                        .padding(20)
-                    } else if workspaces.isEmpty {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("No folders available on this machine.")
-                                .font(AppTheme.uiFont(size: 14))
-                                .foregroundStyle(AppTheme.textSecondary)
-                            Button("Browse files instead", action: onBrowseFiles)
-                                .buttonStyle(RelayPrimaryButtonStyle())
-                        }
-                        .padding(20)
-                    } else {
-                        folderList
+        VStack(spacing: 0) {
+            RelaySheetHeader(
+                "Choose a folder",
+                subtitle: "Start a new chat",
+                onClose: { dismiss() }
+            )
+
+            Group {
+                if isLoading {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(theme.accent)
+                        Text("Loading folders…")
+                            .font(RelayTheme.uiFont(14))
+                            .foregroundStyle(theme.foregroundMuted)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(errorMessage)
+                            .font(RelayTheme.uiFont(14.5))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        RelayButton("Try again", variant: .secondary, isFullWidth: true, action: onRetry)
+                        RelayButton("Browse files instead", variant: .primary, isFullWidth: true, action: onBrowseFiles)
+                    }
+                    .padding(20)
+                } else if workspaces.isEmpty {
+                    VStack(spacing: 16) {
+                        RelayEmptyStateView(
+                            "No folders available",
+                            detail: "Browse your machine to open a directory.",
+                            systemImage: "folder"
+                        )
+                        RelayButton("Browse files instead", variant: .primary, isFullWidth: true, action: onBrowseFiles)
+                            .padding(.horizontal, 20)
+                    }
+                } else {
+                    folderList
                 }
             }
-            .navigationTitle("Choose a folder")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .preferredColorScheme(.dark)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 
     private var groupedFolders: [RelayFolderPickerLayout.Group] {
@@ -2780,52 +2951,59 @@ private struct SessionsWorkspacePickerSheet: View {
 
     private var folderList: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(groupedFolders.enumerated()), id: \.element.id) { index, group in
-                    if group.showsHeading {
-                        Text(group.title)
-                            .font(AppTheme.uiFont(size: 13, weight: .medium))
-                            .foregroundStyle(AppTheme.textPrimary.opacity(0.65))
-                            .padding(.horizontal, 20)
-                            .padding(.top, 18)
-                            .padding(.bottom, 2)
-                            .accessibilityAddTraits(.isHeader)
-                    } else if index > 0 {
-                        Color.clear.frame(height: 10)
-                    }
-                    ForEach(group.folders) { item in
-                        Button {
-                            onSelect(item.workspace)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "folder")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(AppTheme.accentBright.opacity(0.85))
-                                    .frame(width: 20)
-                                Text(item.title)
-                                    .font(AppTheme.uiFont(size: 16, weight: .medium))
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .lineLimit(2)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.leading, item.isNested ? 44 : 20)
-                            .padding(.trailing, 20)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(groupedFolders) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        if group.showsHeading {
+                            Text(group.title)
+                                .font(RelayTheme.sectionFont)
+                                .foregroundStyle(theme.foregroundMuted)
+                                .padding(.horizontal, 8)
+                                .accessibilityAddTraits(.isHeader)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.workspace.path ?? item.title)
+
+                        RelaySettingsCard {
+                            ForEach(Array(group.folders.enumerated()), id: \.element.id) { idx, item in
+                                if idx > 0 {
+                                    RelaySettingsDivider().padding(.leading, item.isNested ? 68 : 56)
+                                }
+                                Button {
+                                    onSelect(item.workspace)
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        Image(systemName: "folder.fill")
+                                            .font(.system(size: 18, weight: .regular))
+                                            .foregroundStyle(theme.accent.opacity(0.88))
+                                            .frame(width: 24)
+                                        Text(item.title)
+                                            .font(RelayTheme.uiFont(16, weight: .medium))
+                                            .foregroundStyle(theme.foreground)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(theme.foregroundExtraMuted)
+                                    }
+                                    .padding(.leading, item.isNested ? 32 : 16)
+                                    .padding(.trailing, 16)
+                                    .frame(minHeight: 54)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                                .accessibilityLabel(item.workspace.path ?? item.title)
+                            }
+                        }
                     }
                 }
 
-                Button("Browse files instead", action: onBrowseFiles)
-                    .font(AppTheme.uiFont(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.accent)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 28)
-                    .padding(.bottom, 20)
+                RelayButton("Browse files instead", variant: .secondary, systemImage: "folder", isFullWidth: true, action: onBrowseFiles)
+                    .padding(.top, 4)
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -2959,10 +3137,9 @@ enum AppTheme {
         RelayTheme.monoFont(size, weight: weight)
     }
 
-    /// Kept for source compatibility. Relay sets every title in the system sans;
-    /// a serif on a handful of screens read as a second design language.
-    static func serifFont(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        RelayTheme.uiFont(size, weight: weight)
+    /// Editorial New York serif for welcoming headlines and display titles.
+    static func serifFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
+        RelayTheme.editorialSerif(size, weight: weight)
     }
 }
 
@@ -2972,6 +3149,7 @@ struct RelayInfoButton: View {
     let title: String
     let message: String
     @State private var showing = false
+    @Environment(\.relayTheme) private var theme
 
     var body: some View {
         Button {
@@ -2979,7 +3157,7 @@ struct RelayInfoButton: View {
         } label: {
             Image(systemName: "info.circle")
                 .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(AppTheme.textTertiary)
+                .foregroundStyle(theme.foregroundExtraMuted)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
@@ -2987,20 +3165,21 @@ struct RelayInfoButton: View {
         .accessibilityLabel("About \(title)")
         .accessibilityHint("Shows more information")
         .popover(isPresented: $showing, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(title)
-                    .font(AppTheme.serifFont(size: 20))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .font(RelayTheme.editorialSerif(20, weight: .medium))
+                    .foregroundStyle(theme.foreground)
                 Text(message)
-                    .font(AppTheme.uiFont(size: 15))
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(RelayTheme.uiFont(14.5, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(20)
             .frame(width: 300, alignment: .leading)
-            .background(AppTheme.bgCanvas)
+            .background(theme.surface1)
             .presentationCompactAdaptation(.popover)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(theme.colorScheme)
         }
     }
 }

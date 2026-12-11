@@ -267,7 +267,7 @@ struct RelayPacedRevealText: View {
     }
 
     private var resolvedBodyFont: Font {
-        bodyFont ?? RelayTheme.contentFont(16)
+        bodyFont ?? RelayTheme.contentFont(16.5)
     }
 
     var body: some View {
@@ -359,7 +359,7 @@ struct RelayPacedRevealText: View {
 struct RelayPaseoMarkdownView: View, Equatable {
     let text: String
     let theme: RelayThemePalette
-    var bodyFont: Font = RelayTheme.contentFont(16)
+    var bodyFont: Font = RelayTheme.contentFont(16.5)
     var onOpenLoopbackURL: ((URL) -> Void)? = nil
 
     @State private var blockedLoopbackURL: URL?
@@ -370,7 +370,7 @@ struct RelayPaseoMarkdownView: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 15) {
             let segments = memo.value(for: text, CodexMarkdownParser.segments(from:))
             ForEach(segments.indices, id: \.self) { index in
                 let segment = segments[index]
@@ -429,7 +429,7 @@ private struct RelayPaseoProseView: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 14) {
             let blocks = memo.value(for: text, CodexMarkdownParser.proseBlocks(from:))
             ForEach(blocks.indices, id: \.self) { index in
                 let block = blocks[index]
@@ -440,12 +440,12 @@ private struct RelayPaseoProseView: View, Equatable {
                         .foregroundStyle(theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .padding(.top, level <= 2 ? 4 : 2)
+                        .padding(.top, level <= 2 ? 8 : 4)
                 case .paragraph:
                     Text(RelayPaseoInlineMarkdown.attributed(block.text, theme: theme))
                         .font(bodyFont)
                         .foregroundStyle(theme.foreground)
-                        .lineSpacing(4)
+                        .lineSpacing(5.5)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 case .bullet:
@@ -461,16 +461,16 @@ private struct RelayPaseoProseView: View, Equatable {
     }
 
     private func listRow(marker: String, text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(marker)
                 .font(bodyFont)
                 .foregroundStyle(theme.foregroundExtraMuted)
                 .monospacedDigit()
-                .frame(minWidth: 10, alignment: .leading)
+                .frame(minWidth: 12, alignment: .leading)
             Text(RelayPaseoInlineMarkdown.attributed(text, theme: theme))
                 .font(bodyFont)
                 .foregroundStyle(theme.foreground)
-                .lineSpacing(4)
+                .lineSpacing(5.5)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
@@ -479,10 +479,10 @@ private struct RelayPaseoProseView: View, Equatable {
 
     private func headingFont(for level: Int) -> Font {
         switch level {
-        case 1: return RelayTheme.uiFont(20, weight: .semibold)
-        case 2: return RelayTheme.uiFont(18, weight: .semibold)
-        case 3: return RelayTheme.uiFont(16, weight: .semibold)
-        default: return RelayTheme.uiFont(15, weight: .semibold)
+        case 1: return RelayTheme.editorialSerif(23, weight: .medium)
+        case 2: return RelayTheme.editorialSerif(19.5, weight: .medium)
+        case 3: return RelayTheme.uiFont(16.5, weight: .semibold)
+        default: return RelayTheme.uiFont(15.5, weight: .semibold)
         }
     }
 }
@@ -508,7 +508,7 @@ enum RelayPaseoInlineMarkdown {
     }()
 
     static func attributed(_ value: String, theme: RelayThemePalette) -> AttributedString {
-        let key = "\(theme.id.rawValue)|\(value)" as NSString
+        let key = "\(theme.id.rawValue)|\(RelayTheme.currentCodeScale)|\(value)" as NSString
         if let cached = cache.object(forKey: key) {
             return cached.value
         }
@@ -527,7 +527,7 @@ enum RelayPaseoInlineMarkdown {
         // Rebuild with crisp inline code chips: `surface2` fill + SF Mono + thin
         // leading/trailing hair spaces so chips breathe optically inside prose.
         var styled = AttributedString()
-        let codeFont = RelayTheme.monoFont(14, weight: .regular)
+        let codeFont = RelayTheme.monoFont(14.5, weight: .regular)
         let pad = "\u{200A}"
 
         for run in raw.runs {
@@ -587,43 +587,43 @@ private struct RelayPaseoMarkdownTable: View {
         VStack(alignment: .leading, spacing: 0) {
             if columnCount == 1, let title = header.first?.trimmedNonEmpty {
                 Text(RelayPaseoInlineMarkdown.attributed(title, theme: theme))
-                    .font(RelayTheme.uiFont(12, weight: .medium))
+                    .font(RelayTheme.uiFont(12.5, weight: .semibold))
                     .foregroundStyle(theme.foregroundMuted)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 9)
             }
 
             ForEach(Array(displayRows.enumerated()), id: \.offset) { index, row in
                 if index > 0 || (columnCount == 1 && header.first?.trimmedNonEmpty != nil) {
-                    Rectangle().fill(theme.border).frame(height: 1)
+                    Rectangle().fill(theme.border.opacity(0.7)).frame(height: 0.5)
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     ForEach(Array(nonEmptyCells(in: row).enumerated()), id: \.offset) { _, cell in
                         VStack(alignment: .leading, spacing: 3) {
                             if columnCount > 1, let label = headerLabel(at: cell.column) {
                                 Text(RelayPaseoInlineMarkdown.attributed(label, theme: theme))
-                                    .font(RelayTheme.uiFont(11, weight: .medium))
+                                    .font(RelayTheme.uiFont(12, weight: .semibold))
                                     .foregroundStyle(theme.foregroundMuted)
                             }
                             Text(RelayPaseoInlineMarkdown.attributed(cell.value, theme: theme))
-                                .font(RelayTheme.uiFont(14, weight: .regular))
+                                .font(RelayTheme.uiFont(14.5, weight: .regular))
                                 .foregroundStyle(theme.foreground)
-                                .lineSpacing(2)
+                                .lineSpacing(3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(theme.border.opacity(theme.isDark ? 0.65 : 1.0), lineWidth: 0.75)
         }
         .textSelection(.enabled)
     }
@@ -659,9 +659,9 @@ private struct RelayPaseoCodeBlock: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Text(language?.trimmedNonEmpty ?? "code")
-                    .font(RelayTheme.monoFont(11, weight: .medium))
+                    .font(RelayTheme.monoFont(12, weight: .regular))
                     .foregroundStyle(theme.foregroundExtraMuted)
                     .lineLimit(1)
 
@@ -672,9 +672,9 @@ private struct RelayPaseoCodeBlock: View, Equatable {
                         showingFullCode = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(theme.foregroundMuted)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -687,10 +687,11 @@ private struct RelayPaseoCodeBlock: View, Equatable {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(copied ? theme.statusSuccess : theme.foregroundMuted)
-                        .frame(width: 28, height: 28)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(copied ? theme.accent : theme.foregroundMuted)
+                        .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(copied ? "Copied code" : "Copy code")
@@ -700,27 +701,29 @@ private struct RelayPaseoCodeBlock: View, Equatable {
                     copied = false
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(height: 34)
 
             Rectangle()
-                .fill(theme.border)
-                .frame(height: 1)
+                .fill(theme.border.opacity(0.75))
+                .frame(height: 0.5)
 
             Text(RelaySyntaxHighlighter.highlightBlock(text, languageOrPath: language ?? "", theme: theme))
-                .font(RelayTheme.monoFont(12, weight: .regular))
-                .lineSpacing(4)
+                .font(RelayTheme.monoFont(13, weight: .regular))
+                .lineSpacing(5)
                 .textSelection(.enabled)
                 .lineLimit(26)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
         }
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(theme.border.opacity(theme.isDark ? 0.65 : 1.0), lineWidth: 0.75)
         }
         .sheet(isPresented: $showingFullCode) {
             RelayTextSelectionSheet(text: text, monospaced: true)

@@ -22,34 +22,52 @@ struct RelayMachineDownView: View {
     /// words: "your chats", "this folder".
     let purpose: String
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
         VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(theme.surface2)
+                    .frame(width: 60, height: 60)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(theme.border.opacity(0.8), lineWidth: 0.65)
+                    }
+                Image(systemName: powerModel.status == .off ? "power" : "bolt.horizontal.circle")
+                    .font(.system(size: 24, weight: .regular))
+                    .foregroundStyle(powerModel.status == .off ? theme.accent : theme.statusWarning)
+            }
+            .padding(.bottom, 4)
+
             Text(title)
-                .font(AppTheme.uiFont(size: 26, weight: .semibold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(RelayTheme.editorialSerif(28, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Text(detail)
-                .font(AppTheme.uiFont(size: 14))
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(RelayTheme.uiFont(15, weight: .regular))
+                .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
             if powerModel.status == .off {
-                Button("Start machine") {
+                RelayButton("Start machine", variant: .primary, size: .regular, systemImage: "power") {
                     Task { await powerModel.start() }
                 }
-                .buttonStyle(RelayPrimaryButtonStyle())
                 .padding(.top, 8)
                 .accessibilityIdentifier("relay-machine-start")
             } else {
                 ProgressView()
-                    .tint(AppTheme.accent)
+                    .tint(theme.accent)
                     .padding(.top, 8)
             }
             if let notice = powerModel.notice {
                 Text(notice)
-                    .font(AppTheme.uiFont(size: 13))
-                    .foregroundStyle(AppTheme.statusError)
+                    .font(RelayTheme.uiFont(13.5, weight: .regular))
+                    .foregroundStyle(theme.statusDanger)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 32)
@@ -88,29 +106,52 @@ struct RelayMachineDownBanner: View {
     @ObservedObject var powerModel: RelayMachinePowerModel
     let machineName: String
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
-        HStack(spacing: 10) {
-            RelayCapsLabel(text: label, color: AppTheme.statusWarn)
+        HStack(spacing: 12) {
+            Image(systemName: "power")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.statusWarning)
+                .frame(width: 28, height: 28)
+                .background(theme.statusWarningTint, in: Circle())
+            Text(label)
+                .font(RelayTheme.uiFont(14, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
             if powerModel.status == .off {
-                Button("Start") {
+                Button {
                     Task { await powerModel.start() }
+                } label: {
+                    Text("Start")
+                        .font(RelayTheme.uiFont(13.5, weight: .semibold))
+                        .foregroundStyle(theme.accentForeground)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(theme.accent, in: Capsule())
+                        .frame(minWidth: RelayHitTarget.minimum, minHeight: RelayHitTarget.minimum)
+                        .contentShape(Rectangle())
                 }
-                .font(AppTheme.uiFont(size: 14, weight: .semibold))
-                .foregroundStyle(AppTheme.accent)
                 .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityIdentifier("relay-machine-start")
             } else {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(AppTheme.accent)
+                    .tint(theme.accent)
                     .frame(minHeight: 44)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(theme.border.opacity(0.75), lineWidth: 0.6)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("relay-machine-down-banner")
     }
@@ -147,18 +188,30 @@ struct RelaySignInAgainRow: View {
     let provider: CodexProvider
     let action: () -> Void
 
+    @Environment(\.relayTheme) private var theme
+
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(theme.statusWarning)
             Text("\(provider.displayName) is signed out on this machine.")
-                .font(RelayChatStyle.labelFont)
-                .foregroundStyle(AppTheme.statusWarn)
+                .font(RelayTheme.uiFont(13.5, weight: .medium))
+                .foregroundStyle(theme.foregroundMuted)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Sign in", action: action)
-                .font(RelayChatStyle.labelFont.weight(.semibold))
-                .foregroundStyle(AppTheme.accent)
-                .frame(minWidth: 44, minHeight: 44)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("relay-job-sign-in")
+            Button(action: action) {
+                Text("Sign in")
+                    .font(RelayTheme.uiFont(13, weight: .semibold))
+                    .foregroundStyle(theme.accentForeground)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(theme.accent, in: Capsule())
+                    .frame(minWidth: RelayHitTarget.minimum, minHeight: RelayHitTarget.minimum)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("relay-job-sign-in")
         }
         .accessibilityElement(children: .contain)
     }

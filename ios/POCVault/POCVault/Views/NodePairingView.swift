@@ -37,27 +37,29 @@ struct NodePairingView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                theme.surface0.ignoresSafeArea()
-                content
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                RelayCloseButton(accessibilityLabel: "Close") { onDismiss() }
             }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { onDismiss() }
-                }
-            }
-            // Pairing is done and the credential is installed; comparing the
-            // confirmation code happens from the root, where it survives this
-            // screen being replaced.
-            .onChange(of: model.step) { _, step in
-                if step != .entry { pasteNotice = nil }
-                if case .paired = step { onDismiss() }
-            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .tint(theme.accentBright)
+        .background(theme.surface0.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(32)
+        .presentationBackground(theme.surface0)
+        // Pairing is done and the credential is installed; comparing the
+        // confirmation code happens from the root, where it survives this
+        // screen being replaced.
+        .onChange(of: model.step) { _, step in
+            if step != .entry { pasteNotice = nil }
+            if case .paired = step { onDismiss() }
+        }
+        .tint(theme.accent)
         .preferredColorScheme(theme.colorScheme)
         .accessibilityIdentifier("relay-node-pairing")
     }
@@ -92,15 +94,15 @@ struct NodePairingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("Connect your machine")
-                            .font(RelayTheme.uiFont(26, weight: .semibold))
+                            .font(RelayTheme.editorialSerif(30, weight: .medium))
                             .foregroundStyle(theme.foreground)
                         RelayInfoButton(
                             title: "Pairing",
                             message: "The code carries your machine's address and the fingerprint of its certificate authority, so this phone can verify the very first connection. Nothing is sent to Relay."
                         )
                     }
-                    Text("On the computer or server you want to work from, run `relayd pair`. Scan the QR code it prints.")
-                        .font(RelayTheme.uiFont(16))
+                    Text(relayInlineMarkdown: "On the computer or server you want to work from, run `relayd pair`. Scan the QR code it prints.")
+                        .font(RelayTheme.uiFont(15.5))
                         .foregroundStyle(theme.foregroundMuted)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -130,7 +132,7 @@ struct NodePairingView: View {
             .id(model.scanGeneration)
             .frame(maxWidth: .infinity)
             .frame(height: 280)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
             if model.cameraDenied {
                 cameraUnavailable
@@ -142,25 +144,31 @@ struct NodePairingView: View {
     }
 
     private var cameraUnavailable: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Camera unavailable")
-                .font(RelayTheme.uiFont(17, weight: .semibold))
-                .foregroundStyle(theme.foreground)
-            Text("Relay uses the camera to scan the pairing code. You can paste the pairing link or enter it by hand instead.")
-                .font(RelayTheme.uiFont(14))
-                .foregroundStyle(theme.foregroundMuted)
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                Link("Open Settings", destination: url)
-                    .font(RelayTheme.uiFont(15, weight: .semibold))
-                    .foregroundStyle(theme.accentBright)
+        RelaySettingsCard {
+            VStack(alignment: .leading, spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(theme.accent.opacity(0.14))
+                        .frame(width: 56, height: 56)
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(theme.accent)
+                }
+                Text("Camera unavailable")
+                    .font(RelayTheme.uiFont(17.5, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                Text("Relay uses the camera to scan the pairing code. You can paste the pairing link or enter it by hand instead.")
+                    .font(RelayTheme.uiFont(14.5))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineSpacing(3.5)
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link("Open Settings", destination: url)
+                        .font(RelayTheme.uiFont(15, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .padding(.top, 2)
+                }
             }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
+            .padding(20)
         }
     }
 
@@ -197,10 +205,12 @@ struct NodePairingView: View {
                 HStack(spacing: 6) {
                     Text("Enter it by hand")
                     Image(systemName: showingManualEntry ? "chevron.up" : "chevron.down")
-                        .font(RelayTheme.uiFont(12, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                 }
-                .font(RelayTheme.uiFont(14, weight: .semibold))
+                .font(RelayTheme.uiFont(14.5, weight: .semibold))
                 .foregroundStyle(theme.foregroundMuted)
+                .frame(minHeight: RelayHitTarget.minimum, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("relay-pair-manual-toggle")
@@ -272,21 +282,20 @@ struct NodePairingView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(RelayTheme.uiFont(13, weight: .semibold))
+                .font(RelayTheme.sectionFont)
                 .foregroundStyle(theme.foregroundMuted)
-            TextField(placeholder, text: text)
-                .font(mono ? RelayTheme.monoFont(15) : RelayTheme.uiFont(15))
-                .foregroundStyle(theme.foreground)
-                .textInputAutocapitalization(autocapitalizes ? .characters : .never)
-                .autocorrectionDisabled()
-                .keyboardType(keyboard)
-                .padding(12)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                }
-                .accessibilityIdentifier(identifier)
+                .padding(.horizontal, 4)
+            RelaySettingsCard {
+                TextField(placeholder, text: text)
+                    .font(mono ? RelayTheme.monoFont(15) : RelayTheme.uiFont(15))
+                    .foregroundStyle(theme.foreground)
+                    .textInputAutocapitalization(autocapitalizes ? .characters : .never)
+                    .autocorrectionDisabled()
+                    .keyboardType(keyboard)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .accessibilityIdentifier(identifier)
+            }
         }
     }
 
@@ -296,16 +305,17 @@ struct NodePairingView: View {
         VStack(spacing: 14) {
             Spacer()
             if showsProgress {
-                ProgressView().tint(theme.accentBright)
+                ProgressView().tint(theme.accent)
             }
             Text(title)
-                .font(RelayTheme.uiFont(28, weight: .semibold))
+                .font(RelayTheme.editorialSerif(30, weight: .medium))
                 .foregroundStyle(theme.foreground)
             Text(detail)
-                .font(RelayTheme.uiFont(15))
+                .font(RelayTheme.uiFont(15.5))
                 .foregroundStyle(theme.foregroundMuted)
                 .multilineTextAlignment(.center)
-                .lineSpacing(3)
+                .lineSpacing(3.5)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(28)
@@ -313,35 +323,40 @@ struct NodePairingView: View {
     }
 
     private func failedBody(message: String, isSecurityEvent: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Spacer()
-            Image(systemName: isSecurityEvent ? "exclamationmark.shield" : "exclamationmark.triangle")
-                .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(isSecurityEvent ? theme.statusDanger : theme.statusWarning)
-            Text(isSecurityEvent ? "Pairing stopped" : "Couldn't pair")
-                .font(RelayTheme.uiFont(28, weight: .semibold))
-                .foregroundStyle(theme.foreground)
-            Text(message)
-                .font(RelayTheme.uiFont(15))
-                .foregroundStyle(theme.foregroundMuted)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            // A security failure gets no one-tap retry: retrying against the
-            // same attacker is exactly the wrong reflex, and the code is spent
-            // either way.
-            RelayButton(
-                isSecurityEvent ? "Start over" : "Try again",
-                variant: isSecurityEvent ? .outline : .primary,
-                isFullWidth: true
-            ) {
-                pasteNotice = nil
-                model.retry()
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Spacer(minLength: 16)
+                    Image(systemName: isSecurityEvent ? "exclamationmark.shield" : "exclamationmark.triangle")
+                        .font(.system(size: 36, weight: .light))
+                        .foregroundStyle(isSecurityEvent ? theme.statusDanger : theme.statusWarning)
+                    Text(isSecurityEvent ? "Pairing stopped" : "Couldn't pair")
+                        .font(RelayTheme.editorialSerif(30, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                    Text(message)
+                        .font(RelayTheme.uiFont(15.5))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 24)
+                    // A security failure gets no one-tap retry: retrying against the
+                    // same attacker is exactly the wrong reflex, and the code is spent
+                    // either way.
+                    RelayButton(
+                        isSecurityEvent ? "Start over" : "Try again",
+                        variant: isSecurityEvent ? .secondary : .primary,
+                        isFullWidth: true
+                    ) {
+                        pasteNotice = nil
+                        model.retry()
+                    }
+                    .accessibilityIdentifier("relay-pair-retry")
+                }
+                .padding(28)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .leading)
             }
-            .accessibilityIdentifier("relay-pair-retry")
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(28)
         .accessibilityIdentifier("relay-pair-failed")
     }
 }
@@ -392,116 +407,136 @@ struct NodeVerificationView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
         }
-        .tint(theme.accentBright)
+        .tint(theme.accent)
         .preferredColorScheme(theme.colorScheme)
         .interactiveDismissDisabled()
         .accessibilityIdentifier("relay-node-verification")
     }
 
     private var compareBody: some View {
-        VStack(spacing: 20) {
-            Spacer()
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 20) {
+                    Spacer(minLength: 16)
 
-            Text("Check the code")
-                .font(RelayTheme.uiFont(30, weight: .semibold))
-                .foregroundStyle(theme.foreground)
+                    Text("Check the code")
+                        .font(RelayTheme.editorialSerif(32, weight: .medium))
+                        .foregroundStyle(theme.foreground)
 
-            Text(code)
-                .font(RelayTheme.monoFont(40, weight: .medium))
-                .tracking(4)
-                .foregroundStyle(theme.accentBright)
-                .padding(.vertical, 18)
-                .frame(maxWidth: .infinity)
-                .background(theme.surface1, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(theme.borderAccent, lineWidth: 1)
+                    RelaySettingsCard {
+                        Text(code)
+                            .font(RelayTheme.monoFont(40, weight: .medium))
+                            .tracking(4)
+                            .foregroundStyle(theme.isDark ? theme.accentBright : theme.accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .padding(.vertical, 20)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityLabel("Confirmation code \(code.map(String.init).joined(separator: " "))")
+                    .accessibilityIdentifier("relay-verification-code")
+
+                    Text("Confirm this matches the code shown in your terminal.")
+                        .font(RelayTheme.uiFont(16))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("Your machine is already connected — this is a check, not a gate. It catches the one thing the pairing itself cannot: that the machine which answered is the one in front of you.")
+                        .font(RelayTheme.uiFont(12))
+                        .foregroundStyle(theme.foregroundExtraMuted)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+
+                    Spacer(minLength: 20)
+
+                    VStack(spacing: 10) {
+                        RelayButton("It matches", variant: .primary, isFullWidth: true) {
+                            nodeStore.confirmVerification()
+                        }
+                        .accessibilityIdentifier("relay-verification-confirm")
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { showingMismatch = true }
+                        } label: {
+                            Text("It doesn't match")
+                                .font(RelayTheme.uiFont(15, weight: .semibold))
+                                .foregroundStyle(theme.statusDanger)
+                                .frame(maxWidth: .infinity, minHeight: RelayHitTarget.minimum)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("relay-verification-mismatch")
+                    }
                 }
-                .accessibilityLabel("Confirmation code \(code.map(String.init).joined(separator: " "))")
-                .accessibilityIdentifier("relay-verification-code")
-
-            Text("Confirm this matches the code shown in your terminal.")
-                .font(RelayTheme.uiFont(16))
-                .foregroundStyle(theme.foregroundMuted)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Your machine is already connected — this is a check, not a gate. It catches the one thing the pairing itself cannot: that the machine which answered is the one in front of you.")
-                .font(RelayTheme.uiFont(12))
-                .foregroundStyle(theme.foregroundExtraMuted)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
-
-            Spacer()
-
-            VStack(spacing: 12) {
-                RelayButton("It matches", variant: .primary, isFullWidth: true) {
-                    nodeStore.confirmVerification()
-                }
-                .accessibilityIdentifier("relay-verification-confirm")
-
-                Button("It doesn't match") {
-                    withAnimation(.easeInOut(duration: 0.18)) { showingMismatch = true }
-                }
-                .font(RelayTheme.uiFont(15, weight: .semibold))
-                .foregroundStyle(theme.statusDanger)
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("relay-verification-mismatch")
+                .padding(28)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(28)
     }
 
     private var mismatchBody: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Spacer()
-            Image(systemName: "exclamationmark.shield")
-                .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(theme.statusDanger)
-            Text("Unpair and revoke")
-                .font(RelayTheme.uiFont(28, weight: .semibold))
-                .foregroundStyle(theme.foreground)
-            Text("Something else answered the pairing request. This phone already holds a credential it issued, so removing it here is only half the job — revoke it on your machine as well.")
-                .font(RelayTheme.uiFont(15))
-                .foregroundStyle(theme.foregroundMuted)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Spacer(minLength: 16)
+                    Image(systemName: "exclamationmark.shield")
+                        .font(.system(size: 32, weight: .medium))
+                        .foregroundStyle(theme.statusDanger)
+                    Text("Unpair and revoke")
+                        .font(RelayTheme.editorialSerif(30, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                    Text("Something else answered the pairing request. This phone already holds a credential it issued, so removing it here is only half the job — revoke it on your machine as well.")
+                        .font(RelayTheme.uiFont(15))
+                        .foregroundStyle(theme.foregroundMuted)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("On your machine")
-                    .font(RelayTheme.uiFont(12, weight: .semibold))
-                    .foregroundStyle(theme.foregroundExtraMuted)
-                Text(revokeCommand)
-                    .font(RelayTheme.monoFont(13))
-                    .foregroundStyle(theme.foreground)
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(theme.border, lineWidth: 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("On your machine")
+                            .font(RelayTheme.uiFont(12, weight: .semibold))
+                            .foregroundStyle(theme.foregroundExtraMuted)
+                        Text(revokeCommand)
+                            .font(RelayTheme.monoFont(13))
+                            .foregroundStyle(theme.foreground)
+                            .textSelection(.enabled)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(theme.border, lineWidth: 1)
+                            }
                     }
-            }
 
-            Spacer()
-            RelayButton("Unpair this phone", variant: .destructive, isFullWidth: true) {
-                onUnpair()
+                    Spacer(minLength: 20)
+                    RelayButton("Unpair this phone", variant: .destructive, isFullWidth: true) {
+                        onUnpair()
+                    }
+                    .accessibilityIdentifier("relay-verification-unpair")
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { showingMismatch = false }
+                    } label: {
+                        Text("Back")
+                            .font(RelayTheme.uiFont(15))
+                            .foregroundStyle(theme.foregroundMuted)
+                            .frame(maxWidth: .infinity, minHeight: RelayHitTarget.minimum)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(28)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .leading)
             }
-            .accessibilityIdentifier("relay-verification-unpair")
-            Button("Back") {
-                withAnimation(.easeInOut(duration: 0.18)) { showingMismatch = false }
-            }
-            .font(RelayTheme.uiFont(15))
-            .foregroundStyle(theme.foregroundMuted)
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(28)
     }
 
     /// The exact command, with this phone's device id filled in when the

@@ -180,31 +180,35 @@ struct RelayActivitySheet: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
                 if !path.isEmpty {
-                    RelayToolbarIconButton(
-                        systemImage: "chevron.left",
-                        accessibilityLabel: "Back",
-                        iconSize: 15,
-                        weight: .medium,
-                        isMuted: true
-                    ) {
+                    Button {
                         withAnimation(.easeOut(duration: 0.18)) { _ = path.removeLast() }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.foreground.opacity(0.86))
+                            .frame(width: 38, height: 38)
+                            .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 6)
+                            .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
                 } else if let step = currentStep, step.kind == .agent {
                     RelayAgentAvatar(seed: step.subagentAvatarSeed)
                 } else if let step = currentStep, step.status.isRunning {
-                    RelayStatusRing(isActive: true, size: 15, lineWidth: 1.7, showsCenterDot: true)
-                        .frame(width: 24, height: 24)
+                    RelayStatusRing(isActive: true, size: 17, lineWidth: 1.8, showsCenterDot: true)
+                        .frame(width: 28, height: 28)
                 } else {
                     Image(systemName: headerIcon)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(currentStep?.status == .failed ? theme.statusDanger : theme.foregroundMuted)
-                        .frame(width: 24, height: 24)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(currentStep?.status == .failed ? theme.statusDanger : theme.accent)
+                        .frame(width: 28, height: 28)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(headerTitle)
-                            .font(RelayTheme.uiFont(16, weight: .medium))
+                            .font(RelayTheme.editorialSerif(21, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .lineLimit(1)
 
@@ -215,7 +219,7 @@ struct RelayActivitySheet: View {
 
                     if let subtitle = headerSubtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(RelayTheme.monoFont(11, weight: .regular))
+                            .font(RelayTheme.monoFont(12, weight: .regular))
                             .foregroundStyle(theme.foregroundMuted)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -224,47 +228,47 @@ struct RelayActivitySheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
 
-                HStack(spacing: 2) {
-                    if let payload = quickCopyPayload {
-                        RelayToolbarIconButton(
-                            systemImage: copiedHeader ? "checkmark" : "doc.on.doc",
-                            accessibilityLabel: copiedHeader ? "Copied" : "Copy",
-                            iconSize: 15,
-                            weight: .regular,
-                            isMuted: !copiedHeader,
-                            tint: copiedHeader ? theme.statusSuccess : nil
-                        ) {
-                            UIPasteboard.general.string = payload
-                            copiedHeader = true
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                RelayGlassGroup(spacing: 4) {
+                    HStack(spacing: 4) {
+                        if let payload = quickCopyPayload {
+                            Button {
+                                UIPasteboard.general.string = payload
+                                copiedHeader = true
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            } label: {
+                                Image(systemName: copiedHeader ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundStyle(copiedHeader ? theme.accent : theme.foreground.opacity(0.82))
+                                    .frame(width: 38, height: 38)
+                                    .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 6)
+                                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(copiedHeader ? "Copied" : "Copy")
+                            .task(id: copiedHeader) {
+                                guard copiedHeader else { return }
+                                try? await Task.sleep(for: .seconds(1.8))
+                                copiedHeader = false
+                            }
                         }
-                        .task(id: copiedHeader) {
-                            guard copiedHeader else { return }
-                            try? await Task.sleep(for: .seconds(1.8))
-                            copiedHeader = false
-                        }
-                    }
 
-                    RelayToolbarIconButton(
-                        systemImage: "xmark",
-                        accessibilityLabel: path.isEmpty ? "Close" : "Back",
-                        iconSize: 14,
-                        weight: .medium,
-                        isMuted: true
-                    ) {
-                        dismiss()
+                        RelayCloseButton(accessibilityLabel: "Close") {
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("relay-activity-close")
                     }
-                    .accessibilityIdentifier("relay-activity-close")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .padding(.top, 16)
             .padding(.bottom, 12)
             .background(theme.surface0)
 
             Rectangle()
-                .fill(theme.border)
-                .frame(height: 1)
+                .fill(theme.border.opacity(0.65))
+                .frame(height: 0.5)
         }
     }
 
@@ -400,23 +404,15 @@ struct RelayStepList: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
-        VStack(spacing: 0) {
+        RelaySettingsCard {
             ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                 RelayStepRow(step: step, childCount: timeline.children(of: step.id).count) {
                     onOpen(step)
                 }
                 if index + 1 < steps.count {
-                    Rectangle()
-                        .fill(theme.border)
-                        .frame(height: 1)
-                        .padding(.leading, 44)
+                    RelaySettingsDivider().padding(.leading, 46)
                 }
             }
-        }
-        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
         }
         .padding(.horizontal, RelayActivitySheetStyle.gutter)
     }
@@ -905,18 +901,12 @@ private struct RelayDetailBlock: ViewModifier {
     @Environment(\.relayTheme) private var theme
 
     func body(content: Content) -> some View {
-        content
-            .padding(.vertical, 12)
-            .padding(.horizontal, 14)
-            .background(
-                theme.surface1,
-                in: RoundedRectangle(cornerRadius: RelayActivitySheetStyle.blockRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: RelayActivitySheetStyle.blockRadius, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
-            .padding(.horizontal, RelayActivitySheetStyle.gutter)
+        RelaySettingsCard {
+            content
+                .padding(.vertical, 12)
+                .padding(.horizontal, 14)
+        }
+        .padding(.horizontal, RelayActivitySheetStyle.gutter)
     }
 }
 
@@ -934,7 +924,8 @@ struct RelayDiffBlock: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let shape = RoundedRectangle(cornerRadius: RelayRadius.md + 2, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
             if !filePath.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text")
@@ -949,43 +940,51 @@ struct RelayDiffBlock: View {
                     RelayDiffStatView(additions: stats.additions, deletions: stats.deletions)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(theme.surface2.opacity(0.6))
+                .padding(.vertical, 9)
+                .background(theme.surface1, in: Rectangle())
 
-                Rectangle().fill(theme.border).frame(height: 1)
+                Rectangle().fill(theme.border.opacity(0.7)).frame(height: 0.5)
             }
 
             // Long lines wrap under their own sign column rather than
             // scrolling the whole block sideways.
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(sign(line.kind))
-                                .foregroundStyle(signColor(line.kind))
-                                .frame(width: 10, alignment: .leading)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(sign(line.kind))
+                            .foregroundStyle(signColor(line.kind))
+                            .frame(width: 10, alignment: .leading)
 
-                            Text(RelaySyntaxHighlighter.highlight(line: line.text, filePath: filePath, theme: theme))
-                                .lineSpacing(4)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(.vertical, 2.5)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(rowBackground(line.kind))
+                        Text(RelaySyntaxHighlighter.highlight(line: line.text, filePath: filePath, theme: theme))
+                            .lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(.vertical, 2.5)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(rowBackground(line.kind), in: Rectangle())
                 }
-                .padding(.vertical, 6)
             }
+            .padding(.vertical, 6)
+            .background(theme.isDark ? theme.surfaceSidebar : theme.surface0, in: Rectangle())
         }
         .font(RelayTheme.monoFont(12))
         .textSelection(.enabled)
-        .background(theme.surface1)
-        .clipShape(RoundedRectangle(cornerRadius: RelayActivitySheetStyle.blockRadius, style: .continuous))
+        .background(theme.surface1, in: Rectangle())
+        .compositingGroup()
+        .clipShape(shape)
         .overlay {
-            RoundedRectangle(cornerRadius: RelayActivitySheetStyle.blockRadius, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: theme.isDark
+                        ? [Color.white.opacity(0.08), Color.white.opacity(0.02)]
+                        : [Color.black.opacity(0.05), Color.black.opacity(0.09)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
         }
         .padding(.horizontal, RelayActivitySheetStyle.gutter)
     }
@@ -1120,7 +1119,7 @@ struct RelayFullLogSheet: View {
             HStack(alignment: .center, spacing: RelaySpace.sm) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Run log")
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                        .font(RelayTheme.editorialSerif(23, weight: .medium))
                         .foregroundStyle(theme.foreground)
                     if let job {
                         HStack(spacing: 6) {
@@ -1134,44 +1133,53 @@ struct RelayFullLogSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let text = rawText, !text.isEmpty {
-                    RelayToolbarIconButton(
-                        systemImage: copiedRaw ? "checkmark" : "doc.on.doc",
-                        accessibilityLabel: "Copy raw log",
-                        iconSize: 15,
-                        isMuted: !copiedRaw,
-                        tint: copiedRaw ? theme.statusSuccess : nil
-                    ) {
-                        UIPasteboard.general.string = text
-                        copiedRaw = true
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    }
-                    .task(id: copiedRaw) {
-                        guard copiedRaw else { return }
-                        try? await Task.sleep(for: .seconds(1.8))
-                        copiedRaw = false
+                RelayGlassGroup(spacing: 4) {
+                    HStack(spacing: 4) {
+                        if let text = rawText, !text.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = text
+                                copiedRaw = true
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            } label: {
+                                Image(systemName: copiedRaw ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundStyle(copiedRaw ? theme.accent : theme.foreground.opacity(0.82))
+                                    .frame(width: 38, height: 38)
+                                    .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 6)
+                                    .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Copy raw log")
+                            .task(id: copiedRaw) {
+                                guard copiedRaw else { return }
+                                try? await Task.sleep(for: .seconds(1.8))
+                                copiedRaw = false
+                            }
+                        }
+
+                        RelayCloseButton { dismiss() }
                     }
                 }
-
-                RelayCloseButton { dismiss() }
             }
 
             RelaySegmentedControl(
                 segments: [.init(false, "Activity"), .init(true, "Raw")],
                 selection: showingRaw,
-                height: 32
+                height: 32,
+                style: .pill
             ) { raw in
                 showingRaw = raw
             }
             .accessibilityIdentifier("relay-run-log-raw")
         }
         .padding(.leading, RelaySpace.xl)
-        .padding(.trailing, RelaySpace.lg)
+        .padding(.trailing, RelaySpace.md)
         .padding(.top, RelaySpace.lg)
         .padding(.bottom, RelaySpace.md)
         .background(theme.surface0)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
+            Rectangle().fill(theme.border.opacity(0.65)).frame(height: 0.5)
         }
     }
 
@@ -1269,7 +1277,9 @@ struct RelayFullLogSheet: View {
                 proseSection(answer, provider: job.provider)
             }
 
-            Rectangle().fill(theme.border).frame(height: 1)
+            if stepCount > 0 || job.execution != nil {
+                Rectangle().fill(theme.border).frame(height: 1)
+            }
 
             if stepCount > 0 {
             Button {
@@ -1550,15 +1560,12 @@ struct RelayConversationUsageSheet: View {
                     }
                     if let usage, usage.inputTokens != nil || usage.outputTokens != nil {
                         section("Last turn") {
-                            HStack(spacing: 24) {
-                                tokenCount("Input tokens", value: usage.inputTokens)
-                                tokenCount("Output tokens", value: usage.outputTokens)
-                            }
-                            .padding(16)
-                            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(theme.border, lineWidth: 1)
+                            RelaySettingsCard {
+                                HStack(spacing: 24) {
+                                    tokenCount("Input tokens", value: usage.inputTokens)
+                                    tokenCount("Output tokens", value: usage.outputTokens)
+                                }
+                                .padding(16)
                             }
                         }
                     }
@@ -1567,73 +1574,52 @@ struct RelayConversationUsageSheet: View {
                         .foregroundStyle(theme.foregroundExtraMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
                 .padding(.bottom, 32)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .background(theme.surface0)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(RelayActivitySheetStyle.cornerRadius)
-        .presentationBackground(theme.surface0)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 
     private var header: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "chart.pie")
-                    .font(.system(size: 16))
-                    .foregroundStyle(theme.foregroundMuted)
-                Text("Usage")
-                    .font(RelayTheme.uiFont(16, weight: .medium))
-                    .foregroundStyle(theme.foreground)
-                Spacer()
-                RelayToolbarIconButton(
-                    systemImage: "arrow.clockwise",
-                    accessibilityLabel: "Refresh usage",
-                    iconSize: 15,
-                    isMuted: true,
-                    isDisabled: refreshing
-                ) {
-                    refreshing = true
-                    Task {
-                        await viewModel.refreshConversationUsage()
-                        refreshing = false
-                    }
-                }
-                RelayToolbarIconButton(
-                    systemImage: "info.circle",
-                    accessibilityLabel: "About usage",
-                    iconSize: 15,
-                    isSelected: showingExplanation,
-                    isMuted: true
-                ) {
-                    withAnimation(.easeOut(duration: 0.16)) { showingExplanation.toggle() }
-                }
-                RelayToolbarIconButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close usage",
-                    iconSize: 14,
-                    weight: .medium,
-                    isMuted: true
-                ) {
-                    dismiss()
+        RelaySheetHeader("Usage", onClose: { dismiss() }) {
+            RelayToolbarIconButton(
+                systemImage: "arrow.clockwise",
+                accessibilityLabel: "Refresh usage",
+                iconSize: 17,
+                weight: .medium,
+                isMuted: true,
+                isDisabled: refreshing
+            ) {
+                refreshing = true
+                Task {
+                    await viewModel.refreshConversationUsage()
+                    refreshing = false
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            Rectangle().fill(theme.border).frame(height: 1)
+
+            RelayToolbarIconButton(
+                systemImage: "info.circle",
+                accessibilityLabel: "About usage",
+                iconSize: 18,
+                weight: .medium,
+                isSelected: showingExplanation,
+                isMuted: !showingExplanation,
+                tint: showingExplanation ? theme.accent : nil
+            ) {
+                withAnimation(.easeOut(duration: 0.16)) { showingExplanation.toggle() }
+            }
         }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(RelayTheme.uiFont(13, weight: .medium))
+                .font(RelayTheme.sectionFont)
                 .foregroundStyle(theme.foregroundMuted)
+                .padding(.horizontal, 8)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1641,34 +1627,31 @@ struct RelayConversationUsageSheet: View {
 
     @ViewBuilder private var contextCard: some View {
         if let usage, let tokens = usage.contextTokens {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Context window")
-                        .font(RelayTheme.uiFont(15, weight: .medium))
-                    Spacer()
-                    if let fraction = usage.contextFraction {
-                        Text(percent(fraction * 100))
-                            .font(RelayTheme.monoFont(12.5))
-                            .foregroundStyle(theme.foregroundMuted)
+            RelaySettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Context window")
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
+                        Spacer()
+                        if let fraction = usage.contextFraction {
+                            Text(percent(fraction * 100))
+                                .font(RelayTheme.monoFont(12.5))
+                                .foregroundStyle(theme.foregroundMuted)
+                        }
                     }
+                    if let fraction = usage.contextFraction {
+                        ProgressView(value: fraction)
+                            .tint(fraction >= 0.8 ? theme.statusWarning : theme.accent)
+                            .accessibilityLabel("Context window")
+                            .accessibilityValue(percent(fraction * 100))
+                    }
+                    Text(usage.contextWindow.map { "\(tokens.formatted()) of \($0.formatted()) tokens" } ?? "\(tokens.formatted()) tokens · capacity not reported")
+                        .font(RelayTheme.uiFont(13))
+                        .foregroundStyle(theme.foregroundMuted)
+                    if let date = usage.contextReportedAt { reported(date) }
                 }
-                if let fraction = usage.contextFraction {
-                    ProgressView(value: fraction)
-                        .tint(fraction >= 0.8 ? theme.statusWarning : theme.accent)
-                        .accessibilityLabel("Context window")
-                        .accessibilityValue(percent(fraction * 100))
-                }
-                Text(usage.contextWindow.map { "\(tokens.formatted()) of \($0.formatted()) tokens" } ?? "\(tokens.formatted()) tokens · capacity not reported")
-                    .font(RelayTheme.uiFont(13))
-                    .foregroundStyle(theme.foregroundMuted)
-                if let date = usage.contextReportedAt { reported(date) }
-            }
-            .padding(16)
-            .foregroundStyle(theme.foreground)
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
+                .padding(16)
+                .foregroundStyle(theme.foreground)
             }
         } else {
             unavailable("Context usage hasn’t been reported for this chat.")
@@ -1678,34 +1661,31 @@ struct RelayConversationUsageSheet: View {
     private func limitCard(_ limit: RelayUsageLimit) -> some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let expired = limit.hasReset(at: context.date)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(limit.title)
-                        .font(RelayTheme.uiFont(15, weight: .medium))
-                    Spacer(minLength: 8)
-                    Text(expired ? "Awaiting update" : limit.usedPercent.map(percent) ?? (limit.status == "rejected" ? "Limit reached" : "Not reported"))
-                        .font(RelayTheme.monoFont(12.5))
-                        .foregroundStyle(theme.foregroundMuted)
+            RelaySettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(limit.title)
+                            .font(RelayTheme.uiFont(15.5, weight: .medium))
+                        Spacer(minLength: 8)
+                        Text(expired ? "Awaiting update" : limit.usedPercent.map(percent) ?? (limit.status == "rejected" ? "Limit reached" : "Not reported"))
+                            .font(RelayTheme.monoFont(12.5))
+                            .foregroundStyle(theme.foregroundMuted)
+                    }
+                    if !expired, let value = limit.usedPercent {
+                        ProgressView(value: value, total: 100)
+                            .tint(value >= 80 ? theme.statusWarning : theme.accent)
+                            .accessibilityLabel(limit.title)
+                            .accessibilityValue(percent(value))
+                    }
+                    if let date = limit.resetsAt {
+                        Text(expired ? "Last window ended \(date.formatted(date: .abbreviated, time: .shortened))" : "Resets \(date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(RelayTheme.uiFont(13))
+                            .foregroundStyle(theme.foregroundMuted)
+                    }
+                    if let date = limit.reportedAt { reported(date) }
                 }
-                if !expired, let value = limit.usedPercent {
-                    ProgressView(value: value, total: 100)
-                        .tint(value >= 80 ? theme.statusWarning : theme.statusDotRunning)
-                        .accessibilityLabel(limit.title)
-                        .accessibilityValue(percent(value))
-                }
-                if let date = limit.resetsAt {
-                    Text(expired ? "Last window ended \(date.formatted(date: .abbreviated, time: .shortened))" : "Resets \(date.formatted(date: .abbreviated, time: .shortened))")
-                        .font(RelayTheme.uiFont(13))
-                        .foregroundStyle(theme.foregroundMuted)
-                }
-                if let date = limit.reportedAt { reported(date) }
-            }
-            .padding(16)
-            .foregroundStyle(theme.foreground)
-            .background(theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
+                .padding(16)
+                .foregroundStyle(theme.foreground)
             }
         }
     }

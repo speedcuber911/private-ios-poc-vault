@@ -5,6 +5,7 @@ import SwiftUI
 
 struct AuthenticationView: View {
     @ObservedObject var accountStore: RelayAccountStore
+    @Environment(\.relayTheme) private var theme
 
     @State private var mode = Mode.signIn
     @State private var username = ""
@@ -28,7 +29,15 @@ struct AuthenticationView: View {
 
     var body: some View {
         ZStack {
-            AppTheme.canvasGradient.ignoresSafeArea()
+            theme.surface0.ignoresSafeArea()
+            RadialGradient(
+                colors: [theme.accent.opacity(theme.isDark ? 0.08 : 0.045), Color.clear],
+                center: UnitPoint(x: 0.5, y: 0.16),
+                startRadius: 10,
+                endRadius: 340
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             // Centered in the available height (with extra bottom padding so the block
             // sits just above optical center) and scrollable once the keyboard shrinks it.
@@ -37,57 +46,62 @@ struct AuthenticationView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         brand
                         fields
-                            .padding(.top, 44)
+                            .padding(.top, 36)
 
                         if let error = accountStore.errorMessage {
                             errorBanner(error)
-                                .padding(.top, 18)
+                                .padding(.top, 16)
                         }
 
                         actions
-                            .padding(.top, 30)
+                            .padding(.top, 26)
                         modeSwitch
                             .padding(.top, 22)
                     }
                     .frame(maxWidth: 520)
-                    .padding(.horizontal, 26)
-                    .padding(.top, 40)
-                    .padding(.bottom, 108)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 24)
+                    .padding(.bottom, 64)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: proxy.size.height, alignment: .center)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(theme.colorScheme)
     }
 
     private var brand: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(AppTheme.accentGradient)
+        VStack(alignment: .leading, spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(theme.accent.opacity(theme.isDark ? 0.16 : 0.09))
+                    .frame(width: 68, height: 68)
+                    .blur(radius: 12)
+                RelaySparkEmblem(size: 44, color: theme.accent)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Relay")
-                        .font(AppTheme.uiFont(size: 40, weight: .semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(RelayTheme.editorialSerif(42, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                     RelayInfoButton(
                         title: "Relay",
                         message: "Your subscriptions stay on your computer and Relay machine — never on the phone."
                     )
                 }
                 Text("Continue Codex and Claude Code work from your phone.")
-                    .font(AppTheme.uiFont(size: 16, weight: .medium))
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(RelayTheme.uiFont(16, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     private var fields: some View {
-        VStack(spacing: 22) {
+        RelaySettingsCard {
             underlineField(
                 title: "Username",
                 text: $username,
@@ -97,6 +111,7 @@ struct AuthenticationView: View {
             )
 
             if mode == .createAccount {
+                RelaySettingsDivider().padding(.leading, 16)
                 underlineField(
                     title: "Email",
                     text: $email,
@@ -106,19 +121,18 @@ struct AuthenticationView: View {
                 )
             }
 
-            VStack(spacing: 10) {
-                SecureField("Password", text: $password)
-                    .textContentType(mode == .signIn ? .password : .newPassword)
-                    .submitLabel(.go)
-                    .onSubmit(submitCredentials)
-                    .focused($focusedField, equals: .password)
-                    .font(AppTheme.uiFont(size: 16))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .accessibilityIdentifier("relay-password")
-                Rectangle()
-                    .fill(focusedField == .password ? AppTheme.accent : AppTheme.hairlineStrong)
-                    .frame(height: 1)
-            }
+            RelaySettingsDivider().padding(.leading, 16)
+
+            SecureField("Password", text: $password)
+                .textContentType(mode == .signIn ? .password : .newPassword)
+                .submitLabel(.go)
+                .onSubmit(submitCredentials)
+                .focused($focusedField, equals: .password)
+                .font(RelayTheme.uiFont(16))
+                .foregroundStyle(theme.foreground)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 54)
+                .accessibilityIdentifier("relay-password")
         }
     }
 
@@ -129,35 +143,42 @@ struct AuthenticationView: View {
         contentType: UITextContentType,
         keyboard: UIKeyboardType
     ) -> some View {
-        VStack(spacing: 10) {
-            TextField(title, text: text)
-                .textContentType(contentType)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(keyboard)
-                .focused($focusedField, equals: field)
-                .font(AppTheme.uiFont(size: 16))
-                .foregroundStyle(AppTheme.textPrimary)
-                .accessibilityIdentifier("relay-\(title.lowercased())")
-            Rectangle()
-                .fill(focusedField == field ? AppTheme.accent : AppTheme.hairlineStrong)
-                .frame(height: 1)
-        }
+        TextField(title, text: text)
+            .textContentType(contentType)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(keyboard)
+            .submitLabel(.next)
+            .onSubmit {
+                switch field {
+                case .username:
+                    focusedField = mode == .createAccount ? .email : .password
+                case .email:
+                    focusedField = .password
+                case .password:
+                    submitCredentials()
+                }
+            }
+            .focused($focusedField, equals: field)
+            .font(RelayTheme.uiFont(16))
+            .foregroundStyle(theme.foreground)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 54)
+            .accessibilityIdentifier("relay-\(title.lowercased())")
     }
 
     private var actions: some View {
         VStack(spacing: 12) {
-            Button(action: submitCredentials) {
-                // During Apple finish, keep the label and only disable — the Apple
-                // slot owns the spinner so two busy indicators don't compete.
-                if accountStore.isWorking && !appleSignInPending {
-                    ProgressView().tint(AppTheme.onEmber)
-                } else {
-                    Text(mode.rawValue)
-                }
-            }
-            .buttonStyle(RelayPrimaryButtonStyle(isEnabled: credentialsAreValid && !accountStore.isWorking))
-            .disabled(!credentialsAreValid || accountStore.isWorking)
+            // During Apple finish, keep the label and only disable — the Apple
+            // slot owns the spinner so two busy indicators don't compete.
+            RelayButton(
+                mode.rawValue,
+                variant: .primary,
+                isFullWidth: true,
+                isLoading: accountStore.isWorking && !appleSignInPending,
+                isDisabled: !credentialsAreValid || accountStore.isWorking,
+                action: submitCredentials
+            )
             .accessibilityIdentifier("relay-credential-submit")
 
             if appleSignInPending {
@@ -174,8 +195,8 @@ struct AuthenticationView: View {
                 // Black-on-dark keeps Apple's button quieter than the ember CTA; the white
                 // variants outrank the brand's own primary action on this canvas.
                 .signInWithAppleButtonStyle(.black)
-                .overlay(Capsule().stroke(AppTheme.hairlineStrong, lineWidth: 1))
-                .frame(height: 50)
+                .overlay(Capsule().stroke(theme.isDark ? theme.border.opacity(0.85) : Color.clear, lineWidth: 0.75))
+                .frame(height: 52)
                 .clipShape(Capsule())
                 .disabled(accountStore.isWorking)
                 .accessibilityIdentifier("relay-sign-in-with-apple")
@@ -191,13 +212,13 @@ struct AuthenticationView: View {
                 .controlSize(.small)
                 .tint(.white)
             Text("Signing in…")
-                .font(AppTheme.uiFont(size: 15, weight: .medium))
+                .font(RelayTheme.uiFont(15.5, weight: .medium))
                 .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 50)
+        .frame(height: 52)
         .background(Color.black, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.hairlineStrong, lineWidth: 1))
+        .overlay(Capsule().stroke(theme.isDark ? theme.border.opacity(0.85) : Color.clear, lineWidth: 0.75))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("relay-sign-in-with-apple-pending")
         .accessibilityLabel("Signing in")
@@ -206,17 +227,18 @@ struct AuthenticationView: View {
     private var modeSwitch: some View {
         HStack(spacing: 6) {
             Text(mode == .signIn ? "New here?" : "Already have an account?")
-                .font(AppTheme.uiFont(size: 13))
-                .foregroundStyle(AppTheme.textTertiary)
+                .font(RelayTheme.uiFont(14))
+                .foregroundStyle(theme.foregroundMuted)
             Button(mode == .signIn ? "Create an account" : "Sign in") {
                 mode = mode == .signIn ? .createAccount : .signIn
                 accountStore.dismissError()
                 password = ""
             }
-            .font(AppTheme.uiFont(size: 13, weight: .semibold))
-            .foregroundStyle(AppTheme.accent)
+            .font(RelayTheme.uiFont(14, weight: .semibold))
+            .foregroundStyle(theme.accent)
             .buttonStyle(.plain)
         }
+        .sensoryFeedback(.selection, trigger: mode)
         .frame(maxWidth: .infinity)
     }
 

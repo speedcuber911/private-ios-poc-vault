@@ -1259,8 +1259,8 @@ struct RelayTerminalKeyBar: View {
     var body: some View {
         VStack(spacing: 0) {
             Rectangle()
-                .fill(theme.border)
-                .frame(height: 1)
+                .fill(theme.border.opacity(0.65))
+                .frame(height: 0.5)
 
             Group {
                 if isWideLayout {
@@ -1373,7 +1373,8 @@ struct RelayTerminalKeyBar: View {
             Text(title)
                 .font(RelayTheme.monoFont(12.5, weight: active ? .semibold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 3)
                 .foregroundStyle(active ? theme.accentForeground : theme.foreground)
                 .frame(maxWidth: .infinity)
                 .frame(height: 34)
@@ -1406,7 +1407,8 @@ struct RelayTerminalKeyBar: View {
                         : RelayTheme.monoFont(12.5, weight: .medium)
                 )
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 3)
                 .foregroundStyle(isAccentMuted ? theme.statusDanger : theme.foreground)
                 .frame(maxWidth: .infinity)
                 .frame(height: 34)
@@ -1476,12 +1478,12 @@ struct RelayTerminalKeyBar: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 34)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(theme.surface2)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(theme.border.opacity(0.75), lineWidth: 0.65)
                 )
         }
         .accessibilityLabel("Terminal actions")
@@ -1501,12 +1503,12 @@ private struct RelayTerminalKeycapStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(configuration.isPressed ? pressedBackground : background)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(border.opacity(0.75), lineWidth: 0.65)
             )
             .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
@@ -1696,19 +1698,21 @@ private struct RelayTerminalBodyView: View {
                 }
 
                 // Floating action pills (Copy selection / Jump to bottom)
-                VStack(alignment: .trailing, spacing: 8) {
-                    if session.hasSelection {
-                        floatingPill(title: "Copy", systemImage: "doc.on.doc") {
-                            session.requestCopySelection()
+                RelayGlassGroup(spacing: 8) {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if session.hasSelection {
+                            floatingPill(title: "Copy", systemImage: "doc.on.doc") {
+                                session.requestCopySelection()
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                    }
 
-                    if session.isScrolledUp {
-                        floatingPill(title: "Jump to bottom", systemImage: "arrow.down") {
-                            session.requestScrollToBottom()
+                        if session.isScrolledUp {
+                            floatingPill(title: "Jump to bottom", systemImage: "arrow.down") {
+                                session.requestScrollToBottom()
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                     }
                 }
                 .padding(.trailing, 12)
@@ -1720,18 +1724,11 @@ private struct RelayTerminalBodyView: View {
                 if let toast = session.toastMessage {
                     VStack {
                         Text(toast)
-                            .font(RelayTheme.uiFont(12, weight: .medium))
+                            .font(RelayTheme.uiFont(12.5, weight: .medium))
                             .foregroundStyle(theme.foreground)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(theme.surface2)
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(theme.border, lineWidth: 1)
-                            )
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .relayFloatingChrome(in: Capsule(), interactive: false)
                             .padding(.top, 10)
                         Spacer()
                     }
@@ -1803,8 +1800,8 @@ private struct RelayTerminalBodyView: View {
         .background(theme.surface1)
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(theme.border)
-                .frame(height: 1)
+                .fill(theme.border.opacity(0.65))
+                .frame(height: 0.5)
         }
     }
 
@@ -1817,25 +1814,16 @@ private struct RelayTerminalBodyView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                 Text(title)
-                    .font(RelayTheme.uiFont(12, weight: .medium))
+                    .font(RelayTheme.uiFont(12.5, weight: .medium))
             }
             .foregroundStyle(theme.foreground)
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(theme.surface2.opacity(0.95))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(theme.border, lineWidth: 1)
-            )
-            .compositingGroup()
-            .shadow(color: Color.black.opacity(theme.isDark ? 0.4 : 0.14), radius: 6, y: 2)
+            .relayFloatingChrome(in: Capsule())
         }
         .buttonStyle(.plain)
     }

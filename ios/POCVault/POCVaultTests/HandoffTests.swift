@@ -382,7 +382,7 @@ final class HandoffTests: XCTestCase {
         XCTAssertTrue(source.contains("RelayProviderBadge"), "handoffs name and mark the owning provider")
         XCTAssertTrue(source.contains("AppTheme.monoFont"), "the branch renders in the mono face")
         XCTAssertTrue(source.contains("AppTheme.textSecondary"), "a ready state uses cream, not a success color")
-        XCTAssertTrue(source.contains("RelayPrimaryButtonStyle"), "Continue is the screen's one ember action")
+        XCTAssertTrue(source.contains("RelayButton(continueTitle, variant: .primary"), "Continue is the screen's one ember action")
     }
 
     func testHandoffCardNeverRendersADotOrGlyphForStatus() throws {

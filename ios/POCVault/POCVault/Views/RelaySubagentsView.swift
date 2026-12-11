@@ -209,15 +209,9 @@ struct RelayFloatingSubagentsPill: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(theme.foregroundExtraMuted)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(theme.surface2, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(theme.border, lineWidth: 1)
-            }
-            .compositingGroup()
-            .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 8, y: 3)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .relayFloatingChrome(in: Capsule(), fillOpacity: 0.94, shadowRadius: 10)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -291,54 +285,15 @@ struct RelaySubagentsSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(28)
-        .presentationBackground(theme.surface0)
-        .preferredColorScheme(theme.colorScheme)
+        .relaySheetChrome(detents: [.medium, .large])
     }
 
     private var sheetRootHeader: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                if activeCount > 0 {
-                    RelayStatusRing(isActive: true, size: 15, lineWidth: 1.6, showsCenterDot: true)
-                        .frame(width: 24, height: 24)
-                } else {
-                    Image(systemName: "person.2")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(theme.foregroundMuted)
-                        .frame(width: 24, height: 24)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Subagents")
-                        .font(RelayTheme.uiFont(16, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                    Text(headerSubtitle)
-                        .font(RelayTheme.uiFont(12.5))
-                        .foregroundStyle(theme.foregroundMuted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
-
-                RelayToolbarIconButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close subagents",
-                    iconSize: 14,
-                    weight: .medium,
-                    isMuted: true
-                ) {
-                    dismiss()
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
-            .background(theme.surface0)
-
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
+        RelaySheetHeader(
+            "Subagents",
+            subtitle: headerSubtitle,
+            onClose: { dismiss() }
+        )
     }
 }
 
@@ -411,8 +366,8 @@ private struct RelaySubagentTimelineDetailView: View {
                     RelayToolbarIconButton(
                         systemImage: "xmark",
                         accessibilityLabel: "Close",
-                        iconSize: 13,
-                        weight: .medium,
+                        iconSize: 15.5,
+                        weight: .semibold,
                         isMuted: true,
                         action: onDismissSheet
                     )
@@ -528,20 +483,23 @@ struct RelaySubagentsView: View {
                             .foregroundStyle(theme.foregroundMuted)
                             .frame(maxWidth: .infinity, minHeight: 180)
                     } else if errorMessage == nil {
-                        RelayEmptyStateView("No subagents in this conversation")
+                        RelayEmptyStateView("No subagents yet", detail: "Helper agents spawned during this chat will appear here.", systemImage: "person.2")
                             .padding(.top, 40)
                             .accessibilityIdentifier("relay-subagents-empty")
                     }
                 } else {
-                    ForEach(Array(subagents.enumerated()), id: \.element.id) { index, subagent in
-                        Button { onOpen(subagent) } label: {
-                            row(subagent)
-                        }
-                        .padding(.leading, CGFloat(min(subagent.depth, 4)) * 20)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("relay-subagent-row")
-                        if index + 1 < subagents.count, subagents[index + 1].depth == 0 {
-                            Rectangle().fill(theme.border).frame(height: 1)
+                    RelaySettingsCard {
+                        ForEach(Array(subagents.enumerated()), id: \.element.id) { index, subagent in
+                            if index > 0 {
+                                RelaySettingsDivider().padding(.leading, 56)
+                            }
+                            Button { onOpen(subagent) } label: {
+                                row(subagent)
+                                    .padding(.leading, CGFloat(min(subagent.depth, 4)) * 18)
+                                    .padding(.horizontal, 16)
+                            }
+                            .buttonStyle(RelayRowPressButtonStyle(highlight: theme.interactionHighlight))
+                            .accessibilityIdentifier("relay-subagent-row")
                         }
                     }
                 }
@@ -839,8 +797,8 @@ struct RelaySubagentChatView: View {
                     RelayToolbarIconButton(
                         systemImage: "xmark",
                         accessibilityLabel: "Close",
-                        iconSize: 13,
-                        weight: .medium,
+                        iconSize: 15.5,
+                        weight: .semibold,
                         isMuted: true,
                         action: onDismissSheet
                     )

@@ -1,5 +1,103 @@
 import SwiftUI
 
+/// Sculptural 8-ray warm editorial spark emblem — Relay's own calm, Claude-inspired
+/// hero mark drawn in native vector geometry (never boxed inside a container).
+struct RelaySparkEmblem: View {
+    var size: CGFloat = 34
+    var color: Color? = nil
+    @Environment(\.relayTheme) private var theme
+
+    var body: some View {
+        let tint = color ?? theme.accent
+        ZStack {
+            ForEach(0..<4, id: \.self) { index in
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(2.2, size * 0.105), height: size * (index % 2 == 0 ? 1.0 : 0.78))
+                    .rotationEffect(.degrees(Double(index) * 45))
+            }
+            Circle()
+                .fill(tint)
+                .frame(width: size * 0.24, height: size * 0.24)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Native Apple iOS 26 Liquid Glass surface (`glassEffect`) for floating header capsules,
+/// circular buttons, and action pills, with a calibrated matte specular fallback on iOS < 26.
+struct RelayFloatingChromeModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    var fillOpacity: Double = 0.92
+    var shadowRadius: CGFloat = 10
+    var interactive: Bool = true
+    @Environment(\.relayTheme) private var theme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            content
+                .background(theme.surface1.opacity(fillOpacity), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: theme.isDark
+                                ? [Color.white.opacity(0.12), Color.white.opacity(0.025)]
+                                : [Color.black.opacity(0.06), Color.black.opacity(0.11)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                }
+                .shadow(
+                    color: Color.black.opacity(theme.isDark ? 0.30 : 0.07),
+                    radius: shadowRadius,
+                    x: 0,
+                    y: 4
+                )
+        }
+    }
+}
+
+extension View {
+    func relayFloatingChrome<S: InsettableShape>(
+        in shape: S,
+        fillOpacity: Double = 0.92,
+        shadowRadius: CGFloat = 10,
+        interactive: Bool = true
+    ) -> some View {
+        modifier(
+            RelayFloatingChromeModifier(
+                shape: shape,
+                fillOpacity: fillOpacity,
+                shadowRadius: shadowRadius,
+                interactive: interactive
+            )
+        )
+    }
+}
+
+/// Groups sibling Liquid Glass controls inside a native `GlassEffectContainer` on iOS 26+
+/// so refractive surfaces share one optical pass and blend smoothly.
+struct RelayGlassGroup<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
 // MARK: - RelayButton
 
 /// Canonical Paseo pill button with five semantic variants and two touch sizes.
@@ -19,29 +117,29 @@ struct RelayButton: View {
 
         var height: CGFloat {
             switch self {
-            case .regular: return 44
-            case .sm: return 32
+            case .regular: return 48
+            case .sm: return 36
             }
         }
 
         var horizontalPadding: CGFloat {
             switch self {
-            case .regular: return 20
-            case .sm: return 12
+            case .regular: return 22
+            case .sm: return 14
             }
         }
 
         var fontSize: CGFloat {
             switch self {
-            case .regular: return 15
-            case .sm: return 13
+            case .regular: return 15.5
+            case .sm: return 14
             }
         }
 
         var iconSize: CGFloat {
             switch self {
-            case .regular: return 14
-            case .sm: return 12
+            case .regular: return 16
+            case .sm: return 14
             }
         }
     }
@@ -91,10 +189,10 @@ struct RelayButton: View {
                         .tint(foregroundColor)
                 } else if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: size.iconSize, weight: .medium))
+                        .font(.system(size: size.iconSize, weight: .semibold))
                 }
                 Text(title)
-                    .font(RelayTheme.uiFont(size.fontSize, weight: .medium))
+                    .font(RelayTheme.uiFont(size.fontSize, weight: variant == .primary ? .semibold : .medium))
                     .lineLimit(1)
             }
             .padding(.horizontal, size.horizontalPadding)
@@ -134,7 +232,13 @@ private struct RelayPillButtonStyle: ButtonStyle {
             .overlay {
                 if variant == .outline {
                     Capsule()
-                        .strokeBorder(theme.borderAccent, lineWidth: 1)
+                        .strokeBorder(theme.borderAccent, lineWidth: 0.85)
+                } else if variant == .secondary {
+                    Capsule()
+                        .strokeBorder(topRimGradient, lineWidth: 0.75)
+                } else if variant == .primary && !isDisabled {
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
                 }
             }
             .overlay {
@@ -160,7 +264,7 @@ private struct RelayPillButtonStyle: ButtonStyle {
     private func backgroundColor(pressed: Bool) -> Color {
         switch variant {
         case .primary: return theme.accent
-        case .secondary: return theme.surface3
+        case .secondary: return theme.surface2
         case .outline: return pressed ? theme.interactionHighlight : .clear
         case .ghost: return pressed ? theme.interactionHighlight : .clear
         case .destructive: return theme.destructive
@@ -168,23 +272,38 @@ private struct RelayPillButtonStyle: ButtonStyle {
     }
 }
 
+private extension RelayPillButtonStyle {
+    var topRimGradient: LinearGradient {
+        LinearGradient(
+            colors: theme.isDark
+                ? [Color.white.opacity(0.14), Color.white.opacity(0.02)]
+                : [Color.black.opacity(0.04), Color.black.opacity(0.09)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+}
+
 // MARK: - RelaySegmentedControl
 
 extension RelayThemePalette {
-    /// The track behind a segmented control.
-    var segmentTrack: Color { isDark ? surface1 : surface3.opacity(0.75) }
-    /// The selected segment, raised above its track in both light and dark.
-    var segmentSelected: Color { isDark ? surface3 : surface0 }
-    /// The well behind search and filter fields, visible on any surface:
-    /// a lighter step in dark themes, a faint ink wash in light ones.
-    var fieldFill: Color { isDark ? surface2 : Color.black.opacity(0.05) }
+    /// The recessed track behind a compact pill segmented control.
+    var segmentTrack: Color { isDark ? surface0 : surface2 }
+    /// The selected segment, cleanly lifted above its track with tonal contrast only.
+    var segmentSelected: Color { isDark ? surface2 : surface1 }
+    /// The recessed well behind search and filter fields.
+    var fieldFill: Color { isDark ? surface1 : Color.black.opacity(0.045) }
 }
 
-/// The one segmented control: a soft track with the selected segment raised.
-/// Every two-to-five-way choice in Relay (sidebar mode, explorer tabs, folder
-/// sections, effort, log format, settings choices) is drawn by this view, so
-/// they share a height, radius, type and selection treatment.
+/// Shared navigation & value switcher: `.underline` draws a borderless editorial
+/// tab strip (sidebar, explorer) without chunky pill troughs; `.pill` draws a
+/// quiet recessed tonal selector for compact settings values.
 struct RelaySegmentedControl<Value: Hashable>: View {
+    enum Style {
+        case pill
+        case underline
+    }
+
     struct Segment {
         let value: Value
         let title: String
@@ -202,46 +321,122 @@ struct RelaySegmentedControl<Value: Hashable>: View {
     let segments: [Segment]
     let selection: Value
     var height: CGFloat = 34
+    var style: Style = .pill
     let onSelect: (Value) -> Void
 
     @Environment(\.relayTheme) private var theme
+    @Namespace private var underlineNamespace
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                segmentButton(segment)
+        switch style {
+        case .pill:
+            HStack(spacing: 3) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    pillSegmentButton(segment)
+                }
             }
+            .padding(3)
+            .background(theme.segmentTrack, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        theme.isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.06),
+                        lineWidth: 0.5
+                    )
+            }
+
+        case .underline:
+            HStack(spacing: 20) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    underlineSegmentButton(segment)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(3)
-        .background(theme.segmentTrack, in: RoundedRectangle(cornerRadius: RelayRadius.sm + 3, style: .continuous))
     }
 
     @ViewBuilder
-    private func segmentButton(_ segment: Segment) -> some View {
+    private func pillSegmentButton(_ segment: Segment) -> some View {
         let isSelected = segment.value == selection
         let button = Button {
-            withAnimation(.easeOut(duration: 0.16)) { onSelect(segment.value) }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { onSelect(segment.value) }
         } label: {
             HStack(spacing: 5) {
                 Text(segment.title)
-                    .font(RelayTheme.uiFont(14, weight: isSelected ? .semibold : .medium))
+                    .font(RelayTheme.uiFont(14, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
                 if let badge = segment.badge {
                     Text(badge)
-                        .font(RelayTheme.uiFont(13, weight: .medium))
+                        .font(RelayTheme.uiFont(12, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(isSelected ? theme.foregroundMuted : theme.foregroundExtraMuted)
+                        .foregroundStyle(isSelected ? theme.accent : theme.foregroundExtraMuted)
                 }
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: RelayRadius.sm, style: .continuous)
+                    Capsule()
                         .fill(theme.segmentSelected)
-                        .shadow(color: Color.black.opacity(theme.isDark ? 0 : 0.08), radius: 1.5, y: 1)
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: theme.isDark
+                                            ? [Color.white.opacity(0.11), Color.white.opacity(0.02)]
+                                            : [Color.black.opacity(0.04), Color.black.opacity(0.08)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.6
+                                )
+                        }
+                        .shadow(color: Color.black.opacity(theme.isDark ? 0.24 : 0.08), radius: 3, y: 1.5)
+                        .matchedGeometryEffect(id: "relay-pill-thumb", in: underlineNamespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(segment.badge.map { "\(segment.title), \($0)" } ?? segment.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+        if let identifier = segment.accessibilityIdentifier {
+            button.accessibilityIdentifier(identifier)
+        } else {
+            button
+        }
+    }
+
+    @ViewBuilder
+    private func underlineSegmentButton(_ segment: Segment) -> some View {
+        let isSelected = segment.value == selection
+        let button = Button {
+            withAnimation(.easeOut(duration: 0.18)) { onSelect(segment.value) }
+        } label: {
+            HStack(spacing: 5) {
+                Text(segment.title)
+                    .font(RelayTheme.uiFont(15.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? theme.foreground : theme.foregroundMuted)
+                if let badge = segment.badge {
+                    Text(badge)
+                        .font(RelayTheme.uiFont(12.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? theme.accent : theme.foregroundExtraMuted)
+                }
+            }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: max(height, 40))
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Capsule()
+                        .fill(theme.accent)
+                        .frame(height: 2)
+                        .matchedGeometryEffect(id: "relay-tab-underline", in: underlineNamespace)
                 }
             }
             .contentShape(Rectangle())
@@ -260,17 +455,17 @@ struct RelaySegmentedControl<Value: Hashable>: View {
 
 // MARK: - RelayToolbarIconButton
 
-/// 36pt circular toolbar icon control with `interactionHighlight` press/selected fill.
+/// 40pt circular toolbar icon control with `interactionHighlight` press/selected fill.
 struct RelayToolbarIconButton: View {
     let systemImage: String
     let accessibilityLabel: String
-    var iconSize: CGFloat = 18
-    var weight: Font.Weight = .regular
+    var iconSize: CGFloat = RelayIconSize.nav
+    var weight: Font.Weight = .medium
     var isSelected: Bool = false
     var isMuted: Bool = false
     var tint: Color? = nil
     var isDisabled: Bool = false
-    /// The square that answers taps around the 36pt disc. Set it where the
+    /// The square that answers taps around the 40pt disc. Set it where the
     /// button fills a 44pt slot, so the whole slot is the target, not the disc.
     var hitSize: CGFloat? = nil
     let action: () -> Void
@@ -286,7 +481,7 @@ struct RelayToolbarIconButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: iconSize, weight: weight))
-                .frame(width: 36, height: 36)
+                .frame(width: 40, height: 40)
         }
         .buttonStyle(
             RelayToolbarDiscButtonStyle(
@@ -357,10 +552,11 @@ struct RelaySettingsSection<Trailing: View, Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RelaySpace.sm) {
-            HStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 5) {
                 Text(title)
-                    .font(RelayTheme.sectionFont)
+                    .font(RelayTheme.uiFont(13, weight: .semibold))
+                    .tracking(0.15)
                     .foregroundStyle(theme.foregroundMuted)
                     .accessibilityAddTraits(.isHeader)
 
@@ -369,7 +565,7 @@ struct RelaySettingsSection<Trailing: View, Content: View>: View {
                         showingInfo = true
                     } label: {
                         Image(systemName: "info.circle")
-                            .font(.system(size: 13, weight: .regular))
+                            .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(theme.foregroundExtraMuted)
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
@@ -379,16 +575,18 @@ struct RelaySettingsSection<Trailing: View, Content: View>: View {
                     .popover(isPresented: $showingInfo, arrowEdge: .top) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(title)
-                                .font(RelayTheme.uiFont(15, weight: .medium))
+                                .font(RelayTheme.editorialSerif(19, weight: .medium))
                                 .foregroundStyle(theme.foreground)
                             Text(relayInlineMarkdown: info)
                                 .font(RelayTheme.uiFont(14, weight: .regular))
                                 .foregroundStyle(theme.foregroundMuted)
+                                .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(16)
-                        .frame(width: 280, alignment: .leading)
+                        .padding(18)
+                        .frame(width: 290, alignment: .leading)
                         .background(theme.surface1)
+                        .presentationBackground(theme.surface1)
                         .presentationCompactAdaptation(.popover)
                         .preferredColorScheme(theme.colorScheme)
                     }
@@ -398,14 +596,14 @@ struct RelaySettingsSection<Trailing: View, Content: View>: View {
 
                 trailing
             }
-            .padding(.horizontal, RelaySpace.lg)
-            .frame(minHeight: 24)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 22)
 
             VStack(alignment: .leading, spacing: RelaySpace.md) {
                 content
             }
         }
-        .padding(.bottom, flush ? 0 : RelaySpace.xxl + RelaySpace.xs)
+        .padding(.bottom, flush ? 0 : 22)
     }
 }
 
@@ -420,7 +618,7 @@ extension RelaySettingsSection where Trailing == EmptyView {
     }
 }
 
-/// Single `surface1` grouped card with 1pt `border` and 12pt continuous corner radius.
+/// Single `surface1` tonal grouped card with subtle Apple top-edge specular sheen.
 struct RelaySettingsCard<Content: View>: View {
     let content: Content
 
@@ -436,22 +634,31 @@ struct RelaySettingsCard<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface1)
-        .clipShape(.rect(cornerRadius: 12, style: .continuous))
+        .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: theme.isDark
+                            ? [Color.white.opacity(0.085), Color.white.opacity(0.015)]
+                            : [Color.black.opacity(0.05), Color.black.opacity(0.09)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
         }
     }
 }
 
-/// Subtle 1pt divider separating rows inside a `RelaySettingsCard`.
+/// Whisper-fine 0.5pt hairline separating rows inside a `RelaySettingsCard`.
 struct RelaySettingsDivider: View {
     @Environment(\.relayTheme) private var theme
 
     var body: some View {
         Rectangle()
-            .fill(theme.border)
-            .frame(height: 1)
+            .fill(theme.border.opacity(0.75))
+            .frame(height: 0.5)
     }
 }
 
@@ -496,6 +703,7 @@ struct RelaySettingsRow<Trailing: View>: View {
         VStack(spacing: 0) {
             if showsTopDivider {
                 RelaySettingsDivider()
+                    .padding(.leading, systemImage != nil ? 66 : 16)
             }
 
             if let action {
@@ -510,23 +718,34 @@ struct RelaySettingsRow<Trailing: View>: View {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 14) {
             if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(iconColor ?? theme.foregroundMuted)
-                    .frame(width: 22, alignment: .center)
+                ZStack {
+                    Circle()
+                        .fill(iconColor.map { $0.opacity(0.15) } ?? theme.surface2)
+                        .frame(width: 36, height: 36)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(
+                                    iconColor.map { $0.opacity(0.30) } ?? theme.border.opacity(0.7),
+                                    lineWidth: 0.65
+                                )
+                        }
+                    Image(systemName: systemImage)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(iconColor ?? theme.foregroundMuted)
+                }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
-                    .font(RelayTheme.uiFont(16, weight: .regular))
+                    .font(RelayTheme.uiFont(15.5, weight: .medium))
                     .foregroundStyle(theme.foreground)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(relayInlineMarkdown: subtitle)
-                        .font(RelayTheme.uiFont(13, weight: .regular))
+                        .font(RelayTheme.uiFont(13.5, weight: .regular))
                         .foregroundStyle(isErrorSubtitle ? theme.statusDanger : theme.foregroundMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -537,13 +756,13 @@ struct RelaySettingsRow<Trailing: View>: View {
 
             if showsChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(theme.foregroundExtraMuted)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
-        .frame(minHeight: 52, alignment: .leading)
+        .frame(minHeight: 58, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -714,8 +933,8 @@ struct RelayStatusDot: View {
 /// made the indicator read as a radio button.
 struct RelayStatusRing: View {
     var isActive: Bool = true
-    var size: CGFloat = 12
-    var lineWidth: CGFloat = 1.5
+    var size: CGFloat = 14
+    var lineWidth: CGFloat = 1.7
     var showsCenterDot: Bool = false
 
     @Environment(\.relayTheme) private var theme
@@ -736,12 +955,12 @@ struct RelayStatusRing: View {
 
             ZStack {
                 Circle()
-                    .stroke(theme.foreground.opacity(0.14), lineWidth: lineWidth)
+                    .stroke(theme.accent.opacity(0.22), lineWidth: lineWidth)
 
                 Circle()
-                    .trim(from: 0, to: isActive ? 0.3 : 1)
+                    .trim(from: 0, to: isActive ? 0.34 : 1)
                     .stroke(
-                        theme.foregroundMuted,
+                        theme.accent,
                         style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                     )
                     .rotationEffect(angle - .degrees(90))
@@ -819,21 +1038,21 @@ struct RelayProjectIcon: View {
     @Environment(\.relayTheme) private var theme
 
     private var cornerRadius: CGFloat {
-        max(4, (size * 0.28).rounded())
+        max(6, (size * 0.30).rounded())
     }
 
     private var fill: Color {
         if let colorIndex {
             return RelayIdentityColor.color(at: colorIndex).opacity(theme.isDark ? 0.28 : 0.18)
         }
-        return theme.surface3
+        return theme.surface2
     }
 
     private var glyphColor: Color {
         if let colorIndex {
             return RelayIdentityColor.foregroundColor(at: colorIndex, isDark: theme.isDark)
         }
-        return theme.foreground.opacity(0.85)
+        return theme.foreground.opacity(0.9)
     }
 
     private var initial: String {
@@ -851,14 +1070,27 @@ struct RelayProjectIcon: View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(fill)
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: theme.isDark
+                                    ? [Color.white.opacity(colorIndex == nil ? 0.09 : 0.14), Color.white.opacity(0.02)]
+                                    : [Color.black.opacity(0.05), Color.black.opacity(0.09)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.65
+                        )
+                }
 
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: (size * 0.5).rounded(), weight: .semibold))
+                    .font(.system(size: (size * 0.50).rounded(), weight: .medium))
                     .foregroundStyle(glyphColor)
             } else {
                 Text(initial)
-                    .font(.system(size: (size * 0.52).rounded(), weight: .semibold))
+                    .font(RelayTheme.editorialSerif((size * 0.50).rounded(), weight: .semibold))
                     .foregroundStyle(glyphColor)
             }
         }
@@ -921,11 +1153,12 @@ struct RelaySheetHeader<Actions: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: RelaySpace.md) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(RelayTheme.uiFont(17, weight: .semibold))
+                        .font(RelayTheme.editorialSerif(24, weight: .medium))
                         .foregroundStyle(theme.foreground)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
@@ -937,26 +1170,54 @@ struct RelaySheetHeader<Actions: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: RelaySpace.xs) {
-                    actions
+                RelayGlassGroup(spacing: RelaySpace.xs) {
+                    HStack(spacing: RelaySpace.xs) {
+                        actions
 
-                    if let onClose {
-                        RelayCloseButton(action: onClose)
+                        if let onClose {
+                            RelayCloseButton(action: onClose)
+                        }
                     }
                 }
             }
             .padding(.leading, RelaySpace.xl)
-            .padding(.trailing, RelaySpace.lg)
-            .padding(.top, RelaySpace.lg)
+            .padding(.trailing, RelaySpace.md)
+            .padding(.top, RelaySpace.lg + 2)
             .padding(.bottom, RelaySpace.md)
-            .frame(minHeight: 60)
+            .frame(minHeight: 66)
             .background(theme.surface0)
         }
     }
 }
 
-/// The one close control for sheets and drawers: a soft 30pt disc with an
-/// xmark, inside a 44pt hit area.
+/// Consistent Apple/Claude matte sheet shell applied across bottom modals.
+struct RelaySheetChromeModifier: ViewModifier {
+    let detents: Set<PresentationDetent>
+    let cornerRadius: CGFloat
+    @Environment(\.relayTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .background(theme.surface0.ignoresSafeArea())
+            .presentationDetents(detents)
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(cornerRadius)
+            .presentationBackground(theme.surface0)
+            .preferredColorScheme(theme.colorScheme)
+    }
+}
+
+extension View {
+    func relaySheetChrome(
+        detents: Set<PresentationDetent> = [.medium, .large],
+        cornerRadius: CGFloat = 32
+    ) -> some View {
+        modifier(RelaySheetChromeModifier(detents: detents, cornerRadius: cornerRadius))
+    }
+}
+
+/// Floating Apple Liquid Glass close button for drawers and sheets: confident xmark
+/// inside a 38pt glass circle within a 44pt hit target.
 struct RelayCloseButton: View {
     var accessibilityLabel = "Close"
     let action: () -> Void
@@ -966,12 +1227,12 @@ struct RelayCloseButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(theme.foregroundMuted)
-                .frame(width: 30, height: 30)
-                .background(theme.surface2, in: Circle())
+                .font(.system(size: 16.5, weight: .semibold))
+                .foregroundStyle(theme.foreground.opacity(0.86))
+                .frame(width: 38, height: 38)
+                .relayFloatingChrome(in: Circle(), fillOpacity: 0.88, shadowRadius: 6)
                 .frame(width: RelayHitTarget.minimum, height: RelayHitTarget.minimum)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
@@ -994,30 +1255,56 @@ extension RelaySheetHeader where Actions == EmptyView {
 /// Quiet centered muted noun phrase with at most one ghost action button, zero illustrations.
 struct RelayEmptyStateView: View {
     let message: String
+    var detail: String? = nil
+    var systemImage: String? = nil
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
 
     @Environment(\.relayTheme) private var theme
 
-    init(_ message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    init(
+        _ message: String,
+        detail: String? = nil,
+        systemImage: String? = nil,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
         self.message = message
+        self.detail = detail
+        self.systemImage = systemImage
         self.actionTitle = actionTitle
         self.action = action
     }
 
     var body: some View {
         VStack(spacing: 12) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(theme.foregroundExtraMuted)
+                    .padding(.bottom, 2)
+            }
+
             Text(message)
-                .font(RelayTheme.uiFont(15, weight: .regular))
-                .foregroundStyle(theme.foregroundMuted)
+                .font(RelayTheme.editorialSerif(21, weight: .medium))
+                .foregroundStyle(theme.foreground)
                 .multilineTextAlignment(.center)
 
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(RelayTheme.uiFont(14.5, weight: .regular))
+                    .foregroundStyle(theme.foregroundMuted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+            }
+
             if let actionTitle, let action {
-                RelayButton(actionTitle, variant: .ghost, size: .sm, action: action)
+                RelayButton(actionTitle, variant: .secondary, size: .sm, action: action)
+                    .padding(.top, 4)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 32)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
