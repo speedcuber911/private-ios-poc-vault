@@ -199,6 +199,11 @@ final class NodePairingTests: XCTestCase {
     }
 
     func testPairEndpointDerivationKeepsPortsAndPathPrefixes() throws {
+        // The terminal's “Pair at” value already contains the route.
+        for address in ["https://computer.local:8788/v1/pair", "https://host.example/node/v1/pair"] {
+            let printed = try XCTUnwrap(URL(string: address))
+            XCTAssertEqual(RelayPairingInvite.defaultPairEndpoint(nodeURL: printed), printed)
+        }
         let plain = try XCTUnwrap(URL(string: "https://192.168.1.20:8443"))
         XCTAssertEqual(
             RelayPairingInvite.defaultPairEndpoint(nodeURL: plain)?.absoluteString,

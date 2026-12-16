@@ -148,7 +148,12 @@ extension RelayPairingInvite {
     static func defaultPairEndpoint(nodeURL: URL) -> URL? {
         guard var components = URLComponents(url: nodeURL, resolvingAgainstBaseURL: false) else { return nil }
         let base = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        components.path = "/" + [base, "v1/pair"].filter { !$0.isEmpty }.joined(separator: "/")
+        // Accept both the full “Pair at” URL and a manually typed base.
+        if base == "v1/pair" || base.hasSuffix("/v1/pair") {
+            components.path = "/" + base
+        } else {
+            components.path = "/" + [base, "v1/pair"].filter { !$0.isEmpty }.joined(separator: "/")
+        }
         components.query = nil
         components.fragment = nil
         return components.url
@@ -205,13 +210,13 @@ enum RelayManualEntryError: Error, Equatable {
     var message: String {
         switch self {
         case .missingNodeURL:
-            return "Enter your machine's address, for example https://192.168.1.20:8443."
+            return "Enter the address next to Pair at in your terminal."
         case .invalidNodeURL:
-            return "That address isn't a URL Relay can reach. It needs a scheme and a host, like https://192.168.1.20:8443."
+            return "Copy the full pairing address, including https:// and the port."
         case .missingToken:
             return "Paste the pairing token `relayd pair` printed."
         case .verificationCodeInTokenField:
-            return "That's the confirmation code, not the pairing token. The code is the short one you compare afterwards; the token is the long string printed under the QR. Paste that instead — or just scan the QR."
+            return "That’s the confirmation code. Use the long pairing token from the link, or scan the QR code."
         case .invalidToken:
             return "That doesn't look like a pairing token. It's the long string `relayd pair` prints under the QR code."
         case .missingFingerprint:

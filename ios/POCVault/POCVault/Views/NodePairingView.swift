@@ -13,8 +13,11 @@ struct NodePairingView: View {
     /// Always supplied. This screen closes itself the moment pairing succeeds —
     /// see `Step.paired`.
     let onDismiss: () -> Void
+    let useCamera: Bool
 
     @Environment(\.relayTheme) private var theme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingManualEntry = false
     @State private var pasteNotice: String?
 
@@ -23,9 +26,11 @@ struct NodePairingView: View {
         nodeStore: RelayNodeStore,
         accountStore: RelayAccountStore,
         authClient: RelayAuthClient,
+        useCamera: Bool = true,
         onDismiss: @escaping () -> Void
     ) {
         self.nodeStore = nodeStore
+        self.useCamera = useCamera
         self.onDismiss = onDismiss
         _model = StateObject(wrappedValue: NodePairingModel(
             identityStore: identityStore,
@@ -59,6 +64,10 @@ struct NodePairingView: View {
             if step != .entry { pasteNotice = nil }
             if case .paired = step { onDismiss() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            // Recreate the scanner if the user has just returned from Settings.
+            if phase == .active, model.cameraDenied { model.cameraDenied = false }
+        }
         .tint(theme.accent)
         .preferredColorScheme(theme.colorScheme)
         .accessibilityIdentifier("relay-node-pairing")
@@ -72,7 +81,7 @@ struct NodePairingView: View {
         case .pairing:
             statusBody(
                 title: "Pairing",
-                detail: "Verifying your machine's certificate and installing this phone's credential…",
+                detail: "Verifying the connection to your machine…",
                 showsProgress: true
             )
         case .paired:
@@ -90,53 +99,53 @@ struct NodePairingView: View {
 
     private var entryBody: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Connect your machine")
-                            .font(RelayTheme.editorialSerif(30, weight: .medium))
-                            .foregroundStyle(theme.foreground)
-                        RelayInfoButton(
-                            title: "Pairing",
-                            message: "The code carries your machine's address and the fingerprint of its certificate authority, so this phone can verify the very first connection. Nothing is sent to Relay."
-                        )
-                    }
-                    Text(relayInlineMarkdown: "On the computer or server you want to work from, run `relayd pair`. Scan the QR code it prints.")
-                        .font(RelayTheme.uiFont(15.5))
+                    Text(useCamera ? "Connect your machine" : "Use a pairing link")
+                        .font(RelayTheme.editorialSerif(30, weight: .medium))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(relayInlineMarkdown: useCamera
+                         ? "Run `relayd pair` in your computer’s terminal and scan the QR code it shows."
+                         : "Run `relayd pair` on your computer. Copy the entire URL next to `Link`. It works once and expires in 15 minutes.")
+                        .font(.body)
                         .foregroundStyle(theme.foregroundMuted)
-                        .lineSpacing(4)
+                        .lineSpacing(3)
+                }
+                if useCamera && !showingManualEntry { scanner }
+                manualEntry
+                if !showingManualEntry {
+                    Text("Only pair with a machine you trust. Keep the pairing link private.")
+                        .font(.footnote)
+                        .foregroundStyle(theme.foregroundMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 8)
-
-                scanner
-                    .padding(.horizontal, 22)
-
-                manualEntry
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 28)
             }
+            .foregroundStyle(theme.foreground)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 480, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     @ViewBuilder
     private var scanner: some View {
         #if !targetEnvironment(simulator)
-        ZStack {
+        if model.cameraDenied {
+            cameraUnavailable
+        } else {
             RelayQRCameraPreview(
                 onCode: { code in Task { await model.submitScanned(code) } },
                 onDenied: { model.cameraDenied = true }
             )
             .id(model.scanGeneration)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 340)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .frame(maxWidth: .infinity)
-            .frame(height: 280)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-            if model.cameraDenied {
-                cameraUnavailable
-            }
+            .accessibilityLabel("Scan the QR code in your terminal")
         }
         #else
         cameraUnavailable
@@ -144,32 +153,27 @@ struct NodePairingView: View {
     }
 
     private var cameraUnavailable: some View {
-        RelaySettingsCard {
-            VStack(alignment: .leading, spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(theme.accent.opacity(0.14))
-                        .frame(width: 56, height: 56)
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(theme.accent)
-                }
-                Text("Camera unavailable")
-                    .font(RelayTheme.uiFont(17.5, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                Text("Relay uses the camera to scan the pairing code. You can paste the pairing link or enter it by hand instead.")
-                    .font(RelayTheme.uiFont(14.5))
-                    .foregroundStyle(theme.foregroundMuted)
-                    .lineSpacing(3.5)
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    Link("Open Settings", destination: url)
-                        .font(RelayTheme.uiFont(15, weight: .semibold))
-                        .foregroundStyle(theme.accent)
-                        .padding(.top, 2)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Camera unavailable", systemImage: "camera")
+                .font(.headline)
+            #if targetEnvironment(simulator)
+            Text("Paste the pairing link or enter the details below.")
+                .font(.subheadline)
+                .foregroundStyle(theme.foregroundMuted)
+            #else
+            Text("Allow camera access in Settings to scan, or paste a pairing link below.")
+                .font(.subheadline)
+                .foregroundStyle(theme.foregroundMuted)
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("Open Settings", destination: url)
+                    .font(.body.weight(.medium))
+                    .frame(minHeight: RelayHitTarget.minimum)
             }
-            .padding(20)
+            #endif
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface1, in: RoundedRectangle(cornerRadius: 16))
     }
 
     // MARK: Paste or type it instead
@@ -178,7 +182,7 @@ struct NodePairingView: View {
         VStack(alignment: .leading, spacing: 14) {
             RelayButton(
                 "Paste pairing link",
-                variant: .outline,
+                variant: useCamera && !model.cameraDenied ? .outline : .primary,
                 systemImage: "doc.on.clipboard",
                 isFullWidth: true
             ) {
@@ -200,10 +204,11 @@ struct NodePairingView: View {
             }
 
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) { showingManualEntry.toggle() }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { showingManualEntry.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Text("Enter it by hand")
+                    Spacer()
                     Image(systemName: showingManualEntry ? "chevron.up" : "chevron.down")
                         .font(.system(size: 13.5, weight: .semibold))
                 }
@@ -218,33 +223,31 @@ struct NodePairingView: View {
             if showingManualEntry {
                 VStack(alignment: .leading, spacing: 14) {
                     field(
-                        title: "Machine address",
-                        placeholder: "https://192.168.1.20:8443",
+                        title: "Pairing address",
+                        placeholder: "https://computer.local:8788/v1/pair",
                         text: $model.manualNodeURL,
-                        mono: true,
                         keyboard: .URL,
                         identifier: "relay-pair-node-url"
                     )
                     field(
                         title: "Pairing token",
-                        placeholder: "the long string under the QR code",
+                        placeholder: "Long token from the pairing link",
                         text: $model.manualToken,
-                        mono: true,
+                        secure: true,
                         keyboard: .asciiCapable,
                         identifier: "relay-pair-token"
                     )
                     field(
                         title: "CA fingerprint",
-                        placeholder: "sha256 of the CA public key",
+                        placeholder: "CA pin from the terminal",
                         text: $model.manualFingerprint,
-                        mono: true,
                         keyboard: .asciiCapable,
                         identifier: "relay-pair-fingerprint"
                     )
 
-                    Text("`relayd pair` prints all three. The token is the credential — not the short code, which is only for comparing afterwards. Relay needs the fingerprint too, because a typed token carries no way to check your machine's certificate, and an app that offers to trust an unknown certificate on a tap is an app that trusts anything.")
-                        .font(RelayTheme.uiFont(12))
-                        .foregroundStyle(theme.foregroundExtraMuted)
+                    Text(relayInlineMarkdown: "Copy `Pair at` and `CA pin` from the terminal. For the token, use the part of the link between `t=` and the next `&`.")
+                        .font(.footnote)
+                        .foregroundStyle(theme.foregroundMuted)
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -275,9 +278,8 @@ struct NodePairingView: View {
         title: String,
         placeholder: String,
         text: Binding<String>,
-        mono: Bool,
+        secure: Bool = false,
         keyboard: UIKeyboardType,
-        autocapitalizes: Bool = false,
         identifier: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -286,10 +288,13 @@ struct NodePairingView: View {
                 .foregroundStyle(theme.foregroundMuted)
                 .padding(.horizontal, 4)
             RelaySettingsCard {
-                TextField(placeholder, text: text)
-                    .font(mono ? RelayTheme.monoFont(15) : RelayTheme.uiFont(15))
+                Group {
+                    if secure { SecureField(placeholder, text: text) }
+                    else { TextField(placeholder, text: text) }
+                }
+                    .font(.subheadline.monospaced())
                     .foregroundStyle(theme.foreground)
-                    .textInputAutocapitalization(autocapitalizes ? .characters : .never)
+                    .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(keyboard)
                     .padding(.horizontal, 14)
@@ -393,6 +398,7 @@ struct NodeVerificationView: View {
     let onUnpair: () -> Void
 
     @Environment(\.relayTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingMismatch = false
 
     var body: some View {
@@ -439,20 +445,12 @@ struct NodeVerificationView: View {
                     .accessibilityLabel("Confirmation code \(code.map(String.init).joined(separator: " "))")
                     .accessibilityIdentifier("relay-verification-code")
 
-                    Text("Confirm this matches the code shown in your terminal.")
+                    Text("This iPhone is connected. Does this code match the one in your computer’s terminal?")
                         .font(RelayTheme.uiFont(16))
                         .foregroundStyle(theme.foregroundMuted)
                         .multilineTextAlignment(.center)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Your machine is already connected — this is a check, not a gate. It catches the one thing the pairing itself cannot: that the machine which answered is the one in front of you.")
-                        .font(RelayTheme.uiFont(12))
-                        .foregroundStyle(theme.foregroundExtraMuted)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
 
                     Spacer(minLength: 20)
 
@@ -463,7 +461,7 @@ struct NodeVerificationView: View {
                         .accessibilityIdentifier("relay-verification-confirm")
 
                         Button {
-                            withAnimation(.easeInOut(duration: 0.18)) { showingMismatch = true }
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { showingMismatch = true }
                         } label: {
                             Text("It doesn't match")
                                 .font(RelayTheme.uiFont(15, weight: .semibold))
@@ -493,7 +491,7 @@ struct NodeVerificationView: View {
                     Text("Unpair and revoke")
                         .font(RelayTheme.editorialSerif(30, weight: .medium))
                         .foregroundStyle(theme.foreground)
-                    Text("Something else answered the pairing request. This phone already holds a credential it issued, so removing it here is only half the job — revoke it on your machine as well.")
+                    Text("If the codes differ, unpair this iPhone and revoke its access from your computer. Run the command below in your terminal.")
                         .font(RelayTheme.uiFont(15))
                         .foregroundStyle(theme.foregroundMuted)
                         .lineSpacing(4)
@@ -522,7 +520,7 @@ struct NodeVerificationView: View {
                     }
                     .accessibilityIdentifier("relay-verification-unpair")
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) { showingMismatch = false }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { showingMismatch = false }
                     } label: {
                         Text("Back")
                             .font(RelayTheme.uiFont(15))

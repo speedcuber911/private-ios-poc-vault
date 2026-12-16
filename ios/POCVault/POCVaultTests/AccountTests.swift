@@ -322,6 +322,40 @@ final class AccountTests: XCTestCase {
     // MARK: - Live UIWindow Interactive Sheet & Host Switcher Flows
 
     @MainActor
+    func testFirstLaunchOffersScanAndCameraFreePairingWithoutAnAccount() throws {
+        let deps = try makeInteractiveDependencies()
+        defer { deps.cleanup() }
+        let welcome = RelayOnboardingView(
+            accountStore: deps.accountStore, nodeStore: deps.nodeStore,
+            identityStore: deps.identityStore, authClient: deps.authClient
+        )
+        let root = UIHostingController(rootView: welcome)
+        let harness = try RelayLiveUIWindowHarness(rootViewController: root, size: CGSize(width: 375, height: 667))
+        defer { harness.tearDown() }
+        typealias UI = RelayLiveUIWindowHarness
+
+        XCTAssertTrue(UI.waitForElement(in: root.view, identifier: "relay-onboarding-command", labelMatches: nil))
+        for (identifier, label, title) in [
+            ("relay-onboarding-help", "Setup help", "What do I need?"),
+            ("relay-onboarding-continue", "Scan QR code", "Connect your machine"),
+            ("relay-onboarding-link", "Use a pairing link", "Use a pairing link")
+        ] {
+            try UI.activateControl(in: root, description: label, identifier: identifier, labelMatches: { $0 == label })
+            let screen = try XCTUnwrap(UI.waitForPresentedChild(from: root))
+            XCTAssertTrue(UI.waitForElement(in: screen.view, identifier: nil, labelMatches: { $0 == title }), label)
+            if identifier == "relay-onboarding-link" {
+                XCTAssertTrue(UI.waitForElement(in: screen.view, identifier: "relay-pair-paste-link", labelMatches: nil))
+                try UI.activateControl(in: screen, description: "Enter it by hand", identifier: "relay-pair-manual-toggle",
+                                       labelMatches: { $0 == "Enter it by hand" })
+                XCTAssertTrue(UI.waitForElement(in: screen.view, identifier: "relay-pair-token", labelMatches: nil))
+            }
+            try UI.activateControl(in: screen, description: "Close", identifier: nil, labelMatches: { $0 == "Close" })
+            XCTAssertTrue(UI.waitForDismissal(ofChildFrom: root))
+        }
+        XCTAssertNil(deps.nodeStore.pairedNode)
+    }
+
+    @MainActor
     func testSettingsAddConnectionPresentsNodePairingSheet() throws {
         let deps = try makeInteractiveDependencies()
         defer { deps.cleanup() }
