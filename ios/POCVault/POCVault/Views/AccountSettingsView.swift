@@ -214,6 +214,7 @@ struct AccountSettingsView: View {
             authClient: authClient,
             themeStore: themeStore,
             state: state,
+            powerModel: powerModel,
             onReloadHarnesses: { await loadHarnesses() },
             onReloadLinkedComputer: { await loadLinkedComputer() },
             onPairingDismissed: {
@@ -616,6 +617,7 @@ private struct AccountSettingsSheetsModifier: ViewModifier {
     let authClient: RelayAuthClient
     @ObservedObject var themeStore: RelayThemeStore
     @ObservedObject var state: AccountSettingsState
+    let powerModel: RelayMachinePowerModel
     let onReloadHarnesses: () async -> Void
     let onReloadLinkedComputer: () async -> Void
     let onPairingDismissed: () async -> Void
@@ -642,6 +644,7 @@ private struct AccountSettingsSheetsModifier: ViewModifier {
                     codexClient: codexClient,
                     authClient: authClient,
                     themeStore: themeStore,
+                    powerModel: powerModel,
                     onDismissSheet: { state.activeSheet = nil }
                 )
             }
@@ -672,6 +675,7 @@ private struct AccountSettingsSheetContent: View {
     let codexClient: CodexClient
     let authClient: RelayAuthClient
     @ObservedObject var themeStore: RelayThemeStore
+    let powerModel: RelayMachinePowerModel
     let onDismissSheet: () -> Void
 
     private var theme: RelayThemePalette { themeStore.palette }
@@ -679,7 +683,12 @@ private struct AccountSettingsSheetContent: View {
     var body: some View {
         switch sheet {
         case .providerLogin(let provider):
-            ProviderLoginView(client: codexClient, provider: provider)
+            ProviderLoginView(
+                client: codexClient,
+                provider: provider,
+                powerModel: powerModel,
+                machineName: nodeStore.pairedNode?.nodeName ?? RelayMachineLabel.fallback
+            )
                 .environment(\.relayTheme, theme)
         case .signIn:
             NavigationStack {

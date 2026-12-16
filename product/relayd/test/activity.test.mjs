@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createActivityTracker, ACTIVITY_HOLD_MS, latestCodexActivity } from "../src/activity.mjs";
+import { createActivityTracker, ACTIVITY_HOLD_MS, latestCodexActivity, countsAsInteraction } from "../src/activity.mjs";
 
 test("an open app and a quiet active run hold the machine, then genuinely idle use expires", () => {
   let now = 1000;
@@ -33,4 +33,14 @@ test("a resumed old Codex rollout counts as activity without idle scans renewing
   now += ACTIVITY_HOLD_MS;
   activity.interacted(latestCodexActivity(home, { now: () => now }));
   assert.equal(activity.keepAwakeUntil(), null);
+});
+
+test("phone chat and in-app agent sign-in count as use; the background health probe does not", () => {
+  assert.equal(countsAsInteraction("/v1/codex/jobs"), true);
+  assert.equal(countsAsInteraction("/v1/harness/codex/login"), true);
+  assert.equal(countsAsInteraction("/v1/harness/ops/abc"), true);
+  assert.equal(countsAsInteraction("/v1/codex/health"), false);
+  assert.equal(countsAsInteraction("/v1/pair"), false);
+  assert.equal(countsAsInteraction("/healthz"), false);
+  assert.equal(countsAsInteraction(undefined), false);
 });

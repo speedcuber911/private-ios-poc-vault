@@ -7,7 +7,8 @@
       "Action": "ec2:CreateTags",
       "Resource": [
         "arn:aws:ec2:ap-south-1:507121383669:instance/i-05863951ad0263c8e",
-        "arn:aws:ec2:ap-south-1:507121383669:instance/i-0364bb0f31f506e7c"
+        "arn:aws:ec2:ap-south-1:507121383669:instance/i-0364bb0f31f506e7c",
+        "arn:aws:ec2:ap-south-1:507121383669:instance/i-06b59a216dd897f7d"
       ],
       "Condition": {
         "ForAllValues:StringEquals": { "aws:TagKeys": ["RelayKeepAwakeUntil"] },

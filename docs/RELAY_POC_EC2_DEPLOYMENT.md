@@ -160,7 +160,16 @@ low CPU or network traffic alone cannot stop a working agent. The node sends
 only an expiry in its signed heartbeat. Paired machines can send this heartbeat
 without an account; this does not authorize handoff or credential sync.
 The hold expires one hour after the last app interaction, native Codex rollout
-write, or observed active run. Idle heartbeats do not renew it.
+write, or observed active run. Idle heartbeats do not renew it. App
+interaction means authenticated `/v1/codex/*` requests other than the health
+probe, and `/v1/harness/*` requests, so signing a coding agent in from the
+phone counts; a sign-in still running on the machine counts as an active run.
+
+Every machine in `RELAY_POWER_INSTANCE_ALLOWLIST` needs both halves: its
+instance in `activity-hold-policy.json`, and `RELAYD_ACTIVITY_HOLD_ENABLED=1` in
+its `/etc/relayd/relayd.env`. Without either, the idle-stop Lambda sees only
+CPU and network, and stops a machine while someone is signing in from the
+phone (shlok-dev, 2026-12-16).
 
 The cloud instance role needs the narrowly scoped policy in
 `product/cloud/deploy/activity-hold-policy.json` in addition to its existing

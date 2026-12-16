@@ -9,7 +9,10 @@
 # function and nothing else, so a push cannot widen what the Lambda may do.
 # A machine opts out with the tag AutoStopEnabled=false, which the Relay app's
 # "Auto-stop when idle" switch writes through the control plane. A new machine
-# needs its id in TARGET_INSTANCE_IDS here and in permissions-policy.json.
+# needs its id in DEFAULT_TARGET_INSTANCE_IDS here, in permissions-policy.json,
+# and in the live function's TARGET_INSTANCE_IDS (--code-only keeps the live
+# list). If it is a Relay power machine, also add it to
+# ../activity-hold-policy.json and set RELAYD_ACTIVITY_HOLD_ENABLED=1 on it.
 set -euo pipefail
 
 REGION="${REGION:-ap-south-1}"
@@ -17,12 +20,26 @@ NAME=dev-ec2-idle-autostop
 ROLE="$NAME-role"
 RULE="$NAME-schedule"
 DRY_RUN="${DRY_RUN:-false}"
-TARGET_INSTANCE_IDS="${TARGET_INSTANCE_IDS:-i-0364bb0f31f506e7c,i-05863951ad0263c8e}"
+# pariksj-dev, komal-dev, manan-dev, shlok-dev. Keep in step with the
+# StopAndTag resources in permissions-policy.json.
+DEFAULT_TARGET_INSTANCE_IDS="i-0364bb0f31f506e7c,i-05863951ad0263c8e,i-02fe9609e2e9d83d7,i-06b59a216dd897f7d"
 CODE_ONLY=false
 [[ "${1:-}" == "--code-only" ]] && CODE_ONLY=true
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# CI runs --code-only on every relay-cloud deploy. Boxes are added to the live
+# function by hand when someone gets a dev box, so an unset TARGET_INSTANCE_IDS
+# must keep the live list rather than reset it to the default above, which
+# would silently take those boxes off auto-stop.
+if [[ -z "${TARGET_INSTANCE_IDS:-}" ]]; then
+  TARGET_INSTANCE_IDS="$(aws lambda get-function-configuration --function-name "$NAME" --region "$REGION" \
+    --query 'Environment.Variables.TARGET_INSTANCE_IDS' --output text 2>/dev/null || true)"
+  if [[ -z "$TARGET_INSTANCE_IDS" || "$TARGET_INSTANCE_IDS" == "None" ]]; then
+    TARGET_INSTANCE_IDS="$DEFAULT_TARGET_INSTANCE_IDS"
+  fi
+fi
 
 ENVIRONMENT="Variables={TARGET_REGION=$REGION,TARGET_INSTANCE_IDS=${TARGET_INSTANCE_IDS//,/\\,},CPU_THRESHOLD_PERCENT=5,NETWORK_THRESHOLD_BYTES_PER_PERIOD=10000000,IDLE_WINDOW_MINUTES=60,DRY_RUN=$DRY_RUN}"
 (cd "$here" && zip -qj "$work/function.zip" lambda_function.py)

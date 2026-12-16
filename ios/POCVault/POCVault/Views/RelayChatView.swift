@@ -400,6 +400,7 @@ struct RelayChatView: View {
             client: client,
             identityStore: identityStore,
             powerModel: powerModel,
+            machineName: machineName,
             theme: theme,
             activeTodoItems: todos,
             activeTerminalContent: activeTerminalContent,
@@ -1598,6 +1599,7 @@ private struct RelayChatPresentationsModifier: ViewModifier {
     let client: CodexClient
     let identityStore: ClientIdentityStore
     @ObservedObject var powerModel: RelayMachinePowerModel
+    let machineName: String
     let theme: RelayThemePalette
     let activeTodoItems: [RelayTodoItem]
     let activeTerminalContent: (() -> AnyView)?
@@ -1627,7 +1629,7 @@ private struct RelayChatPresentationsModifier: ViewModifier {
                     await viewModel.refreshModels()
                 }
             }) { provider in
-                ProviderLoginView(client: client, provider: provider)
+                ProviderLoginView(client: client, provider: provider, powerModel: powerModel, machineName: machineName)
             }
             .sheet(isPresented: $showingThreads) {
                 RelayThreadDrawer(

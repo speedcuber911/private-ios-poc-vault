@@ -5,6 +5,17 @@ import path from "node:path";
 // credentials never belong in the control plane's power-management heartbeat.
 export const ACTIVITY_HOLD_MS = 60 * 60 * 1000;
 
+// Which authenticated phone requests mean someone is using the machine. The
+// app's chat and files ride /v1/codex/*; signing a coding agent in from the
+// phone rides /v1/harness/*, and the machine must not idle-stop underneath a
+// sign-in the user is halfway through. The health probe is excluded because
+// the app polls it in the background, so it would keep a box up forever.
+export function countsAsInteraction(pathname) {
+  if (typeof pathname !== "string") return false;
+  if (pathname === "/v1/codex/health") return false;
+  return pathname.startsWith("/v1/codex/") || pathname.startsWith("/v1/harness/");
+}
+
 export function createActivityTracker({ now = Date.now } = {}) {
   let lastInteraction = 0;
   return {

@@ -596,6 +596,15 @@ function getOp(id) {
   return harnessOps.get(id) || null;
 }
 
+// A sign-in or smoke test still running on this machine. The idle activity
+// hold treats it like a running job: the user may be on the provider's page.
+function hasActiveOps() {
+  for (const op of harnessOps.values()) {
+    if (activeOpStatuses.has(op.status)) return true;
+  }
+  return false;
+}
+
 function listOps(limit = 50) {
   return [...harnessOps.values()]
     .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0))
@@ -952,6 +961,7 @@ export {
   redactSecrets,
   publicOp,
   getOp,
+  hasActiveOps,
   listOps,
   startLoginOp,
   sendLoginInput,

@@ -63,7 +63,17 @@ final class ProviderLoginFlowModel: ObservableObject {
     static let startFailedMessage =
         "Relay couldn't start the sign-in on your machine. Try again."
     static let notReachableMessage =
-        "Couldn't reach your machine. Check your connection and try again."
+        "Relay couldn't reach your machine. If it's turned off (idle machines stop on their own), start it, then try again."
+    /// The machine stopped answering partway through. Usually idle auto-stop
+    /// or a restart, not the phone's network, so say that.
+    static let lostContactMessage =
+        "Relay lost contact with your machine during sign-in. It may have stopped or restarted. Make sure it's on, then sign in again."
+    /// relayd keeps login ops in memory, so a 404 for an op this flow already
+    /// saw live means relayd restarted (or the machine rebooted) underneath it.
+    static let machineRestartedMessage =
+        "Your machine restarted during sign-in, so that sign-in was lost. Sign in again."
+    static let reconnectingDetail =
+        "Lost contact with your machine. Retrying…"
     static let expiredMessage =
         "The sign-in timed out on the machine. Start it again when you're ready."
     static let cancelledMessage =
@@ -89,6 +99,10 @@ final class ProviderLoginFlowModel: ObservableObject {
     @Published private(set) var terminalTail: String?
     /// Why the last pasted code was not sent, shown under the paste control.
     @Published private(set) var pasteError: String?
+    /// True when the current `.failed` step is about reaching the machine
+    /// rather than the provider refusing the sign-in. The sheet uses it to
+    /// check machine power and offer Start instead of a bare Try again.
+    @Published private(set) var failedForConnectivity = false
 
     /// True while the exec fallback engine is driving the login.
     var isUsingTerminalEngine: Bool {
@@ -101,6 +115,10 @@ final class ProviderLoginFlowModel: ObservableObject {
     var connectedPollInterval: Duration = .seconds(3)
     var opLinkPatience: Duration = .seconds(8)
     var overallDeadline: Duration = .seconds(600)
+    /// How long the op poll keeps retrying an unreachable machine before it
+    /// calls the sign-in lost. Long enough to ride out a network blip, short
+    /// enough that a stopped machine is not a spinner for minutes.
+    var lostContactPatience: Duration = .seconds(20)
 
     private enum Engine: Equatable {
         case op(id: String)
@@ -187,6 +205,7 @@ final class ProviderLoginFlowModel: ObservableObject {
         terminalTail = nil
         pasteError = nil
         pastedCode = ""
+        failedForConnectivity = false
         step = .starting
         startedSignedIn = (try? await client.fetchHarnesses())?
             .first(where: { $0.provider == provider })?.loggedIn == true
@@ -207,7 +226,7 @@ final class ProviderLoginFlowModel: ObservableObject {
             // "antigravity" with 400) — drive it through exec.
             await startExecFallback()
         } catch {
-            step = .failed(Self.notReachableMessage)
+            failForConnectivity(Self.notReachableMessage)
         }
     }
 
@@ -238,7 +257,7 @@ final class ProviderLoginFlowModel: ObservableObject {
                 await startExecFallback()
             } catch {
                 stopEverythingKeepingStep()
-                step = .failed(Self.completionFailedMessage)
+                failCompletion(error)
             }
         case .exec(_, let inputPath, _, _):
             guard let quoted = Self.shellSingleQuoted(text) else {
@@ -291,7 +310,7 @@ final class ProviderLoginFlowModel: ObservableObject {
                 await replayCallbackViaExec(url)
             } catch {
                 stopEverythingKeepingStep()
-                step = .failed(Self.completionFailedMessage)
+                failCompletion(error)
             }
         case .exec:
             step = .completing
@@ -367,15 +386,68 @@ final class ProviderLoginFlowModel: ObservableObject {
     private func startOpPolling(opID: String) {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
+            // The op has been read back from the machine at least once, so a
+            // later "not found" means the machine forgot it, not that the
+            // route or the id was never there.
+            var sawOpOnMachine = false
+            var unreachableSince: ContinuousClock.Instant?
             while !Task.isCancelled {
                 guard let self else { return }
                 try? await Task.sleep(for: self.pollInterval)
                 if Task.isCancelled { return }
                 guard case .op(id: opID) = self.engine else { return }
-                guard let current = try? await self.client.fetchHarnessOp(id: opID) else { continue }
-                self.applyOp(current, keepCompleting: false)
-                if !current.isActive { return }
+                do {
+                    let current = try await self.client.fetchHarnessOp(id: opID)
+                    sawOpOnMachine = true
+                    if unreachableSince != nil, self.progressDetail == Self.reconnectingDetail {
+                        self.progressDetail = nil
+                    }
+                    unreachableSince = nil
+                    self.applyOp(current, keepCompleting: false)
+                    if !current.isActive { return }
+                } catch let error as CodexClientError {
+                    // The machine answered, so it is up. A 404 for an op this
+                    // same route already returned cannot mean "route missing"
+                    // (relayd answers a plain "not found" for both): relayd
+                    // restarted and its in-memory op is gone.
+                    unreachableSince = nil
+                    if sawOpOnMachine, error.statusCode == 404 {
+                        guard case .op(id: opID) = self.engine else { return }
+                        self.stopEverythingKeepingStep()
+                        self.failForConnectivity(Self.machineRestartedMessage)
+                        return
+                    }
+                } catch {
+                    if Task.isCancelled || isCancellation(error) { return }
+                    let now = ContinuousClock.now
+                    let since = unreachableSince ?? now
+                    unreachableSince = since
+                    guard case .op(id: opID) = self.engine else { return }
+                    if self.step != .completing { self.progressDetail = Self.reconnectingDetail }
+                    if now - since >= self.lostContactPatience {
+                        self.stopEverythingKeepingStep()
+                        self.failForConnectivity(Self.lostContactMessage)
+                        return
+                    }
+                }
             }
+        }
+    }
+
+    /// A failure about reaching the machine: the sheet checks power next.
+    private func failForConnectivity(_ message: String) {
+        failedForConnectivity = true
+        progressDetail = nil
+        step = .failed(message)
+    }
+
+    /// Handing the code or callback to the machine failed. A transport error
+    /// means the machine went away; an HTTP answer means it refused.
+    private func failCompletion(_ error: Error) {
+        if error is CodexClientError {
+            step = .failed(Self.completionFailedMessage)
+        } else {
+            failForConnectivity(Self.lostContactMessage)
         }
     }
 
@@ -458,7 +530,7 @@ final class ProviderLoginFlowModel: ObservableObject {
                 return
             }
         } catch {
-            step = .failed(Self.notReachableMessage)
+            failForConnectivity(Self.notReachableMessage)
             return
         }
 

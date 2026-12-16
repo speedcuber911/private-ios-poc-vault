@@ -132,6 +132,92 @@ final class ProviderLoginTests: XCTestCase {
     }
 
     @MainActor
+    func testOpLostToAMachineRestartSaysSoInsteadOfSpinning() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op-1", provider: "codex", status: "running")
+        stub.currentOp = try Self.op(
+            id: "op-1", provider: "codex", status: "waiting_for_user",
+            url: "https://auth.openai.com/oauth/authorize?x=1"
+        )
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+
+        await flow.start()
+        // Wait for the polled op (it carries the link), so the machine has
+        // shown this op at least once before it forgets it.
+        try await Self.waitUntil {
+            if case .waitingForSignIn(let op) = flow.step { return op.verificationURL != nil }
+            return false
+        }
+
+        // relayd restarted: the route still answers, the in-memory op is gone.
+        stub.currentOp = nil
+        try await Self.waitUntil { flow.step == .failed(ProviderLoginFlowModel.machineRestartedMessage) }
+        XCTAssertTrue(flow.failedForConnectivity)
+    }
+
+    @MainActor
+    func testMachineThatStopsAnsweringMidSignInIsCalledLostNotANetworkProblem() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op-1", provider: "codex", status: "running")
+        stub.currentOp = try Self.op(
+            id: "op-1", provider: "codex", status: "waiting_for_user",
+            url: "https://auth.openai.com/oauth/authorize?x=1"
+        )
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+        flow.lostContactPatience = .milliseconds(150)
+
+        await flow.start()
+        try await Self.waitUntil { if case .waitingForSignIn = flow.step { return true }; return false }
+
+        // Idle auto-stop: every request now fails below HTTP.
+        stub.fetchOpError = URLError(.cannotConnectToHost)
+        try await Self.waitUntil { flow.progressDetail == ProviderLoginFlowModel.reconnectingDetail }
+        try await Self.waitUntil { flow.step == .failed(ProviderLoginFlowModel.lostContactMessage) }
+        XCTAssertTrue(flow.failedForConnectivity)
+    }
+
+    @MainActor
+    func testBriefUnreachabilityRecoversWithoutFailing() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op-1", provider: "claude", status: "running")
+        stub.currentOp = try Self.op(
+            id: "op-1", provider: "claude", status: "waiting_for_user",
+            url: "https://provider.example/authorize?flow=paste"
+        )
+        let flow = Self.makeFastFlow(client: stub, provider: .claude)
+        flow.lostContactPatience = .seconds(30)
+
+        await flow.start()
+        try await Self.waitUntil { if case .waitingForSignIn = flow.step { return true }; return false }
+        stub.fetchOpError = URLError(.timedOut)
+        try await Self.waitUntil { flow.progressDetail == ProviderLoginFlowModel.reconnectingDetail }
+        stub.fetchOpError = nil
+        try await Self.waitUntil { flow.progressDetail == nil }
+        stub.currentOp = try Self.op(id: "op-1", provider: "claude", status: "succeeded")
+        try await Self.waitUntil { flow.step == .succeeded }
+        XCTAssertFalse(flow.failedForConnectivity)
+    }
+
+    @MainActor
+    func testUnreachableMachineAtStartIsAConnectivityFailure() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startError = URLError(.cannotConnectToHost)
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+
+        await flow.start()
+
+        XCTAssertEqual(flow.step, .failed(ProviderLoginFlowModel.notReachableMessage))
+        XCTAssertTrue(flow.failedForConnectivity)
+
+        // A retry that reaches the machine clears the flag.
+        stub.startError = nil
+        stub.startResult = try Self.op(id: "op-2", provider: "codex", status: "running")
+        stub.currentOp = stub.startResult
+        await flow.start()
+        XCTAssertFalse(flow.failedForConnectivity)
+    }
+
+    @MainActor
     func testFlowAdoptsAlreadyRunningLoginOnConflict() async throws {
         let stub = StubHarnessLoginClient()
         stub.startError = CodexClientError.httpFailure(409, "a login operation is already running for claude")
@@ -673,6 +759,8 @@ private final class StubHarnessLoginClient: HarnessLoginClient {
     var startResult: RelayHarnessOp?
     var startError: Error?
     var forwardError: Error?
+    /// Thrown by every op poll while set: a machine that stopped answering.
+    var fetchOpError: Error?
     var currentOp: RelayHarnessOp?
     var listedOps: [RelayHarnessOp] = []
     var harnesses: [RelayHarnessStatus] = []
@@ -693,6 +781,7 @@ private final class StubHarnessLoginClient: HarnessLoginClient {
     }
 
     func fetchHarnessOp(id: String) async throws -> RelayHarnessOp {
+        if let fetchOpError { throw fetchOpError }
         guard let currentOp, currentOp.id == id else { throw CodexClientError.httpFailure(404, "not found") }
         return currentOp
     }

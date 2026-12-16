@@ -28,9 +28,20 @@ struct ProviderLoginView: View {
     /// The sign-in page opened by itself once for this link; reopening is
     /// the user's call after that.
     @State private var autoOpenedURL: URL?
+    /// When present, a sign-in that lost the machine checks its power and
+    /// offers Start in place, instead of a Try again that cannot work.
+    private let powerModel: RelayMachinePowerModel?
+    private let machineName: String
 
-    init(client: CodexClient, provider: CodexProvider) {
+    init(
+        client: CodexClient,
+        provider: CodexProvider,
+        powerModel: RelayMachinePowerModel? = nil,
+        machineName: String = RelayMachineLabel.fallback
+    ) {
         _flow = StateObject(wrappedValue: ProviderLoginFlowModel(client: client, provider: provider))
+        self.powerModel = powerModel
+        self.machineName = machineName
     }
 
     var body: some View {
@@ -307,7 +318,24 @@ struct ProviderLoginView: View {
         .padding(.horizontal, 24)
     }
 
+    @ViewBuilder
     private func failureColumn(message: String) -> some View {
+        if flow.failedForConnectivity, let powerModel {
+            ProviderLoginMachineAwareFailure(
+                powerModel: powerModel,
+                machineName: machineName,
+                providerName: flow.provider.displayName,
+                message: message,
+                onRetry: { Task { await flow.start() } },
+                onDismiss: { finish() },
+                plainFailure: { plainFailureColumn(message: message) }
+            )
+        } else {
+            plainFailureColumn(message: message)
+        }
+    }
+
+    private func plainFailureColumn(message: String) -> some View {
         VStack(spacing: 18) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
@@ -408,6 +436,69 @@ struct ProviderLoginView: View {
         case .idle, .succeeded, .failed:
             return false
         }
+    }
+}
+
+/// A sign-in that lost the machine. The usual cause is not the phone's
+/// network but the machine itself: idle auto-stop turned it off, or relayd
+/// restarted and dropped the in-memory login. Read power first, then show
+/// the one action that can work: Start while it is off, wait while it is
+/// starting, and Sign in again once it is back.
+private struct ProviderLoginMachineAwareFailure<Plain: View>: View {
+    @ObservedObject var powerModel: RelayMachinePowerModel
+    let machineName: String
+    let providerName: String
+    let message: String
+    let onRetry: () -> Void
+    let onDismiss: () -> Void
+    @ViewBuilder let plainFailure: () -> Plain
+
+    @Environment(\.relayTheme) private var theme
+
+    var body: some View {
+        Group {
+            if powerModel.isDown {
+                VStack(spacing: 18) {
+                    Spacer()
+                    RelayMachineDownView(
+                        powerModel: powerModel,
+                        machineName: machineName,
+                        purpose: "the \(providerName) sign-in"
+                    )
+                    RelayButton("Not now", variant: .outline, isFullWidth: true, action: onDismiss)
+                        .padding(.horizontal, 24)
+                    Spacer()
+                }
+                .accessibilityIdentifier("relay-provider-login-machine-down")
+            } else if powerModel.isWarmingUp {
+                backOnColumn(detail: "\(machineName) just came back on. Give it a few seconds, then sign in again.")
+            } else {
+                plainFailure()
+            }
+        }
+        // The failure is the moment to ask EC2, not whenever the shared
+        // model last polled: the machine may have stopped seconds ago.
+        .task { await powerModel.refresh() }
+    }
+
+    private func backOnColumn(detail: String) -> some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: "power")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(theme.accent)
+            Text(detail)
+                .font(RelayTheme.uiFont(15))
+                .foregroundStyle(theme.foregroundMuted)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("relay-provider-login-machine-back")
+            RelayButton("Sign in again", variant: .primary, isFullWidth: true, action: onRetry)
+            RelayButton("Not now", variant: .outline, isFullWidth: true, action: onDismiss)
+            Spacer()
+        }
+        .padding(.horizontal, 24)
     }
 }
 

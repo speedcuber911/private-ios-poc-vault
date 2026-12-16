@@ -4,6 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import { activityTracker, latestCodexActivity } from "./activity.mjs";
 import { liveClaudeSessions } from "./native-session-owner.mjs";
+import { hasActiveOps } from "./harness.mjs";
 
 // Evaluation-order guards: config first (env validation throws at startup),
 // then catalog (CODEX_MODEL_CATALOG validation), then workspaces (CODEX_WORKSPACES).
@@ -339,6 +340,7 @@ async function startHandoffPickup() {
         activityTracker.interacted(latestCodexActivity(codexHome));
         return activityTracker.keepAwakeUntil({
           busy: activeChildren.size > 0 || jobsState.queuedJobIds.length > 0
+            || hasActiveOps()
             || liveClaudeSessions(runHome).some((session) => session.status !== "idle"),
         });
       } : null,
