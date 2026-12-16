@@ -165,6 +165,33 @@ final class AccountTests: XCTestCase {
     }
 
     @MainActor
+    func testProviderLoginSheetShowsTheMachineRefusalAndOffersCopy() throws {
+        let server = try LocalHarnessHTTPStubServer { path in
+            switch path {
+            case "/v1/harness": return (200, #"{"harnesses":[]}"#)
+            case "/v1/harness/claude/login":
+                return (401, #"{"error":"device token is not valid. Authorization: Bearer private-test-value"}"#)
+            default: return (404, #"{"error":"not found"}"#)
+            }
+        }
+        defer { server.stop() }
+        let deps = try makeInteractiveDependencies(baseURL: server.baseURL)
+        defer { deps.cleanup() }
+        let sheet = ProviderLoginView(client: deps.codexClient, provider: .claude)
+        let controller = UIHostingController(rootView: sheet)
+        let window = try RelayLiveUIWindowHarness(rootViewController: controller, size: CGSize(width: 375, height: 667))
+        defer { window.tearDown() }
+
+        XCTAssertTrue(RelayLiveUIWindowHarness.waitForElement(
+            in: controller.view, identifier: nil,
+            labelMatches: { $0.contains("HTTP 401") && $0.contains("device token is not valid") && !$0.contains("private-test-value") }
+        ))
+        XCTAssertTrue(RelayLiveUIWindowHarness.waitForElement(
+            in: controller.view, identifier: "relay-provider-login-copy-error", labelMatches: nil
+        ))
+    }
+
+    @MainActor
     func testSettingsCodingAgentsDisplaysAntigravityAlongsideCodexAndClaude() throws {
         let server = try LocalHarnessHTTPStubServer { path in
             if path.hasPrefix("/v1/harness/antigravity/login") {
@@ -1218,6 +1245,7 @@ private final class LocalHarnessHTTPStubServer {
             case 200: statusText = "OK"
             case 202: statusText = "Accepted"
             case 400: statusText = "Bad Request"
+            case 401: statusText = "Unauthorized"
             default: statusText = "Not Found"
             }
             let header = "HTTP/1.1 \(status) \(statusText)\r\n"

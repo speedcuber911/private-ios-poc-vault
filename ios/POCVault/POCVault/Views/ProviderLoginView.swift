@@ -23,6 +23,7 @@ struct ProviderLoginView: View {
     @State private var safariTarget: ProviderLoginBrowserTarget?
     @State private var callbackBrowserTarget: ProviderLoginBrowserTarget?
     @State private var didCopyCode = false
+    @State private var didCopyError = false
     @State private var showsNoLinkHint = false
     @State private var showsManualEntry = false
     /// The sign-in page opened by itself once for this link; reopening is
@@ -326,7 +327,7 @@ struct ProviderLoginView: View {
                 machineName: machineName,
                 providerName: flow.provider.displayName,
                 message: message,
-                onRetry: { Task { await flow.start() } },
+                onRetry: { retry() },
                 onDismiss: { finish() },
                 plainFailure: { plainFailureColumn(message: message) }
             )
@@ -335,26 +336,46 @@ struct ProviderLoginView: View {
         }
     }
 
+    private func retry() {
+        didCopyError = false
+        autoOpenedURL = nil
+        Task { await flow.start() }
+    }
+
     private func plainFailureColumn(message: String) -> some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(theme.statusDanger)
-            Text(message)
-                .font(RelayTheme.uiFont(15))
-                .foregroundStyle(theme.foregroundMuted)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("relay-provider-login-error")
-            RelayButton("Try again", variant: .primary, isFullWidth: true) {
-                Task { await flow.start() }
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 18) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(theme.statusDanger)
+                    Text(message)
+                        .font(RelayTheme.uiFont(15))
+                        .foregroundStyle(theme.foreground)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("relay-provider-login-error")
+                    Button {
+                        UIPasteboard.general.string = message
+                        didCopyError = true
+                    } label: {
+                        Label(didCopyError ? "Copied" : "Copy error details", systemImage: "doc.on.doc")
+                            .font(RelayTheme.uiFont(14, weight: .medium))
+                            .frame(minHeight: RelayHitTarget.minimum)
+                    }
+                    .foregroundStyle(theme.accent)
+                    .accessibilityIdentifier("relay-provider-login-copy-error")
+                    RelayButton("Try again", variant: .primary, isFullWidth: true) {
+                        retry()
+                    }
+                    RelayButton("Not now", variant: .outline, isFullWidth: true) { finish() }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
-            RelayButton("Not now", variant: .outline, isFullWidth: true) { finish() }
-            Spacer()
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(.horizontal, 24)
     }
 
     private func statusColumn(symbol: String, title: String, detail: String) -> some View {

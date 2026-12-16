@@ -151,7 +151,10 @@ final class ProviderLoginTests: XCTestCase {
 
         // relayd restarted: the route still answers, the in-memory op is gone.
         stub.currentOp = nil
-        try await Self.waitUntil { flow.step == .failed(ProviderLoginFlowModel.machineRestartedMessage) }
+        try await Self.waitUntil { if case .failed = flow.step { return true }; return false }
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a connection error") }
+        XCTAssertTrue(message.contains(ProviderLoginFlowModel.machineRestartedMessage))
+        XCTAssertTrue(message.contains("HTTP 404"))
         XCTAssertTrue(flow.failedForConnectivity)
     }
 
@@ -172,7 +175,10 @@ final class ProviderLoginTests: XCTestCase {
         // Idle auto-stop: every request now fails below HTTP.
         stub.fetchOpError = URLError(.cannotConnectToHost)
         try await Self.waitUntil { flow.progressDetail == ProviderLoginFlowModel.reconnectingDetail }
-        try await Self.waitUntil { flow.step == .failed(ProviderLoginFlowModel.lostContactMessage) }
+        try await Self.waitUntil { if case .failed = flow.step { return true }; return false }
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a connection error") }
+        XCTAssertTrue(message.contains(ProviderLoginFlowModel.lostContactMessage))
+        XCTAssertTrue(message.contains("-1004"))
         XCTAssertTrue(flow.failedForConnectivity)
     }
 
@@ -206,7 +212,9 @@ final class ProviderLoginTests: XCTestCase {
 
         await flow.start()
 
-        XCTAssertEqual(flow.step, .failed(ProviderLoginFlowModel.notReachableMessage))
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a connection error") }
+        XCTAssertTrue(message.contains(ProviderLoginFlowModel.notReachableMessage))
+        XCTAssertTrue(message.contains("-1004"))
         XCTAssertTrue(flow.failedForConnectivity)
 
         // A retry that reaches the machine clears the flag.
@@ -215,6 +223,63 @@ final class ProviderLoginTests: XCTestCase {
         stub.currentOp = stub.startResult
         await flow.start()
         XCTAssertFalse(flow.failedForConnectivity)
+    }
+
+    @MainActor
+    func testLoginRejectionShowsProviderStatusAndMachineReason() async {
+        let stub = StubHarnessLoginClient()
+        stub.startError = CodexClientError.httpFailure(401, "device token is not valid")
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+
+        await flow.start()
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a refusal") }
+        XCTAssertTrue(message.contains("Codex"))
+        XCTAssertTrue(message.contains("HTTP 401"))
+        XCTAssertFalse(flow.failedForConnectivity)
+        XCTAssertTrue(message.contains("device token is not valid"))
+    }
+
+    @MainActor
+    func testNetworkFailureShowsTheReasonAndSystemCode() async {
+        let stub = StubHarnessLoginClient()
+        let flow = Self.makeFastFlow(client: stub, provider: .claude)
+        for (error, detail) in [(URLError(.timedOut), "timed out"),
+                                (URLError(.cannotFindHost), "address"),
+                                (URLError(.secureConnectionFailed), "TLS"),
+                                (URLError(.cancelled), "cancelled")] {
+            stub.startError = error
+            await flow.start()
+            guard case .failed(let message) = flow.step else { return XCTFail("Expected a failure") }
+            XCTAssertTrue(message.contains("Claude Code"))
+            XCTAssertTrue(message.contains(detail), message)
+            XCTAssertTrue(message.contains(String(error.errorCode)), message)
+        }
+    }
+
+    @MainActor
+    func testUnreadableLoginResponseIsDistinctFromAConnectionFailure() async {
+        let stub = StubHarnessLoginClient()
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+        stub.startError = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "private response"))
+        await flow.start()
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a failure") }
+        XCTAssertTrue(message.contains("unexpected format"))
+        XCTAssertFalse(message.contains("private response"))
+    }
+
+    @MainActor
+    func testRepeatedStatusFailuresAfterALinkDoNotLeaveSignInSpinning() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op", provider: "codex", status: "waiting_for_user",
+                                     url: "https://provider.example/authorize")
+        stub.fetchOpError = CodexClientError.httpFailure(503, "machine is restarting")
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+        await flow.start()
+        try await Self.waitUntil { if case .failed = flow.step { return true }; return false }
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected polling to stop") }
+        XCTAssertTrue(message.contains("Checking sign-in"))
+        XCTAssertTrue(message.contains("HTTP 503"))
+        XCTAssertTrue(message.contains("machine is restarting"))
     }
 
     @MainActor
@@ -281,7 +346,55 @@ final class ProviderLoginTests: XCTestCase {
         XCTAssertEqual(flow.step, .completing)
 
         stub.currentOp = try Self.op(id: "op-9", provider: "codex", status: "failed", error: "login exited with code 1")
-        try await Self.waitUntil { flow.step == .failed(ProviderLoginFlowModel.failedMessage) }
+        try await Self.waitUntil { if case .failed = flow.step { return true }; return false }
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a login error") }
+        XCTAssertTrue(message.contains("login exited with code 1"))
+    }
+
+    @MainActor
+    func testCodeSubmissionFailureDoesNotEchoThePastedCode() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op", provider: "claude", status: "waiting_for_user")
+        stub.inputError = CodexClientError.httpFailure(409, "Login has already finished. Rejected abc#xyz")
+        let flow = Self.makeFastFlow(client: stub, provider: .claude)
+        await flow.start()
+        await flow.submitPasted(["abc#xyz"])
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a submission failure") }
+        XCTAssertTrue(message.contains("Sending the sign-in code"))
+        XCTAssertTrue(message.contains("HTTP 409"))
+        XCTAssertTrue(message.contains("Login has already finished"))
+        XCTAssertFalse(message.contains("abc"))
+        XCTAssertFalse(message.contains("xyz"))
+    }
+
+    @MainActor
+    func testAnEchoedCodeIsHiddenEvenWithoutAnyTokenPrefix() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op", provider: "kimi", status: "waiting_for_user")
+        stub.inputError = CodexClientError.httpFailure(400, "Invalid input 731892")
+        let flow = Self.makeFastFlow(client: stub, provider: .kimi)
+        await flow.start()
+        await flow.submitPasted(["731892"])
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected an input failure") }
+        XCTAssertTrue(message.contains("Invalid input"))
+        XCTAssertFalse(message.contains("731892"))
+    }
+
+    @MainActor
+    func testCallbackRefusalShowsTheReasonWithoutTheAuthorizationURL() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startResult = try Self.op(id: "op", provider: "codex", status: "waiting_for_user")
+        let callback = try XCTUnwrap(URL(string: "http://localhost:1455/auth/callback?code=private&state=test"))
+        stub.forwardError = CodexClientError.httpFailure(502, "Login server unreachable at \(callback.absoluteString)")
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+        await flow.start()
+        await flow.deliverBrowserCallback(callback)
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a callback failure") }
+        XCTAssertTrue(message.contains("browser"))
+        XCTAssertTrue(message.contains("HTTP 502"))
+        XCTAssertTrue(message.contains("Login server unreachable"))
+        XCTAssertFalse(message.contains("localhost"))
+        XCTAssertFalse(message.contains("private"))
     }
 
     @MainActor
@@ -323,6 +436,81 @@ final class ProviderLoginTests: XCTestCase {
     }
 
     // MARK: - Exec fallback engine (any machine)
+
+    @MainActor
+    func testTerminalFallbackReportsTheFailedRequestAndCanRetry() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.startError = CodexClientError.httpFailure(404, "not found")
+        stub.execError = CodexClientError.httpFailure(429, "too many concurrent commands")
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+        await flow.start()
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a terminal failure") }
+        XCTAssertTrue(message.contains("Terminal"))
+        XCTAssertTrue(message.contains("HTTP 429"))
+        XCTAssertTrue(message.contains("too many concurrent commands"))
+        stub.startError = nil
+        stub.execError = nil
+        stub.startResult = try Self.op(id: "new", provider: "codex", status: "waiting_for_user",
+                                     url: "https://provider.example/authorize")
+        await flow.start()
+        guard case .waitingForSignIn = flow.step else { return XCTFail("Retry must clear the failure") }
+        await flow.cancel()
+    }
+
+    @MainActor
+    func testTerminalStatusDeadlineStillAppliesWhenTheLoginProcessStaysRunning() async throws {
+        let stub = StubHarnessLoginClient()
+        stub.harnesses = [try Self.harness(provider: "claude", loggedIn: true)]
+        stub.startError = CodexClientError.httpFailure(404, "not found")
+        stub.execResults = [(contains: "pgrep", result: CodexExecResult(exitCode: 0, stdout: "RELAY_LOGIN_RUNNING"))]
+        let flow = Self.makeFastFlow(client: stub, provider: .claude)
+        await flow.start()
+        flow.overallDeadline = .zero
+        await flow.submitPasted(["a-code#state"])
+        try await Self.waitUntil { if case .failed = flow.step { return true }; return false }
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a timeout") }
+        XCTAssertTrue(message.contains("timed out"))
+    }
+
+    @MainActor
+    func testTerminalLaunchFailureShowsExitAndRedactedStderr() async {
+        let stub = StubHarnessLoginClient()
+        stub.startError = CodexClientError.httpFailure(404, "not found")
+        stub.execResults = [(contains: "mkfifo", result: CodexExecResult(
+            exitCode: 1, stderr: "\u{1B}[31mmkfifo: Permission denied\u{1B}[0m Authorization: Bearer private\nsecond line"
+        ))]
+        let flow = Self.makeFastFlow(client: stub, provider: .claude)
+        await flow.start()
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a launch failure") }
+        XCTAssertTrue(message.contains("Terminal"))
+        XCTAssertTrue(message.contains("exit code 1"))
+        XCTAssertTrue(message.contains("Permission denied"))
+        XCTAssertFalse(message.contains("private"))
+        XCTAssertFalse(message.contains("second line"))
+        XCTAssertFalse(message.contains("\u{1B}"))
+    }
+
+    @MainActor
+    func testSlowLoginCanStillLaunchTheTerminalFallback() async throws {
+        let stub = StubHarnessLoginClient()
+        let running = try Self.op(id: "op-slow", provider: "codex", status: "running")
+        stub.startResult = running
+        stub.currentOp = running
+        stub.loginLog = "Visit https://provider.example/sign-in"
+        let flow = Self.makeFastFlow(client: stub, provider: .codex)
+
+        await flow.start()
+        try await Self.waitUntil {
+            if case .failed = flow.step { return true }
+            if case .waitingForSignIn(let op) = flow.step { return op.verificationURL != nil }
+            return false
+        }
+        guard case .waitingForSignIn(let op) = flow.step else {
+            return XCTFail("Expected a sign-in link after the fallback, got \(flow.step)")
+        }
+        XCTAssertEqual(op.verificationURL?.host, "provider.example")
+        await flow.cancel()
+    }
 
     @MainActor
     func testMissingOpRoutesFallBackToExecLoginEndToEnd() async throws {
@@ -367,11 +555,14 @@ final class ProviderLoginTests: XCTestCase {
         let flow = Self.makeFastFlow(client: stub, provider: .codex)
 
         await flow.start()
-        stub.loginLog = "sh: 1: codex: command not found\r\n"
+        stub.loginLog = "sh: 1: codex: command not found https://provider.example/?code=private\r\n"
         try await Self.waitUntil {
             if case .failed(let message) = flow.step { return message.contains("command not found") }
             return false
         }
+        guard case .failed(let message) = flow.step else { return XCTFail("Expected a terminal failure") }
+        XCTAssertFalse(message.contains("private"))
+        XCTAssertFalse(flow.terminalTail?.contains("private") == true)
     }
 
     @MainActor
@@ -758,6 +949,8 @@ private final class StubHarnessLoginClient: HarnessLoginClient {
 
     var startResult: RelayHarnessOp?
     var startError: Error?
+    var inputError: Error?
+    var execError: Error?
     var forwardError: Error?
     /// Thrown by every op poll while set: a machine that stopped answering.
     var fetchOpError: Error?
@@ -791,6 +984,7 @@ private final class StubHarnessLoginClient: HarnessLoginClient {
     }
 
     func sendHarnessLoginInput(id: String, text: String) async throws -> RelayHarnessOp {
+        if let inputError { throw inputError }
         sentInputs.append(SentInput(opID: id, text: text))
         guard let currentOp else { throw CodexClientError.emptyResponse }
         return currentOp
@@ -814,6 +1008,9 @@ private final class StubHarnessLoginClient: HarnessLoginClient {
     }
 
     func execCommand(_ command: String, timeoutMs: Int?) async throws -> CodexExecResult {
+        // URLSession refuses work submitted from a cancelled task.
+        try Task.checkCancellation()
+        if let execError { throw execError }
         execCommands.append(command)
         if let match = execResults.first(where: { command.contains($0.contains) }) {
             return match.result

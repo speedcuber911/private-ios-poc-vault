@@ -60,8 +60,6 @@ final class ProviderLoginFlowModel: ObservableObject {
         case failed(String)
     }
 
-    static let startFailedMessage =
-        "Relay couldn't start the sign-in on your machine. Try again."
     static let notReachableMessage =
         "Relay couldn't reach your machine. If it's turned off (idle machines stop on their own), start it, then try again."
     /// The machine stopped answering partway through. Usually idle auto-stop
@@ -80,8 +78,6 @@ final class ProviderLoginFlowModel: ObservableObject {
         "The sign-in was cancelled."
     static let failedMessage =
         "The sign-in didn't complete. Try again."
-    static let completionFailedMessage =
-        "Relay couldn't hand the sign-in result to your machine. Try again."
     static let partialClaudeCodeMessage =
         "That is only part of the code. Copy the whole code from the page, then paste it again."
 
@@ -226,8 +222,96 @@ final class ProviderLoginFlowModel: ObservableObject {
             // "antigravity" with 400) — drive it through exec.
             await startExecFallback()
         } catch {
-            failForConnectivity(Self.notReachableMessage)
+            fail("Starting sign-in", error: error)
         }
+    }
+
+    private func fail(_ stage: String, error: Error) {
+        failedForConnectivity = RelayPowerClient.isMachineUnreachable(error)
+        fail(stage, reason: Self.failureReason(error))
+    }
+
+    private func fail(_ stage: String, reason: String) {
+        progressDetail = nil
+        stopEverythingKeepingStep()
+        terminalTail = nil
+        // A server can echo a short pasted code with no recognizable prefix.
+        let detail = pastedCode.trimmedNonEmpty.map {
+            reason.replacingOccurrences(of: $0, with: "[redacted]")
+        } ?? reason
+        pastedCode = ""
+        step = .failed("\(provider.displayName) · \(stage)\n\(detail)")
+    }
+
+    private static func terminalFailure(_ result: CodexExecResult) -> String? {
+        if result.timedOut { return "The command timed out on the machine." }
+        guard result.exitCode != 0 else { return nil }
+        let reason = result.exitCode.map { "Command failed with exit code \($0)." }
+            ?? "The command ended without an exit code."
+        if let detail = safeDetail(result.stderr) { return "\(reason) \(detail)" }
+        return reason
+    }
+
+    private static func failureReason(_ error: Error) -> String {
+        if let clientError = error as? CodexClientError {
+            switch clientError {
+            case .httpFailure(let status, let message):
+                let detail = safeDetail(message) ?? HTTPURLResponse.localizedString(forStatusCode: status)
+                return "HTTP \(status) · \(detail)"
+            case .emptyResponse:
+                return "The machine returned an empty response."
+            case .invalidEndpoint:
+                return "The saved machine address is invalid. Check the address in Diagnostics."
+            }
+        }
+        if error is DecodingError { return "The machine replied in an unexpected format. Check the relayd version." }
+        if error is CancellationError { return "The request was cancelled." }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            let detail: String
+            switch nsError.code {
+            case NSURLErrorCancelled: detail = "The request was cancelled."
+            case NSURLErrorTimedOut: detail = "The request timed out. Check that the machine is awake."
+            case NSURLErrorNotConnectedToInternet: detail = "This iPhone is offline."
+            case NSURLErrorNetworkConnectionLost: detail = "The connection dropped during sign-in."
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                detail = "DNS couldn’t resolve the machine’s address."
+            case NSURLErrorCannotConnectToHost:
+                detail = Self.notReachableMessage
+            case NSURLErrorSecureConnectionFailed:
+                detail = "The TLS connection to the machine failed."
+            case NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid:
+                detail = "iOS couldn’t verify the machine’s TLS certificate."
+            case NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired:
+                detail = "The machine requires a valid client certificate."
+            default: detail = "The network request failed."
+            }
+            return "\(detail) (NSURLError \(nsError.code))"
+        }
+        let detail = safeDetail(nsError.localizedDescription) ?? "The sign-in request failed."
+        return "\(detail) (Error \(nsError.code))"
+    }
+
+    /// Error responses may echo an authorization URL or CLI input. Keep the
+    /// first line of the reason and omit anything from a credential onward.
+    private static func safeDetail(_ message: String?) -> String? {
+        guard let message else { return nil }
+        let plain = strippedTerminalText(message)
+        guard let first = plain.split(whereSeparator: \.isNewline).first else { return nil }
+        var line = String(first.prefix(512))
+        let patterns = [
+            #"(?i)https?://|\b(?:bearer|basic)\s+|-----BEGIN "#,
+            #"(?i)(?:token|key|code|state|password|secret|authorization|cookie)["']?\s*[:=]"#,
+            #"\S+#\S+|\b[A-Z0-9]{4,8}-[A-Z0-9]{4,8}\b"#,
+            #"(?i)\b(?:sk-|ghp_|github_pat_|xox[baprs]-)|[A-Z0-9_.+-]{32,}"#,
+        ]
+        for pattern in patterns {
+            if let sensitive = line.range(of: pattern, options: .regularExpression) {
+                line.removeSubrange(sensitive.lowerBound...)
+            }
+        }
+        return String(line.prefix(200)).trimmedNonEmpty
     }
 
     /// Send the code the user pasted from the provider's sign-in page. Op
@@ -247,36 +331,26 @@ final class ProviderLoginFlowModel: ObservableObject {
         case .op(let id):
             step = .completing
             do {
-                _ = try await client.sendHarnessLoginInput(id: id, text: text)
+                let op = try await client.sendHarnessLoginInput(id: id, text: text)
+                applyOp(op, keepCompleting: true)
                 // The op finishing is the authority; the status list is only a
                 // shortcut, and a stale one when this is a second sign-in.
-                if !startedSignedIn { startConnectedWatcher() }
+                if !startedSignedIn, step == .completing { startConnectedWatcher() }
             } catch let error as CodexClientError where error.statusCode == 404 {
                 // This machine can't reach that stdin (route predates the
                 // feature). Rerun the login through exec, where typing works.
                 await startExecFallback()
             } catch {
-                stopEverythingKeepingStep()
-                failCompletion(error)
+                fail("Sending the sign-in code", error: error)
             }
         case .exec(_, let inputPath, _, _):
             guard let quoted = Self.shellSingleQuoted(text) else {
-                step = .failed(Self.completionFailedMessage)
+                fail("Sending the sign-in code", reason: "The code contains unsupported characters. Copy it again.")
                 return
             }
             step = .completing
-            do {
-                let result = try await client.execCommand("printf '%s\\n' \(quoted) > \(inputPath)", timeoutMs: 8000)
-                if result.exitCode == 0 {
-                    startConnectedWatcher()
-                } else {
-                    stopEverythingKeepingStep()
-                    step = .failed(Self.completionFailedMessage)
-                }
-            } catch {
-                stopEverythingKeepingStep()
-                step = .failed(Self.completionFailedMessage)
-            }
+            await completeViaTerminal("printf '%s\\n' \(quoted) > \(inputPath)", timeoutMs: 8000,
+                                      stage: "Sending the sign-in code in Terminal")
         case nil:
             break
         }
@@ -303,14 +377,14 @@ final class ProviderLoginFlowModel: ObservableObject {
         case .op(let id):
             step = .completing
             do {
-                _ = try await client.forwardHarnessLoginCallback(id: id, url: url)
+                let op = try await client.forwardHarnessLoginCallback(id: id, url: url)
+                applyOp(op, keepCompleting: true)
             } catch let error as CodexClientError where error.statusCode == 404 {
                 // Route predates the feature — the login server still runs on
                 // the machine's loopback, so replay the callback through exec.
                 await replayCallbackViaExec(url)
             } catch {
-                stopEverythingKeepingStep()
-                failCompletion(error)
+                fail("Returning from the browser", error: error)
             }
         case .exec:
             step = .completing
@@ -348,6 +422,7 @@ final class ProviderLoginFlowModel: ObservableObject {
     private func adoptOp(_ op: RelayHarnessOp) {
         engine = .op(id: op.id)
         applyOp(op, keepCompleting: false)
+        guard op.isActive else { return }
         startOpPolling(opID: op.id)
         armOpLinkPatience()
     }
@@ -367,87 +442,79 @@ final class ProviderLoginFlowModel: ObservableObject {
             // A login that died before it ever produced a link is the shape of
             // a CLI that won't talk without a TTY — the exec fallback gives it
             // one, so try that once before reporting failure.
-            if !sawSignInArtifacts && !usedExecFallback {
-                Task { await startExecFallback() }
+            if !sawSignInArtifacts && !usedExecFallback && step != .completing {
+                Task {
+                    guard case .op(id: op.id) = engine else { return }
+                    await startExecFallback()
+                }
                 return
             }
-            stopEverythingKeepingStep()
             switch op.status {
             case .expired:
-                step = .failed(Self.expiredMessage)
+                fail("Sign-in expired", reason: Self.expiredMessage)
             case .cancelled:
-                step = .failed(Self.cancelledMessage)
+                fail("Sign-in cancelled", reason: Self.cancelledMessage)
             default:
-                step = .failed(Self.failedMessage)
+                fail("Sign-in on the machine", reason: Self.safeDetail(op.error) ?? Self.failedMessage)
             }
         }
     }
 
     private func startOpPolling(opID: String) {
-        pollTask?.cancel()
-        pollTask = Task { [weak self] in
-            // The op has been read back from the machine at least once, so a
-            // later "not found" means the machine forgot it, not that the
-            // route or the id was never there.
-            var sawOpOnMachine = false
-            var unreachableSince: ContinuousClock.Instant?
-            while !Task.isCancelled {
-                guard let self else { return }
-                try? await Task.sleep(for: self.pollInterval)
-                if Task.isCancelled { return }
-                guard case .op(id: opID) = self.engine else { return }
-                do {
-                    let current = try await self.client.fetchHarnessOp(id: opID)
-                    sawOpOnMachine = true
-                    if unreachableSince != nil, self.progressDetail == Self.reconnectingDetail {
-                        self.progressDetail = nil
-                    }
-                    unreachableSince = nil
-                    self.applyOp(current, keepCompleting: false)
-                    if !current.isActive { return }
-                } catch let error as CodexClientError {
-                    // The machine answered, so it is up. A 404 for an op this
-                    // same route already returned cannot mean "route missing"
-                    // (relayd answers a plain "not found" for both): relayd
-                    // restarted and its in-memory op is gone.
-                    unreachableSince = nil
-                    if sawOpOnMachine, error.statusCode == 404 {
-                        guard case .op(id: opID) = self.engine else { return }
-                        self.stopEverythingKeepingStep()
-                        self.failForConnectivity(Self.machineRestartedMessage)
-                        return
-                    }
-                } catch {
-                    if Task.isCancelled || isCancellation(error) { return }
-                    let now = ContinuousClock.now
-                    let since = unreachableSince ?? now
-                    unreachableSince = since
-                    guard case .op(id: opID) = self.engine else { return }
-                    if self.step != .completing { self.progressDetail = Self.reconnectingDetail }
-                    if now - since >= self.lostContactPatience {
-                        self.stopEverythingKeepingStep()
-                        self.failForConnectivity(Self.lostContactMessage)
-                        return
-                    }
-                }
-            }
+        startPolling("Checking sign-in") { flow in
+            let current = try await flow.client.fetchHarnessOp(id: opID)
+            guard !Task.isCancelled else { return }
+            flow.applyOp(current, keepCompleting: false)
         }
     }
 
-    /// A failure about reaching the machine: the sheet checks power next.
-    private func failForConnectivity(_ message: String) {
-        failedForConnectivity = true
-        progressDetail = nil
-        step = .failed(message)
-    }
-
-    /// Handing the code or callback to the machine failed. A transport error
-    /// means the machine went away; an HTTP answer means it refused.
-    private func failCompletion(_ error: Error) {
-        if error is CodexClientError {
-            step = .failed(Self.completionFailedMessage)
-        } else {
-            failForConnectivity(Self.lostContactMessage)
+    /// A transient failure should not dismiss the browser. Persistent failures
+    /// must not leave the sheet waiting forever for a result it cannot read.
+    private func startPolling(_ stage: String, poll: @escaping @MainActor (ProviderLoginFlowModel) async throws -> Void) {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            var hasReadOp = false
+            var unreachableSince: ContinuousClock.Instant?
+            var failures = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                try? await Task.sleep(for: self.pollInterval)
+                guard !Task.isCancelled else { return }
+                do {
+                    try await poll(self)
+                    guard !Task.isCancelled else { return }
+                    if case .op = self.engine { hasReadOp = true }
+                    if self.progressDetail == Self.reconnectingDetail { self.progressDetail = nil }
+                    unreachableSince = nil
+                    failures = 0
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if RelayPowerClient.isMachineUnreachable(error) {
+                        failures = 0
+                        let now = ContinuousClock.now
+                        let since = unreachableSince ?? now
+                        unreachableSince = since
+                        if self.step != .completing { self.progressDetail = Self.reconnectingDetail }
+                        guard now - since >= self.lostContactPatience else { continue }
+                        self.failedForConnectivity = true
+                        self.fail(stage, reason: Self.lostContactMessage + " " + Self.failureReason(error))
+                        return
+                    }
+                    unreachableSince = nil
+                    if self.progressDetail == Self.reconnectingDetail { self.progressDetail = nil }
+                    // Only a previously successful read distinguishes a lost
+                    // in-memory login from a machine without the polling route.
+                    if hasReadOp, (error as? CodexClientError)?.statusCode == 404 {
+                        self.failedForConnectivity = true
+                        self.fail(stage, reason: Self.machineRestartedMessage + " (HTTP 404)")
+                        return
+                    }
+                    failures += 1
+                    guard failures >= 3, self.sawSignInArtifacts || self.usedExecFallback else { continue }
+                    self.fail(stage, error: error)
+                    return
+                }
+            }
         }
     }
 
@@ -461,11 +528,16 @@ final class ProviderLoginFlowModel: ObservableObject {
             try? await Task.sleep(for: self.opLinkPatience)
             if Task.isCancelled { return }
             guard case .op = self.engine, !self.sawSignInArtifacts, !self.usedExecFallback else { return }
-            if case .waitingForSignIn = self.step {
-                await self.startExecFallback()
-            } else if self.step == .starting {
-                await self.startExecFallback()
+            guard self.isWaiting || self.step == .starting else { return }
+            // Let the connectivity retry finish before trying another login route.
+            if self.progressDetail == Self.reconnectingDetail {
+                self.armOpLinkPatience()
+                return
             }
+            // The timer has fired. Leaving it registered would make the
+            // fallback cancel its own URLSession requests during cleanup.
+            self.fallbackTimerTask = nil
+            await self.startExecFallback()
         }
     }
 
@@ -515,6 +587,7 @@ final class ProviderLoginFlowModel: ObservableObject {
         if let resolved = await resolveLoginBinaryPath() {
             binary = resolved
         }
+        guard step == .starting, !Task.isCancelled else { return }
 
         let launch = Self.execLaunchCommand(
             binary: binary,
@@ -525,12 +598,14 @@ final class ProviderLoginFlowModel: ObservableObject {
         )
         do {
             let result = try await client.execCommand(launch, timeoutMs: 15000)
-            guard result.exitCode == 0 else {
-                step = .failed(Self.startFailedMessage)
+            guard step == .starting, !Task.isCancelled else { return }
+            if let reason = Self.terminalFailure(result) {
+                fail("Starting sign-in in Terminal", reason: reason)
                 return
             }
         } catch {
-            failForConnectivity(Self.notReachableMessage)
+            guard step == .starting, !Task.isCancelled else { return }
+            fail("Starting sign-in in Terminal", error: error)
             return
         }
 
@@ -542,41 +617,32 @@ final class ProviderLoginFlowModel: ObservableObject {
     }
 
     private func startLogPolling(logPath: String) {
-        pollTask?.cancel()
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                try? await Task.sleep(for: self.pollInterval)
-                if Task.isCancelled { return }
-                guard case .exec(let currentLog, _, _, _) = self.engine, currentLog == logPath else { return }
-                guard let result = try? await self.client.execCommand(
-                    "tail -c 4000 \(logPath) 2>/dev/null; true",
-                    timeoutMs: 8000
-                ) else { continue }
-                self.ingestLoginOutput(result.stdout)
-            }
+        startPolling("Checking sign-in in Terminal") { flow in
+            let result = try await flow.client.execCommand(
+                "tail -c 4000 \(logPath) 2>/dev/null; true",
+                timeoutMs: 8000
+            )
+            guard !Task.isCancelled else { return }
+            flow.ingestLoginOutput(result.stdout)
         }
     }
 
     private func ingestLoginOutput(_ text: String) {
         let stripped = Self.strippedTerminalText(text)
-        let tail = String(stripped.suffix(360)).trimmingCharacters(in: .whitespacesAndNewlines)
-        terminalTail = tail.isEmpty ? nil : tail
+        terminalTail = stripped.split(whereSeparator: \.isNewline).last.flatMap { Self.safeDetail(String($0)) }
 
         // A login that errored will never produce a link — surface the
         // machine's own words now instead of spinning until the deadline.
         if !sawSignInArtifacts, step != .completing, step != .succeeded,
            let errorLine = Self.firstMachineError(in: stripped) {
-            stopEverythingKeepingStep()
-            step = .failed("The sign-in failed on the machine: \(errorLine)")
+            fail("Starting sign-in in Terminal", reason: Self.safeDetail(errorLine) ?? Self.failedMessage)
             return
         }
 
         // The code went in and the CLI turned it down: say so now rather than
         // waiting out the deadline (or, signing in again, calling it done).
         if step == .completing, let refusal = Self.loginRefusal(in: stripped) {
-            stopEverythingKeepingStep()
-            step = .failed("The sign-in failed on the machine: \(refusal)")
+            fail("Completing sign-in in Terminal", reason: Self.safeDetail(refusal) ?? Self.failedMessage)
             return
         }
 
@@ -629,21 +695,22 @@ final class ProviderLoginFlowModel: ObservableObject {
 
     private func replayCallbackViaExec(_ url: URL) async {
         guard let command = Self.execReplayCommand(for: url) else {
-            stopEverythingKeepingStep()
-            step = .failed(Self.completionFailedMessage)
+            fail("Returning from the browser", reason: "The sign-in redirect wasn’t a valid local callback.")
             return
         }
+        await completeViaTerminal(command, timeoutMs: 15000, stage: "Returning from the browser in Terminal")
+    }
+
+    private func completeViaTerminal(_ command: String, timeoutMs: Int, stage: String) async {
         do {
-            let result = try await client.execCommand(command, timeoutMs: 15000)
-            if result.exitCode == 0 {
-                startConnectedWatcher()
+            let result = try await client.execCommand(command, timeoutMs: timeoutMs)
+            if let reason = Self.terminalFailure(result) {
+                fail(stage, reason: reason)
             } else {
-                stopEverythingKeepingStep()
-                step = .failed(Self.completionFailedMessage)
+                startConnectedWatcher()
             }
         } catch {
-            stopEverythingKeepingStep()
-            step = .failed(Self.completionFailedMessage)
+            fail(stage, error: error)
         }
     }
 
@@ -657,6 +724,12 @@ final class ProviderLoginFlowModel: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: self.connectedPollInterval)
                 if Task.isCancelled { return }
+                if ContinuousClock.now - started > self.overallDeadline {
+                    if self.step == .completing || self.isWaiting {
+                        self.fail("Confirming sign-in", reason: Self.expiredMessage)
+                    }
+                    return
+                }
                 // Signing in again: the machine said signed in before anything
                 // happened, so only a status read after the code went in counts.
                 let mayTrustStatus = !self.startedSignedIn || self.step == .completing
@@ -667,12 +740,13 @@ final class ProviderLoginFlowModel: ObservableObject {
                 if mayTrustStatus,
                    case .exec(let logPath, _, _, _) = self.engine,
                    self.startedSignedIn || (self.provider == .antigravity && self.step == .completing) {
-                    switch await self.execLoginOutcome(logPath: logPath) {
+                    let outcome = await self.execLoginOutcome(logPath: logPath)
+                    guard !Task.isCancelled else { return }
+                    switch outcome {
                     case .running:
                         continue
                     case .refused(let line):
-                        self.stopEverythingKeepingStep()
-                        self.step = .failed("The sign-in failed on the machine: \(line)")
+                        self.fail("Completing sign-in in Terminal", reason: Self.safeDetail(line) ?? Self.failedMessage)
                         return
                     case .ended:
                         execEnded = true
@@ -680,6 +754,7 @@ final class ProviderLoginFlowModel: ObservableObject {
                 }
                 if mayTrustStatus,
                    let statuses = try? await self.client.fetchHarnesses() {
+                    guard !Task.isCancelled else { return }
                     if let status = statuses.first(where: { $0.provider == self.provider }) {
                         if status.loggedIn == true {
                             self.finishConnected()
@@ -693,13 +768,6 @@ final class ProviderLoginFlowModel: ObservableObject {
                         self.finishConnected()
                         return
                     }
-                }
-                if ContinuousClock.now - started > self.overallDeadline {
-                    if self.step == .completing || self.isWaiting {
-                        self.stopEverythingKeepingStep()
-                        self.step = .failed(Self.expiredMessage)
-                    }
-                    return
                 }
             }
         }

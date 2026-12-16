@@ -1579,14 +1579,18 @@ final class CodexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
         }
 
         if !(200...299).contains(httpResponse.statusCode) {
+            let message = Self.errorMessage(from: data)
+            // Login and terminal errors can echo a pasted code or callback.
+            // Keep the status in diagnostics and let the sign-in UI redact the reason.
+            let sensitive = path.hasPrefix("/v1/harness/") || path == "/v1/exec"
             CodexDiagnostics.log("codex_response_http_failure", fields: [
                 "method": method,
                 "path": path,
                 "url": url.absoluteString,
                 "status": String(httpResponse.statusCode),
-                "body": Self.errorMessage(from: data) ?? ""
+                "body": sensitive ? "[redacted]" : (message ?? "")
             ])
-            throw CodexClientError.httpFailure(httpResponse.statusCode, Self.errorMessage(from: data))
+            throw CodexClientError.httpFailure(httpResponse.statusCode, message)
         }
         CodexDiagnostics.log("codex_response_success", fields: [
             "method": method,
