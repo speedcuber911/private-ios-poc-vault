@@ -62,6 +62,15 @@ const REAL_AGY_HELP = [
   "",
 ].join("\n");
 
+// agy 1.5.32 adds subcommands, including `login` (with --no-browser/--status).
+const AGY_1532_SUBCOMMANDS = [
+  "Available subcommands:",
+  "  login           Sign in to your account",
+  "  logout          Sign out and clear saved credentials",
+  "  models          List available models",
+  "",
+].join("\n");
+
 // --------------------------------------------------------------------------
 // Pure unit tests (adapter, timeline mapper, parser, catalog merge)
 // --------------------------------------------------------------------------
@@ -275,9 +284,36 @@ if (args[0] === "--version") {
   console.log("1.5.12");
   process.exit(0);
 }
+const hasLogin = process.env.FAKE_AGY_HAS_LOGIN === "1";
+const agyHome = process.env.ANTIGRAVITY_HOME;
 if (args[0] === "--help") {
-  process.stdout.write(${JSON.stringify(REAL_AGY_HELP)});
+  process.stdout.write(${JSON.stringify(REAL_AGY_HELP)} + (hasLogin ? ${JSON.stringify(AGY_1532_SUBCOMMANDS)} : ""));
   process.exit(0);
+}
+// agy 1.5.32: \`login --status\` reads only antigravity-oauth-token.
+if (hasLogin && args[0] === "login" && args[1] === "--status") {
+  fs.writeFileSync(path.join(stateDir, "status-call.json"), JSON.stringify({ args, env: envSnapshot() }));
+  if (fs.existsSync(path.join(agyHome, "antigravity-oauth-token"))) {
+    console.log("Signed in as someone@example.com (Google OAuth).");
+    process.exit(0);
+  }
+  process.stderr.write("Error: not signed in; run 'agy login' to sign in\\n");
+  process.exit(1);
+}
+// agy 1.5.32: \`login --no-browser\` saves the sign-in as -unified only.
+if (hasLogin && args[0] === "login" && args[1] === "--no-browser") {
+  fs.writeFileSync(path.join(stateDir, "login-call.json"), JSON.stringify({ args, env: envSnapshot() }));
+  console.log("Open this URL in a browser to sign in with Google:\\n\\n  https://accounts.google.com/o/oauth2/auth?client_id=fake-agy\\n");
+  console.log("Paste the authorization code (or full callback URL) and press Enter:");
+  const rl = readline.createInterface({ input: process.stdin });
+  rl.once("line", (line) => {
+    fs.writeFileSync(path.join(stateDir, "login-code.txt"), line);
+    fs.writeFileSync(path.join(agyHome, "antigravity-oauth-token-unified"), JSON.stringify({ token: { access_token: "fake" }, unified: true }), { mode: 0o600 });
+    console.log("Signed in.");
+    rl.close();
+    process.exit(0);
+  });
+  return;
 }
 if (args[0] === "models") {
   fs.writeFileSync(path.join(stateDir, "models-call.json"), JSON.stringify({ args, env: envSnapshot() }));
@@ -595,6 +631,61 @@ test("direct phone sign-in uses bare agy in SSH paste-back mode, strips AWS vars
     const agy = harnesses.find((entry) => entry.provider === "antigravity");
     assert.equal(agy.loggedIn, true);
     assert.equal(agy.authKind, "subscription");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("agy 1.5.32: sign-in uses `agy login --no-browser`, and status is read after copying the unified token", async () => {
+  const server = await startDaemon({ initialMode: "signed-out", extraEnv: { FAKE_AGY_HAS_LOGIN: "1" } });
+  const plain = path.join(server.agyHome, "antigravity-oauth-token");
+  const unified = path.join(server.agyHome, "antigravity-oauth-token-unified");
+  const agyHarness = async () => {
+    const { harnesses } = await (await fetch(`${server.baseUrl}/v1/harness`)).json();
+    return harnesses.find((entry) => entry.provider === "antigravity");
+  };
+  try {
+    assert.equal((await agyHarness()).loggedIn, false);
+    assert.deepEqual(server.readStateJson("status-call.json").args, ["login", "--status"]);
+
+    const start = await fetch(`${server.baseUrl}/v1/harness/antigravity/login`, { method: "POST" });
+    assert.equal(start.status, 202);
+    const { op } = await start.json();
+    const waiting = await pollOp(server, op.id, (o) => o.status === "waiting_for_user");
+    assert.match(waiting.verificationUrl, /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth/);
+    assert.deepEqual(server.readStateJson("login-call.json").args, ["login", "--no-browser"]);
+
+    const send = await fetch(`${server.baseUrl}/v1/harness/ops/${op.id}/input`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: FAKE_OAUTH_CODE }),
+    });
+    assert.equal(send.status, 200);
+    const done = await pollOp(server, op.id, (o) => o.status === "succeeded");
+    assert.equal(done.logTail.includes(FAKE_OAUTH_CODE), false, "OAuth code must never leak into logTail");
+
+    // The CLI only wrote the unified token; relayd copied it where agy reads it.
+    assert.equal(fs.readFileSync(plain, "utf8"), fs.readFileSync(unified, "utf8"));
+    assert.equal(fs.statSync(plain).mode & 0o777, 0o600);
+    assert.equal((await agyHarness()).loggedIn, true);
+
+    // `agy logout` removes both files: nothing is brought back.
+    fs.rmSync(plain);
+    fs.rmSync(unified);
+    assert.equal((await agyHarness()).loggedIn, false);
+    assert.equal(fs.existsSync(plain), false);
+
+    // A machine that signed in before this fix (unified token only) reads as signed in.
+    fs.writeFileSync(unified, "{\"token\":{}}", { mode: 0o600 });
+    assert.equal((await agyHarness()).loggedIn, true);
+    assert.equal(fs.existsSync(plain), true);
+
+    // An older unified token never overwrites a newer plain one.
+    fs.writeFileSync(plain, "newer-plain");
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(unified, past, past);
+    await agyHarness();
+    assert.equal(fs.readFileSync(plain, "utf8"), "newer-plain");
   } finally {
     await server.stop();
   }

@@ -104,9 +104,16 @@ function cleanHarnessProvider(value) {
 // Claude Code has no top-level `login` command: `claude login` runs "login" as
 // a prompt and exits "Not logged in". `claude auth login` prints the sign-in
 // URL and waits for the pasted code, which is the flow the phone drives.
-// Antigravity (`agy`) has no `login` subcommand either (`agy login` prints
-// usage); running bare `agy` with SSH_CONNECTION/BROWSER=false enters Remote
-// SSH OAuth paste-back mode.
+// Antigravity (`agy`) before 1.5.3x had no `login` subcommand (`agy login`
+// printed usage); running bare `agy` with SSH_CONNECTION/BROWSER=false enters
+// Remote SSH OAuth paste-back mode, but then stays in the TUI after sign-in, so
+// the op never exits. Newer agy has `agy login --no-browser`, which prints the
+// URL, reads the pasted code and exits, so it is used whenever `agy --help`
+// lists `login`.
+function antigravityHasLoginCommand() {
+  return /^\s+login\s+\S/m.test(providerHelp("antigravity"));
+}
+
 function loginArgsFor(provider) {
   const raw = process.env.RELAYD_HARNESS_LOGIN_ARGS;
   if (raw) {
@@ -118,7 +125,7 @@ function loginArgsFor(provider) {
     }
   }
   if (provider === "claude") return ["auth", "login"];
-  if (provider === "antigravity") return [];
+  if (provider === "antigravity") return antigravityHasLoginCommand() ? ["login", "--no-browser"] : [];
   return ["login"];
 }
 
@@ -169,10 +176,78 @@ function parseAntigravityModelsAuth(stdout, stderr, commandSucceeded) {
   return { loggedIn: false, authKind: "unknown" };
 }
 
+// agy 1.5.32 saves an interactive sign-in as `antigravity-oauth-token-unified`
+// when the system keyring is missing (as on a headless dev box), yet `agy
+// login --status`, `agy models` and headless runs only read
+// `antigravity-oauth-token`, so a signed-in machine reports "not signed in"
+// forever. Copy the newer unified token over the plain one. `agy logout`
+// deletes both files, so this never brings back a signed-out account.
+const antigravityTokenFile = "antigravity-oauth-token";
+const antigravityUnifiedTokenFile = "antigravity-oauth-token-unified";
+
+function reconcileAntigravityTokenFiles(home = antigravityHome) {
+  const unified = path.join(home, antigravityUnifiedTokenFile);
+  const plain = path.join(home, antigravityTokenFile);
+  let unifiedStat;
+  try {
+    unifiedStat = fs.statSync(unified);
+  } catch {
+    return false;
+  }
+  if (!unifiedStat.isFile() || unifiedStat.size === 0) return false;
+  try {
+    if (fs.statSync(plain).mtimeMs >= unifiedStat.mtimeMs) return false;
+  } catch {
+    // No plain token yet.
+  }
+  const temp = `${plain}.relayd-${process.pid}.tmp`;
+  try {
+    fs.copyFileSync(unified, temp);
+    fs.chmodSync(temp, 0o600);
+    fs.utimesSync(temp, unifiedStat.atime, unifiedStat.mtime);
+    fs.renameSync(temp, plain);
+    return true;
+  } catch {
+    try { fs.rmSync(temp, { force: true }); } catch {}
+    return false;
+  }
+}
+
+function commandOutput(error) {
+  return [error?.stdout, error?.stderr]
+    .map((value) => Buffer.isBuffer(value) ? value.toString("utf8") : String(value || ""))
+    .join("\n");
+}
+
+// `agy login --status` exits 0 when signed in, 1 otherwise. Returns null when
+// the answer is unclear (older agy, timeout), so the caller falls back to
+// probing `agy models`.
+function detectAntigravityLoginStatus(env) {
+  if (!antigravityHasLoginCommand()) return null;
+  try {
+    execFileSync(providerBinary("antigravity"), ["login", "--status"], {
+      encoding: "utf8",
+      timeout: 10000,
+      env,
+      cwd: runHome,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { loggedIn: true, authKind: "subscription" };
+  } catch (error) {
+    if (error?.status === 1 && antigravityAuthErrorPattern.test(cleanApiText(commandOutput(error)))) {
+      return { loggedIn: false, authKind: "unknown" };
+    }
+    return null;
+  }
+}
+
 function detectAntigravityAuth() {
   const env = providerEnv("antigravity");
   const apiMode = detectAntigravityApiKeyMode(env);
   if (apiMode) return apiMode;
+  reconcileAntigravityTokenFiles();
+  const status = detectAntigravityLoginStatus(env);
+  if (status) return status;
   try {
     const stdout = execFileSync(providerBinary("antigravity"), ["models"], {
       encoding: "utf8",
@@ -736,6 +811,7 @@ function startLoginOp(provider) {
   child.on("close", (code) => {
     scanLoginOutput(op);
     if (code === 0) {
+      if (cleanProvider === "antigravity") reconcileAntigravityTokenFiles();
       clearAuthRejection(cleanProvider);
       finishOp(op, "succeeded");
     } else if (!op.finishedAt) {
